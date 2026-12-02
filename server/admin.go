@@ -380,9 +380,11 @@ func (s *Server) handleDomainVerify(w http.ResponseWriter, r *http.Request, u *U
 		}
 	}
 	notes = append(notes, DomainNote{owned, map[bool]string{true: "Ownership record found.", false: "Ownership TXT record not found."}[owned]})
-	notes = append(notes, DomainNote{mx, map[bool]string{true: "Mail is routed to Open Suite.", false: "MX record doesn't point at Open Suite yet."}[mx]})
+	notes = append(notes, DomainNote{mx, map[bool]string{true: "Mail is routed to Open Suite.", false: "MX record doesn't point at Open Suite yet. Mailboxes can be set up and filled first; mail arrives here once it does."}[mx]})
 
-	mailOK := owned && mx
+	// Ownership alone lets an organisation create mailboxes and import its
+	// old mail before it moves the MX record, so nothing is lost at cutover.
+	mailOK := owned
 	dkim := ""
 	if mailOK {
 		var err error
