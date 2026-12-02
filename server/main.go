@@ -62,6 +62,12 @@ type Server struct {
 	ops    []*apiOp       // the public API (api.go), also served as MCP tools
 	engine *contentEngine // reads and writes document content (engine.go)
 	demo   *demoConfig    // nil when there is no demo organisation
+
+	baseCtx context.Context // the server's lifetime; background mail imports run under it
+	// Tests only: import from any address (the fake source is on loopback)
+	// and into a stand-in mailbox.
+	importAnyHost bool
+	testSink      func(account string) mailSink
 }
 
 func env(k, def string) string {
@@ -162,6 +168,15 @@ func main() {
 		return
 	}
 
+	// "opensuite mail-import --to <address> --host <imap host> ..." copies a
+	// mailbox from another provider, in the foreground (mailimport.go).
+	if len(os.Args) >= 2 && os.Args[1] == "mail-import" {
+		code := s.mailImportCLI(os.Args[2:])
+		w.Close()
+		r.Close()
+		os.Exit(code)
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           s.routes(),
@@ -169,6 +184,8 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	s.baseCtx = ctx
+	go s.mailImportResume(ctx)
 	go s.tls.run(ctx)
 	go s.janitor(ctx)
 	go s.mailGroupware(ctx)
@@ -185,6 +202,13 @@ func main() {
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	srv.Shutdown(sctx)
+	// Mail imports stop at their next message and record where they got to.
+	imports := make(chan struct{})
+	go func() { importJobs.wg.Wait(); close(imports) }()
+	select {
+	case <-imports:
+	case <-sctx.Done():
+	}
 	w.Close()
 	r.Close()
 }
