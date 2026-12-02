@@ -4,6 +4,7 @@ import { boot, user, org, patchBoot, toast } from '../lib/store.js'
 import { api, post, del, refreshBoot } from '../lib/api.js'
 import { Avatar, Button, Field } from '../ui.jsx'
 import { signOut } from '../lib/session.js'
+import { MailImport } from './mailimport.jsx'
 
 // Tokens, agents' tokens and the connect-an-app screen are their own chunk
 // (connect.jsx): fetched at idle after start, or when one of them is opened.
@@ -120,6 +121,7 @@ export function Account() {
           <Field label="New password" hint="At least 10 characters."><input class="input" type="password" autocomplete="new-password" minlength={10} value={pw.password} onInput={(e) => setPw({ ...pw, password: e.target.value })} required /></Field>
           <div><Button kind="primary" type="submit">Change password</Button></div>
         </form>
+        <MailImport />
         <Connect view="Tokens" />
         <Button kind="danger" onClick={signOut}>Sign out</Button>
       </div>

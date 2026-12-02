@@ -8,6 +8,7 @@ import { Avatar, Button, Empty, Field, IconButton, Menu, Modal } from '../ui.jsx
 import { Connect } from './account.jsx'
 import { GroupsAdmin } from './groups.jsx'
 import { groups } from '../lib/groups.js'
+import { MailImport } from './mailimport.jsx'
 
 const roleName = { owner: 'Owner', admin: 'Administrator', member: 'Member' }
 
@@ -347,7 +348,7 @@ export function Admin() {
     refreshBoot()
   }
   useEffect(reload, [])
-  const tabs = [['people', 'People'], ['groups', 'Groups'], ['domains', 'Domains'], ['organisation', 'Organisation'], user.value.operator && ['operator', 'All organisations']].filter(Boolean)
+  const tabs = [['people', 'People'], ['groups', 'Groups'], ['domains', 'Domains'], ['import', 'Import mail'], ['organisation', 'Organisation'], user.value.operator && ['operator', 'All organisations']].filter(Boolean)
   return (
     <div class="page">
       <div class="page-inner">
@@ -356,6 +357,7 @@ export function Admin() {
         {tab === 'people' && <People data={data} reload={reload} />}
         {tab === 'groups' && <GroupsAdmin data={data} />}
         {tab === 'domains' && <Domains data={data} setData={setData} />}
+        {tab === 'import' && <MailImport admin />}
         {tab === 'organisation' && <Organisation data={data} />}
         {tab === 'operator' && user.value.operator && <Operator />}
       </div>

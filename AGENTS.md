@@ -277,6 +277,71 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
   people have illustrated pictures (`web/scripts/avatars/*.svg`, drawn into
   `server/demo/*.png` by `web/scripts/demo-avatars.cjs`).
 
+## Mail import (added 2026-12-02)
+
+`server/mailimport.go`, UI `web/src/apps/mailimport.jsx` (Account card and
+Admin → Import mail), CLI `opensuite mail-import`.
+
+- **How it runs.** One IMAP connection per import (go-imap v2 client), batches
+  of 50 messages: metadata + `HEADER.FIELDS (MESSAGE-ID)` first, then
+  `BODY.PEEK[]` streamed straight into a JMAP upload, then `Email/import`
+  with mailbox, keywords and `receivedAt`. Writes go to the engine as the
+  engine admin (`jmapAdminUsing`) with `accountId` pinned to the destination,
+  person or group. Memory stays flat (26 MB RSS importing 145 MB).
+- **Resume and dedupe.** State per (import, folder, UIDVALIDITY): `last_uid`
+  in `mail_import_folders`, advanced in the same transaction as the counters.
+  A new UIDVALIDITY or lost state falls back to Message-ID: the destination
+  folder's existing `messageId`s are read first, so only messages without a
+  Message-ID can be copied twice. `UNIQUE(account, host, username)` makes a
+  rerun continue the same row. Failures are rows in `mail_import_errors`;
+  non-permanent ones are retried on the next run.
+- **Jobs.** At most 2 run at once in the server; a 120 s heartbeat lease
+  keeps the server and the CLI off the same import. The password is sealed
+  with AES-GCM (`s.derive("mail-import")`, AAD = import id) and deleted when
+  the job ends; a job left `queued` with a sealed password resumes after a
+  restart. A refused login is never retried (providers blocklist that).
+- **Who may import.** Into one's own mailbox: anyone. Into another person's
+  or a group's: organisation admins and owners only. Imports started from the
+  app may reach only public addresses on ports 993/143 (resolved, checked and
+  dialled by IP with SNI = host name); the CLI may reach anything, and only
+  it, with `--insecure-plain`, may use an unencrypted loopback connection.
+- **On the box:** `(set -a; . /etc/opensuite/opensuite.env; . /etc/opensuite/secrets.env; set +a; /opt/opensuite/bin/opensuite mail-import --to <address> --host <imap host> --user <login> --password-file <file> [--folders INBOX,Sent] [--dry-run])`.
+  It never stores the password, prints progress every 5 s and a summary at
+  the end, and shows up in the UI's list like any other import.
+
+Engine facts found while building it (Stalwart 1.1.1, checked on the local
+engine):
+
+- `Email/import` does not deduplicate: the same blob imported twice is two
+  messages. `Email/query` with a `header: ["Message-ID", …]` filter returns
+  nothing, so dedupe reads `messageId` via paged `Email/query`+`Email/get`
+  (500 per page, the engine's `maxObjectsInGet`).
+- Uploads: `maxUploadSize` 50,000,000, `uploadQuota` 50 MB and
+  `maxUploadCount` 1000 per account, kept for `uploadTtl` 1 hour. With a
+  person's own credentials an import does not free the quota, so a fast
+  import gets 429 after about 60 MB. The admin is exempt from both limits
+  (2,162 pending uploads accepted); that is why imports upload as the admin.
+  Messages over 50 MB are recorded as failed.
+- Other limits: `maxMailboxes` 250 per account, `maxCallsInRequest` 16,
+  `maxRequestSize` 10 MB, message size 75 MB.
+- Default folders for people and groups: Inbox, Drafts, "Deleted Items"
+  (trash), "Sent Items" (sent), "Junk Mail" (junk); no Archive. Imported
+  folders map onto these by special-use attribute, else by name at the top
+  level (`roleByName`). `Mailbox/set` create with a `#ref` parentId works.
+- The engine's own IMAP refuses plain-text login (`x:Imap
+  allowPlainTextAuth` false); a new `NetworkListener` needs an engine
+  restart.
+
+go-imap gotchas:
+
+- The client blocks its reader until each fetched literal is consumed, so
+  leaving a `FETCH` early deadlocks `Close`; abort with `go c.Close();
+  cmd.Close()`.
+- Any non-zero `ListOptions` (e.g. `ReturnSpecialUse`) needs IMAP4rev2 or
+  LIST-EXTENDED, or the command fails; check caps first.
+- `imapmemserver` ignores `CreateOptions.SpecialUse`, so special-use mapping
+  is covered by `TestPlanFolder`, not the end-to-end test.
+
 ## Engines: facts verified on 2026-11-21
 
 - **Stalwart 1.1.1** has no TOML and no REST admin API any more. All

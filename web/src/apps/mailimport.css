@@ -1,0 +1,16 @@
+/* Import mail (Account and Admin). */
+.mi-card { margin-bottom: 16px; }
+.mi-empty { padding: 14px 16px; }
+.mi-form { display: flex; flex-direction: column; gap: 14px; }
+.mi-pair { display: grid; grid-template-columns: 1fr 190px; gap: 12px; align-items: start; }
+@media (max-width: 560px) { .mi-pair { grid-template-columns: 1fr; } }
+.mi-row { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 12px 8px; }
+.mi-row + .mi-row { border-top: 1px solid var(--line); }
+.mi-title { font-weight: 600; }
+.mi-sub { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12.5px; }
+.mi-bad { color: var(--danger); }
+.mi-bar { height: 5px; margin-left: 40px; border-radius: 3px; background: var(--sunken); overflow: hidden; }
+.mi-bar > div { height: 100%; background: var(--accent); transition: width .4s; }
+.mi-row > .form-error { margin-left: 40px; }
+.mi-detail { margin-left: 40px; border: 1px solid var(--line); border-radius: 10px; overflow: auto; }
+.mi-errors { margin: 0; padding: 10px 16px 12px 32px; border-top: 1px solid var(--line); font-size: 12.5px; max-height: 220px; overflow: auto; }
