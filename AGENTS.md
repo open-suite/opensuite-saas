@@ -257,9 +257,7 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
   box, `*.opensuite.online` MX 10 `mail.opensuite.online`, a wildcard SPF
   TXT, and `_dmarc.opensuite.online` `p=none`. No wildcard A, so organisation
   domains are mail only. The demo runs with `OS_MAIL_HOST=mail.opensuite.online`:
-  the app gets its certificate over HTTP-01 (port 80 reaches nginx through
-  `deploy/coexist-k3s.sh office.demo.opensuite.online mail.opensuite.online`)
-  and `mailSyncCert` points the engine at it, so port 25 presents it.
+  the app gets its certificate over HTTP-01 and `mailSyncCert` points the engine at it, so port 25 presents it.
   Organisations made under `*.demo.opensuite.online` before the switch keep
   those domains, which reach the box through the old wildcard A record.
 - **Outbound** from an organisation's own domain goes through Brevo, which
@@ -371,23 +369,23 @@ go-imap gotchas:
 
 ## Test deployment
 
-- `https://office.demo.opensuite.online` on the shared demo box
-  `95.217.109.206` (same server as the old k3s stack, which must keep
-  working). k3s captures ports 80/443, so `deploy/coexist-k3s.sh` adds a
-  Traefik TCP passthrough (kube-system objects named `opensuite-native`) to
-  nginx on `10.42.0.1:9443/9080`. On a dedicated server none of that exists.
+- `https://office.demo.opensuite.online` on `95.217.109.206`, now a
+  dedicated box: the old k3s stack was uninstalled on 2026-12-02 (its
+  volumes are kept in `/root/k3s-archive/`), so nginx owns 80/443 directly.
+  Port 22 may be blocked on the owner's network; reach the box through
+  `het` on Tailscale (`ssh -o ProxyCommand='ssh -W %h:%p root@100.67.188.28'`).
+- The box hosts real customers too: organisation "Kenton Asian"
+  (`4568p3mjep`, team plan) with `kentonasian.com` for mail and
+  `office.kentonasian.com` for the web. It is not a throwaway demo any more.
 - Deploy: `OS_OPERATORS=ada@demo.opensuite.online OS_SIGNUP=open OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_DEMO=file:/etc/opensuite/demo OS_ORG_DOMAIN_SUFFIX=opensuite.online OS_MAIL_HOST=mail.opensuite.online deploy/deploy.sh root@95.217.109.206 office.demo.opensuite.online file:/etc/opensuite/acme-email demo.opensuite.online`
   The settings are rewritten on every deploy, so pass all of them each time.
   `/etc/opensuite/demo` names "Analytical Engines" (`j7axt4urdx`) and the
-  two demo passwords. The box also has an `opensuite-demo-reset` timer: that
-  is the old k3s stack's, not ours; leave it alone.
+  two demo passwords. The `opensuite-demo-reset` systemd timer on the box
+  belonged to the old k3s stack and has nothing left to reset.
 - Mail there is `@demo.opensuite.online` (the old stack's domain, whose MX,
   SPF, DKIM and DMARC already exist for Brevo). Outbound goes through Brevo
   (free plan, about 300 a day) with the login in `/etc/opensuite/mail-relay`,
   copied from the old stack's `mb-messages/messages-mta-out-relay` secret.
-  Inbound port 25 reaches this engine because the old stack's
-  `messages-mta-in` and `messages-mta-out` are scaled to 0; a helmfile
-  re-apply of the old stack scales them back up and takes port 25 again.
 - Sign-up there is open, because the landing page sends the public there.
   That is safe only because free organisations cannot mail other providers
   (`recipientsAllowed` in `server/mail.go`); the demo's own organisation is on
