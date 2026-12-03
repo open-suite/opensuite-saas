@@ -260,10 +260,14 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
   the app gets its certificate over HTTP-01 and `mailSyncCert` points the engine at it, so port 25 presents it.
   Organisations made under `*.demo.opensuite.online` before the switch keep
   those domains, which reach the box through the old wildcard A record.
-- **Outbound** from an organisation's own domain goes through Brevo, which
-  signs it with its own shared domain (no DMARC alignment): mail to other
-  providers can land in spam. Fixing that (one DKIM key on the parent
-  domain, delivered directly) was deliberately left for later.
+- **Outbound: decided 2026-12-03, do not reopen.** Inbound comes straight to
+  this server. Outbound always goes through a relay (Brevo), never direct
+  from the server's IP: a new Hetzner IP has no sending reputation and
+  Microsoft in particular junks or blocks it, and nothing on our side fixes
+  that. Each customer domain that sends (first: kentonasian.com) must be
+  authenticated in Brevo (its brevo-code TXT and DKIM records), so Brevo
+  signs as that domain and DMARC aligns. An unauthenticated domain gets
+  Brevo's shared signature and lands in spam.
 - Columns `users.example`, `orgs.example`, `mail_groups.example` and the
   table `example_items` on the demo box are left from example data, which
   was built and removed on 2026-11-26/27; nothing reads them.
