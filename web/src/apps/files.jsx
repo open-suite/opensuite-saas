@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   Folder, FolderPlus, FolderUp, FolderInput, File as FileIcon, FileText, FileImage, FileVideo, FileAudio, FileArchive, FileSpreadsheet,
   Presentation, Plus, Upload, MoreHorizontal, Trash2, Users, Pencil, RotateCcw, Search, Download, Share2, Link2, Clock, HardDrive,
-  ChevronRight, ChevronLeft, LayoutGrid, List as ListIcon, ArrowUp, ArrowDown, X, Check, FileInput, ExternalLink,
+  ChevronRight, ChevronLeft, LayoutGrid, List as ListIcon, ArrowUp, ArrowDown, X, Check, FileInput, ExternalLink, FolderDown,
 } from 'lucide-preact'
 import './files.css'
 import { user, peopleById, toast } from '../lib/store.js'
@@ -17,6 +17,7 @@ import {
   setPublicLink, canMoveInto, picker, fetchText, fetchFile,
 } from '../lib/files.js'
 import { markdownToHtml } from '../lib/markdown.js'
+import { viewer, loadViewer, pdfKey, prefetchPdf, isPdf, pdfOpen, closePdf } from '../lib/pdf.js'
 import { cx, when, whenFull, bytes, copyText } from '../lib/util.js'
 import { Button, Empty, IconButton, Menu, Modal } from '../ui.jsx'
 import { KindIcon, kindIcons, ShareDialog, RenameDialog, importFile, importBlob } from './docs.jsx'
@@ -61,6 +62,9 @@ function sorted(list, { sort, dir }, keepOrder) {
 }
 
 const isShared = (i) => i.access === 'org' || i.shares?.length > 0 || !!i.link
+
+// A PDF pointed at is fetched ahead of the click, so it opens at once.
+const warmFile = (i) => i.type === 'file' && !i.uploading && isPdf(i) && prefetchPdf(pdfKey(contentUrl(i.id), i.updated), contentUrl(i.id), i.size)
 
 // What is being dragged inside the drive right now (the browser hides drag
 // data until the drop, and a drop target must decide before that).
@@ -505,7 +509,7 @@ function Row({ item, me, picked, drop, onPick, onClick, menu, drag }) {
   const owner = peopleById.value[item.owner]
   const Tag = item.trashed || item.uploading ? 'div' : 'a'
   return (
-    <Tag class={cx('list-row drive-row hover', picked && 'picked', drop && 'drop')} href={Tag === 'a' ? itemHref(item) : undefined} data-key={item.key} tabIndex={Tag === 'a' ? undefined : 0} onClick={onClick} {...drag}>
+    <Tag class={cx('list-row drive-row hover', picked && 'picked', drop && 'drop')} href={Tag === 'a' ? itemHref(item) : undefined} data-key={item.key} tabIndex={Tag === 'a' ? undefined : 0} onClick={onClick} onPointerEnter={() => warmFile(item)} {...drag}>
       <Pick picked={picked} onPick={onPick} name={item.name} />
       <ItemIcon item={item} />
       <span class="grow ellipsis name">{item.name}</span>
@@ -522,7 +526,7 @@ function Tile({ item, picked, drop, onPick, onClick, menu, drag }) {
   const Tag = item.trashed || item.uploading ? 'div' : 'a'
   const thumb = item.type === 'file' && !item.uploading && fileType(item) === 'image' && item.size < 6 << 20
   return (
-    <Tag class={cx('ftile', picked && 'picked', drop && 'drop')} href={Tag === 'a' ? itemHref(item) : undefined} data-key={item.key} tabIndex={Tag === 'a' ? undefined : 0} onClick={onClick} {...drag}>
+    <Tag class={cx('ftile', picked && 'picked', drop && 'drop')} href={Tag === 'a' ? itemHref(item) : undefined} data-key={item.key} tabIndex={Tag === 'a' ? undefined : 0} onClick={onClick} onPointerEnter={() => warmFile(item)} {...drag}>
       <span class="ftile-art">
         {thumb ? <img src={contentUrl(item.id)} alt="" loading="lazy" draggable={false} /> : <ItemIcon item={item} size={30} />}
         <Pick picked={picked} onPick={onPick} name={item.name} />
@@ -642,9 +646,18 @@ a{color:${v('--accent')}}pre{background:${v('--canvas')};padding:12px 14px;borde
 blockquote{margin:12px 0;padding-left:14px;border-left:3px solid ${v('--line-strong')};color:${v('--muted')}}hr{border:0;border-top:1px solid ${v('--line')};margin:20px 0}h1,h2,h3{line-height:1.25}`
 }
 
+// PdfBody is the PDF viewer, whose code loads while the app is idle
+// (lib/pdf.js); in the rare case it is not in yet, the frame stays put.
+function PdfBody(props) {
+  const m = viewer.value
+  useEffect(() => { if (!m) loadViewer() }, [m])
+  return m ? <m.PdfPages {...props} /> : <div class="preview-stage" />
+}
+
 // PreviewBody shows one file. src is where its content comes from, so the
-// same view serves the drive and a public link.
-export function PreviewBody({ item, src, download }) {
+// same view serves the drive, a public link and a mail attachment.
+// turnPages: the left and right arrows are free to turn a PDF's pages.
+export function PreviewBody({ item, src, download, turnPages = false }) {
   const type = fileType(item)
   const [text, setText] = useState(null)
   const [failed, setFailed] = useState(false)
@@ -657,7 +670,7 @@ export function PreviewBody({ item, src, download }) {
   if (type === 'image') return <div class="preview-stage"><img src={src} alt={item.name} /></div>
   if (type === 'video') return <div class="preview-stage"><video src={src} controls autoplay playsInline /></div>
   if (type === 'audio') return <div class="preview-stage"><div class="preview-audio"><ItemIcon item={item} size={34} /><audio src={src} controls autoplay /></div></div>
-  if (type === 'pdf') return <iframe class="preview-frame" title={item.name} src={src} />
+  if (type === 'pdf') return <PdfBody src={src} cacheKey={pdfKey(src, item.updated)} name={item.name} download={download} turnPages={turnPages} />
   if (textual && !failed) {
     if (text === null) return <div class="preview-stage" />
     const cut = item.size > text.length * 4 && item.size > 1 << 20
@@ -692,6 +705,10 @@ function Preview({ item, siblings, onShare, onOpenAs }) {
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
   }, [item.id, prev?.id, next?.id, back])
+  useEffect(() => {
+    if (prev) warmFile(prev)
+    if (next) warmFile(next)
+  }, [prev?.id, next?.id])
   const owner = peopleById.value[item.owner]
   return (
     <div class="preview" role="dialog" aria-label={item.name}>
@@ -709,6 +726,42 @@ function Preview({ item, siblings, onShare, onOpenAs }) {
         <a class="btn btn-primary" href={contentUrl(item.id, true)} download={item.name}><Download size={16} /><span class="wide-only">Download</span></a>
       </header>
       <PreviewBody key={item.id} item={item} src={contentUrl(item.id)} download={contentUrl(item.id, true)} />
+    </div>
+  )
+}
+
+// AttachmentPreview shows a file from elsewhere in the suite (a mail
+// attachment) in the same preview, over the whole window.
+export function AttachmentPreview() {
+  const p = pdfOpen.value
+  const root = useRef()
+  useEffect(() => {
+    if (!p) return
+    root.current?.focus()
+    const key = (e) => {
+      if (e.key === 'Escape' && !e.target.closest?.('.modal')) {
+        e.preventDefault()
+        closePdf()
+      }
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [p])
+  if (!p) return null
+  const { item } = p
+  return (
+    <div class="preview pdf-overlay" role="dialog" aria-modal="true" aria-label={item.name} ref={root} tabIndex={-1}>
+      <header class="preview-bar">
+        <IconButton icon={X} label="Close (Esc)" onClick={closePdf} />
+        <ItemIcon item={{ type: 'file', ...item }} />
+        <div class="grow" style={{ minWidth: 0 }}>
+          <div class="ellipsis name">{item.name}</div>
+          <div class="sub ellipsis">{bytes(item.size || 0)}{p.from ? ' · ' + p.from : ''}</div>
+        </div>
+        {p.onSave && <Button icon={FolderDown} onClick={p.onSave}><span class="wide-only">Save to Files</span></Button>}
+        <a class="btn btn-primary" href={p.download} download={item.name}><Download size={16} /><span class="wide-only">Download</span></a>
+      </header>
+      <PreviewBody key={p.src} item={item} src={p.src} download={p.download} turnPages />
     </div>
   )
 }

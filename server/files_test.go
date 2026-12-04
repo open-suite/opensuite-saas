@@ -239,19 +239,19 @@ func TestFilesAreServedInert(t *testing.T) {
 	a.signup("Alpha", "alice")
 	page := []byte("<!doctype html><script>alert(document.cookie)</script>")
 	cases := []struct {
-		name, uploaded, wantType, wantDisposition string
-		sandbox                                   bool
+		name, uploaded, wantType, wantDisposition, wantDownload string
+		sandbox                                                 bool
 	}{
-		{"evil.html", "text/html", "text/plain; charset=utf-8", "inline", true},
-		{"evil.xhtml", "application/xhtml+xml", "application/octet-stream", "attachment", true},
-		{"evil.svg", "image/svg+xml", "image/svg+xml", "inline", true},
-		{"script.js", "application/javascript", "text/plain; charset=utf-8", "inline", true},
-		{"photo.png", "image/png", "image/png", "inline", true},
-		{"paper.pdf", "application/pdf", "application/pdf", "inline", false},
-		{"tool.exe", "application/x-msdownload", "application/octet-stream", "attachment", true},
-		{"no-type", "", "application/octet-stream", "attachment", true},
-		{"lying.html", "application/octet-stream", "text/plain; charset=utf-8", "inline", true},
-		{"naïve \"name\"\r\n.txt", "text/plain", "text/plain; charset=utf-8", "inline", true},
+		{"evil.html", "text/html", "text/plain; charset=utf-8", "inline", "application/octet-stream", true},
+		{"evil.xhtml", "application/xhtml+xml", "application/octet-stream", "attachment", "application/octet-stream", true},
+		{"evil.svg", "image/svg+xml", "image/svg+xml", "inline", "application/octet-stream", true},
+		{"script.js", "application/javascript", "text/plain; charset=utf-8", "inline", "application/octet-stream", true},
+		{"photo.png", "image/png", "image/png", "inline", "image/png", true},
+		{"paper.pdf", "application/pdf", "application/pdf", "inline", "application/pdf", false},
+		{"tool.exe", "application/x-msdownload", "application/x-msdownload", "attachment", "application/x-msdownload", true},
+		{"no-type", "", "application/octet-stream", "attachment", "application/octet-stream", true},
+		{"lying.html", "application/octet-stream", "text/plain; charset=utf-8", "inline", "application/octet-stream", true},
+		{"naïve \"name\"\r\n.txt", "text/plain", "text/plain; charset=utf-8", "inline", "text/plain", true},
 	}
 	for _, c := range cases {
 		var n Node
@@ -278,10 +278,11 @@ func TestFilesAreServedInert(t *testing.T) {
 		if !strings.Contains(csp, "default-src 'none'") || strings.Contains(csp, "script-src") || strings.HasPrefix(csp, "sandbox") != c.sandbox {
 			t.Errorf("%s: policy %q", c.name, csp)
 		}
-		// Asking for a download always gets an opaque attachment.
+		// Asking for a download always gets an attachment, with the file's
+		// own type unless a browser could run it.
 		res = a.get("/api/files/" + n.ID + "/content?dl=1")
 		res.Body.Close()
-		if res.Header.Get("Content-Type") != "application/octet-stream" || !strings.HasPrefix(res.Header.Get("Content-Disposition"), "attachment") {
+		if res.Header.Get("Content-Type") != c.wantDownload || !strings.HasPrefix(res.Header.Get("Content-Disposition"), "attachment") {
 			t.Errorf("%s: download served as %q %q", c.name, res.Header.Get("Content-Type"), res.Header.Get("Content-Disposition"))
 		}
 	}

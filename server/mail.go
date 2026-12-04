@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -531,7 +532,74 @@ func (s *Server) handleJMAP(w http.ResponseWriter, r *http.Request, u *User) {
 		return
 	}
 	body, _ := json.Marshal(map[string]any{"using": jmapUsing, "methodCalls": calls})
-	s.mailForward(w, r, u, "POST", "/jmap/", bytes.NewReader(body), "application/json", nil)
+	gets := false
+	for _, c := range calls {
+		gets = gets || c[0] == "Email/get"
+	}
+	if !gets {
+		s.mailForward(w, r, u, "POST", "/jmap/", bytes.NewReader(body), "application/json", nil)
+		return
+	}
+	// Attachments are handed out under the names and types fileIdentity
+	// gives them, so every screen and every download agrees.
+	req, err := http.NewRequestWithContext(r.Context(), "POST", s.cfg.MailURL+"/jmap/", bytes.NewReader(body))
+	if err != nil {
+		fail(w, 500, "mail error")
+		return
+	}
+	req.SetBasicAuth(u.Email, u.MailSecret)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := mailClient.Do(req)
+	if err != nil {
+		fail(w, 502, "The mail service is not responding.")
+		return
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 256<<20))
+	if err != nil {
+		fail(w, 502, "The mail service is not responding.")
+		return
+	}
+	if res.StatusCode == 200 {
+		raw = fixEmailResponses(raw, func(blob string) string { return s.blobType(r.Context(), u, acct, blob) })
+	}
+	w.Header().Set("Content-Type", res.Header.Get("Content-Type"))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(res.StatusCode)
+	w.Write(raw)
+}
+
+// mailBlob opens an attachment in the mailbox acct as the caller.
+func (s *Server) mailBlob(ctx context.Context, u *User, acct *mailAccount, blobID string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", s.cfg.MailURL+"/jmap/download/"+url.PathEscape(acct.ID)+"/"+url.PathEscape(blobID)+"/blob?accept=application/octet-stream", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.SetBasicAuth(u.Email, u.MailSecret)
+	return mailClient.Do(req)
+}
+
+// blobType reads the start of an attachment to tell its type, for the rare
+// part that declares none and has no extension. Blobs never change, so the
+// answer is kept.
+func (s *Server) blobType(ctx context.Context, u *User, acct *mailAccount, blobID string) string {
+	key := acct.ID + "/" + blobID
+	if t, found := recallSniff(key); found {
+		return t
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	res, err := s.mailBlob(ctx, u, acct, blobID)
+	if err != nil {
+		return ""
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return ""
+	}
+	t := newPeeker(res.Body).sniff()
+	rememberSniff(key, t)
+	return t
 }
 
 // callsAllowed applies the rules every request that reaches a mailbox
@@ -778,24 +846,37 @@ func (s *Server) handleMailBlob(w http.ResponseWriter, r *http.Request, u *User)
 		fail(w, code, msg)
 		return
 	}
-	name := r.PathValue("name")
-	accept := r.URL.Query().Get("type")
-	if accept == "" {
-		accept = "application/octet-stream"
+	res, err := s.mailBlob(r.Context(), u, acct, r.PathValue("blob"))
+	if err != nil {
+		fail(w, 502, "The mail service is not responding.")
+		return
 	}
-	path := "/jmap/download/" + url.PathEscape(acct.ID) + "/" + url.PathEscape(r.PathValue("blob")) + "/" + url.PathEscape(name) + "?accept=" + url.QueryEscape(accept)
-	s.mailForward(w, r, u, "GET", path, nil, "", func(h http.Header) {
-		// Attachments are data. Only plain raster images may render inline.
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
-		if inlineImage[accept] && r.URL.Query().Get("dl") == "" {
-			h.Set("Content-Type", accept)
-			h.Set("Cache-Control", "private, max-age=86400")
-		} else {
-			h.Set("Content-Type", "application/octet-stream")
-			h.Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
-		}
-	})
+	defer res.Body.Close()
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	if res.StatusCode != 200 {
+		h.Set("Content-Type", res.Header.Get("Content-Type"))
+		w.WriteHeader(res.StatusCode)
+		io.Copy(w, res.Body)
+		return
+	}
+	body := newPeeker(res.Body)
+	name, ctype := fileIdentity(cleanName(r.PathValue("name")), r.URL.Query().Get("type"), body.sniff)
+	// Attachments are data. Only plain raster images may render inline.
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	if inlineImage[ctype] && r.URL.Query().Get("dl") == "" {
+		h.Set("Content-Type", ctype)
+		h.Set("Cache-Control", "private, max-age=86400")
+	} else {
+		h.Set("Content-Type", downloadType(ctype))
+		h.Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
+	}
+	if res.ContentLength >= 0 {
+		h.Set("Content-Length", strconv.FormatInt(res.ContentLength, 10))
+	}
+	w.WriteHeader(200)
+	io.Copy(w, body.Reader())
 }
 
 func (s *Server) handleMailUpload(w http.ResponseWriter, r *http.Request, u *User) {

@@ -10,9 +10,21 @@ import { join } from 'node:path'
 // /assets/ is cached for good.
 const segVersion = JSON.parse(readFileSync(join(import.meta.dirname, 'node_modules/@mediapipe/tasks-vision/package.json'), 'utf8')).version
 const SEG = `/assets/seg-${segVersion}`
+// The data the PDF viewer's worker reads on demand: fonts that documents name
+// without embedding, colour profiles and image decoders. Kept on the device
+// so cached PDFs open offline, except the CJK character maps (1.6 MB, only
+// for East Asian text without embedded fonts).
+const pdfjsDir = join(import.meta.dirname, 'node_modules/pdfjs-dist')
+const PDFJS = `/assets/pdfjs-${JSON.parse(readFileSync(join(pdfjsDir, 'package.json'), 'utf8')).version}`
+const pdfjsData = {
+  standard_fonts: () => true,
+  iccs: () => true,
+  cmaps: () => true,
+  wasm: (name) => /^(openjpeg|jbig2|qcms_bg)\.wasm$/.test(name),
+}
 // Kept on the server until someone turns a background on: 40 MB that most
 // visits never need. Everything else in /assets/ is stored on the device.
-const onDemand = (f) => f.startsWith(SEG + '/') || f.startsWith('/assets/bg/')
+const onDemand = (f) => f.startsWith(SEG + '/') || f.startsWith('/assets/bg/') || f.startsWith(PDFJS + '/cmaps/')
 
 // After the build: write the service worker with the exact list of files to
 // keep offline, and a .gz beside every text asset so nginx never compresses
@@ -27,6 +39,10 @@ function offlineShell() {
       const wasm = join(import.meta.dirname, 'node_modules/@mediapipe/tasks-vision/wasm')
       for (const name of readdirSync(wasm)) copyFileSync(join(wasm, name), join(dist, SEG, name))
       for (const name of readdirSync(join(dist, 'assets/seg'))) renameSync(join(dist, 'assets/seg', name), join(dist, SEG, name))
+      for (const [sub, wanted] of Object.entries(pdfjsData)) {
+        mkdirSync(join(dist, PDFJS, sub), { recursive: true })
+        for (const name of readdirSync(join(pdfjsDir, sub))) if (wanted(name)) copyFileSync(join(pdfjsDir, sub, name), join(dist, PDFJS, sub, name))
+      }
       const files = []
       const walk = (dir, rel) => {
         for (const name of readdirSync(dir)) {
@@ -52,7 +68,7 @@ function offlineShell() {
 
 export default defineConfig({
   plugins: [preact(), offlineShell()],
-  define: { __SEG__: JSON.stringify(SEG) },
+  define: { __SEG__: JSON.stringify(SEG), __PDFJS__: JSON.stringify(PDFJS) },
   build: {
     target: 'es2022',
     assetsInlineLimit: 0,

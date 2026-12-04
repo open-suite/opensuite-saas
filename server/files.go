@@ -14,7 +14,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -436,7 +435,11 @@ func (s *Server) storeFile(u *User, id, parent, name, ctype string, body io.Read
 		return nil, 500, "storage error"
 	}
 	defer os.Remove(tmp.Name())
-	size, err := io.Copy(tmp, io.LimitReader(body, limit+1))
+	// A name without an extension gets its type's, and a generic type is
+	// replaced by what the extension or the first bytes say.
+	in := newPeeker(io.LimitReader(body, limit+1))
+	name, ctype = fileIdentity(cleanName(name), ctype, in.sniff)
+	size, err := io.Copy(tmp, in.Reader())
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
@@ -447,14 +450,6 @@ func (s *Server) storeFile(u *User, id, parent, name, ctype string, body io.Read
 		return nil, 413, "That file is too large."
 	}
 	name = cleanName(name)
-	ctype, _, _ = mime.ParseMediaType(ctype)
-	if ctype == "" || ctype == "application/octet-stream" {
-		if byExt, _, _ := mime.ParseMediaType(mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))); byExt != "" {
-			ctype = byExt
-		} else {
-			ctype = "application/octet-stream"
-		}
-	}
 	t := now()
 	if _, err := s.w.Exec(`INSERT INTO nodes(id, org_id, owner_id, parent_id, kind, name, mime, size, created, updated) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 		id, u.OrgID, u.ID, parent, "file", name, ctype, size, t, t); err != nil {
@@ -696,14 +691,21 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, n *Node) {
 		return
 	}
 	defer f.Close()
-	ctype, inline := servedType(n.Mime)
+	// Files stored before fileIdentity existed may lack an extension or a
+	// type; they get both on the way out.
+	name, kind := fileIdentity(n.Name, n.Mime, func() string {
+		t := newPeeker(f).sniff()
+		f.Seek(0, io.SeekStart)
+		return t
+	})
+	ctype, inline := servedType(kind)
 	disposition := "inline"
 	if !inline || r.URL.Query().Has("dl") {
-		ctype, disposition = "application/octet-stream", "attachment"
+		ctype, disposition = downloadType(kind), "attachment"
 	}
 	h := w.Header()
 	h.Set("Content-Type", ctype)
-	h.Set("Content-Disposition", disposition+"; filename*=UTF-8''"+url.PathEscape(n.Name))
+	h.Set("Content-Disposition", disposition+"; filename*=UTF-8''"+url.PathEscape(name))
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("Referrer-Policy", "no-referrer")
@@ -869,18 +871,7 @@ func (s *Server) copyFromMail(w http.ResponseWriter, r *http.Request, u *User, b
 		fail(w, code, msg)
 		return
 	}
-	name = cleanName(name)
-	if ctype == "" {
-		ctype = "application/octet-stream"
-	}
-	path := "/jmap/download/" + url.PathEscape(acct.ID) + "/" + url.PathEscape(blobID) + "/" + url.PathEscape(name) + "?accept=" + url.QueryEscape(ctype)
-	req, err := http.NewRequestWithContext(r.Context(), "GET", s.cfg.MailURL+path, nil)
-	if err != nil {
-		fail(w, 500, "mail error")
-		return
-	}
-	req.SetBasicAuth(u.Email, u.MailSecret)
-	res, err := mailClient.Do(req)
+	res, err := s.mailBlob(r.Context(), u, acct, blobID)
 	if err != nil {
 		fail(w, 502, "The mail service is not responding.")
 		return
@@ -950,10 +941,11 @@ func (s *Server) fileToMail(r *http.Request, u *User, id string) (*jmapPart, int
 	}
 	req.ContentLength = n.Size
 	req.SetBasicAuth(u.Email, u.MailSecret)
-	ctype := n.Mime
-	if ctype == "" {
-		ctype = "application/octet-stream"
-	}
+	name, ctype := fileIdentity(n.Name, n.Mime, func() string {
+		t := newPeeker(f).sniff()
+		f.Seek(0, io.SeekStart)
+		return t
+	})
 	req.Header.Set("Content-Type", ctype)
 	res, err := mailClient.Do(req)
 	if err != nil {
@@ -966,7 +958,7 @@ func (s *Server) fileToMail(r *http.Request, u *User, id string) (*jmapPart, int
 	if res.StatusCode >= 300 || json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&up) != nil || up.BlobID == "" {
 		return nil, 502, "The mail service refused that file."
 	}
-	return &jmapPart{BlobID: up.BlobID, Type: ctype, Name: n.Name, Size: n.Size}, 0, ""
+	return &jmapPart{BlobID: up.BlobID, Type: ctype, Name: name, Size: n.Size}, 0, ""
 }
 
 // ensureColumn adds a column to a table created by an earlier version.
