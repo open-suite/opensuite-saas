@@ -493,6 +493,28 @@ const painted = (sel) => { const el = document.querySelector(sel); return !!el &
       await A.keyboard.press(mod + '+z')
       await B.waitForSelector('.chart svg.ch rect.ch-bar', { timeout: 8000 })
       ok('charts: Delete removes a chart and Undo brings it back')
+
+      // A chart made while the connection is down, its title typed but never
+      // confirmed, then the sheet closed (Back, so the box is never left) and
+      // the tab reloaded: the device kept both, and they reach the server
+      // when the sheet is opened again.
+      const url = A.url()
+      await A.evaluate(() => { const k = window.__sheet.sock; k.connect = () => {}; k.ws.close() })
+      await A.waitForFunction(() => !window.__sheet.online)
+      await A.click('.sheet-main > .grid-wrap .grid-scroll', { position: cell(2, 3) })
+      await A.click('[aria-label="Insert chart"]')
+      await A.waitForFunction(() => document.querySelectorAll('.chart').length === 2)
+      await A.click('[aria-label="Chart title"]')
+      await A.keyboard.type('Made offline')
+      await A.evaluate(() => history.back())
+      await A.waitForSelector('.rail')
+      await A.waitForTimeout(300)
+      await A.goto(BASE + '/')
+      await A.waitForSelector('.rail')
+      await A.goto(url)
+      await A.waitForFunction(() => window.__sheet?.online && window.__sheet.saved, null, { timeout: 8000 })
+      await B.waitForSelector('.chart .ch-title >> text=Made offline', { timeout: 8000 })
+      ok('charts: a chart made offline and closed unconfirmed is kept and reaches the colleague')
     }
 
     await A.goto(BASE + '/')

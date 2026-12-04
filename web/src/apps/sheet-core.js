@@ -10,7 +10,7 @@ import init, { Model } from '@ironcalc/wasm-xlsx'
 import wasmUrl from '@ironcalc/wasm-xlsx/wasm_bg.wasm?url'
 import { DocSocket, fetchState } from '../lib/sync.js'
 import { whenCreated } from '../lib/docs.js'
-import { kvGet, kvSet } from '../lib/idb.js'
+import { kvGet, kvSet, kvDel } from '../lib/idb.js'
 import { csvSnapshot } from '../lib/csv.js'
 import { colorFor, debounce } from '../lib/util.js'
 import { blank, applyDiff, loadModel, colName, sheetText, timezone } from './sheet-data.js'
@@ -30,12 +30,27 @@ engine()
 
 // Device copies of recently used spreadsheets, held in memory so opening one
 // does not wait even for local storage.
-const warm = new Map() // doc id -> { seq, bytes }
+//
+// A copy is { seq, bytes, pending }: the workbook as the server had it at
+// seq, and our own edits made after that which the server has not confirmed,
+// as the frames that carry them (in send order). On the device the two halves
+// are separate keys: `sheet:` is rewritten only when nothing is unconfirmed,
+// `sheet-pending:` on every edit, so an edit is on the device before the
+// server has it and survives closing the sheet or the tab. Opening resends the
+// pending frames with their ids, and the server's replay from seq recognises
+// the ones that did arrive.
+const warm = new Map() // doc id -> { seq, bytes, pending }
+const PENDING = 'sheet-pending:'
 
 function keepWarm(id, copy) {
   warm.delete(id)
   warm.set(id, copy)
   if (warm.size > 16) warm.delete(warm.keys().next().value)
+}
+
+async function deviceCopy(id) {
+  const [copy, pending] = await Promise.all([kvGet('sheet:' + id), kvGet(PENDING + id)])
+  return pending?.length ? { seq: 0, bytes: null, ...copy, pending } : copy
 }
 
 // prewarmSheets runs while idle: device copies are read into memory, and a
@@ -47,8 +62,10 @@ export async function prewarmSheets(ids) {
   for (const id of ids) {
     if (warm.has(id)) continue
     try {
-      let copy = await kvGet('sheet:' + id)
-      if (!copy?.bytes) {
+      let copy = await deviceCopy(id)
+      // Never replace a copy that has unconfirmed edits: they were made on
+      // top of its seq, not on top of the server's latest state.
+      if (!copy?.bytes && !copy?.pending) {
         const state = await fetchState(id)
         await engine()
         const m = loadModel(state)
@@ -142,6 +159,10 @@ export class Sheet {
     this.painter = null // styles picked up by Paint format, until used
     this.cf = { rules: [], stats: new Map() } // conditional formatting on the open sheet
     this.sheetRules = []
+    this.confirmed = { seq: 0, bytes: null } // the device copy's confirmed half
+    // Panels register here anything typed but not yet applied (a chart title,
+    // say); it is applied before the sheet closes or the tab goes away.
+    this.beforeClose = new Set()
     this.saveLocal = debounce(() => this.cacheNow(), 1200)
     this.tell = debounce(() => this.sendPresence(), 60)
   }
@@ -162,7 +183,7 @@ export class Sheet {
     // With the engine loaded and a copy in memory, the grid is drawn in the
     // same frame as the click that opened it.
     if (hot && engineUp) this.start(hot)
-    else Promise.all([hot || kvGet('sheet:' + this.id), engine()]).then(([cached]) => this.closed || this.start(cached))
+    else Promise.all([hot || deviceCopy(this.id), engine()]).then(([cached]) => this.closed || this.start(cached))
   }
 
   start(cached) {
@@ -174,6 +195,7 @@ export class Sheet {
         this.model = Model.fromBytes(cached.bytes, 'en')
         this.base = cached.bytes
         since = cached.seq
+        this.confirmed = { seq: since, bytes: cached.bytes }
       } catch {}
     }
     if (this.frozen) {
@@ -183,6 +205,23 @@ export class Sheet {
       } catch {}
     }
     if (!this.model) this.model = blank(this.title)
+    // Our edits the server had not confirmed when this sheet was last closed.
+    let pending = []
+    if (!this.frozen && cached?.pending?.length) {
+      try {
+        for (const frame of cached.pending) {
+          const diff = frame.slice(9)
+          this.apply(diff)
+          this.mine.push(diff)
+        }
+        pending = cached.pending
+      } catch {
+        // Unreadable: start again from the server's copy.
+        this.model.free()
+        this.model = this.base ? Model.fromBytes(this.base, 'en') : blank(this.title)
+        this.mine = []
+      }
+    }
     const t1 = performance.now()
     this.afterLoad()
     const t2 = performance.now()
@@ -225,6 +264,7 @@ export class Sheet {
           // One of ours, confirmed during a replay after reconnecting.
           this.mine.shift()
           this.log.push(diff)
+          this.keepPending()
         } else if (this.mine.length === 0) {
           this.log.push(diff)
           this.apply(diff)
@@ -238,6 +278,7 @@ export class Sheet {
       ack: () => {
         const diff = this.mine.shift()
         if (diff) this.log.push(diff)
+        this.keepPending()
         this.saveLocal()
         this.onChange()
       },
@@ -270,15 +311,28 @@ export class Sheet {
         this.online = online
         this.onChange()
       },
-    }, since, whenCreated(this.id))
+    }, since, whenCreated(this.id), pending)
     // Search: the socket sends these words to the server's index (lib/sync.js).
     this.sock.text = () => sheetText(this.model)
+    // Closing the tab is closing the sheet: what was being typed is applied
+    // and the device copy written while the page can still do it.
+    this.onHide = () => this.flush()
+    addEventListener('pagehide', this.onHide)
+  }
+
+  // flush applies whatever is half-typed (a cell, a chart title) and writes
+  // the device copy now rather than after the usual pause.
+  flush() {
+    if (!this.model || this.frozen) return
+    for (const f of this.beforeClose) f()
+    if (this.draft !== null) this.commit()
+    this.cacheNow()
   }
 
   close() {
+    this.flush()
     this.closed = true
-    if (this.draft !== null) this.commit()
-    this.cacheNow()
+    removeEventListener('pagehide', this.onHide)
     this.sock?.close()
     this.ro?.disconnect()
     cancelAnimationFrame(this.frame)
@@ -338,6 +392,7 @@ export class Sheet {
     if (diff.length > 1) {
       this.mine.push(diff)
       this.sock.sendUpdate(diff)
+      this.keepPending()
     }
     this.changed(true)
   }
@@ -355,13 +410,29 @@ export class Sheet {
     return this.mine.length === 0
   }
 
-  // The device copy is only written when it equals a known server sequence,
-  // so reopening can resume from exactly that point.
+  // The device copy's workbook is only written when it equals a known server
+  // sequence, so reopening can resume from exactly that point; until then
+  // our unconfirmed edits are kept beside the last such copy (keepPending).
   cacheNow() {
-    if (!this.model || this.mine.length || !this.sock) return
+    if (!this.model || !this.sock) return
+    if (this.mine.length) return this.keepPending()
     const copy = { seq: this.sock.seq, bytes: this.model.toBytes() }
+    this.confirmed = copy
     keepWarm(this.id, copy)
     kvSet('sheet:' + this.id, copy)
+  }
+
+  // keepPending stores our unconfirmed edits on the device at once, on top of
+  // the last confirmed copy. Cheap: the frames are small and the workbook is
+  // not serialised. Clearing them before a newer workbook is written keeps
+  // the device from ever holding an edit twice: at worst it holds an older
+  // workbook, and the server's replay brings it up to date.
+  keepPending() {
+    if (!this.sock || this.frozen) return
+    const pending = [...this.sock.pending.values()]
+    keepWarm(this.id, pending.length ? { ...this.confirmed, pending } : this.confirmed)
+    if (pending.length) kvSet(PENDING + this.id, pending)
+    else kvDel(PENDING + this.id)
   }
 
   compact() {

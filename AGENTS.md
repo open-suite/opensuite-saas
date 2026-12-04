@@ -41,7 +41,11 @@ updates (order-free). Spreadsheets send engine diffs (order-dependent), so the
 client keeps `base + log (server order) + mine (unconfirmed)` and rebuilds in
 server order when someone else's edit lands in between (`apps/sheet-core.js`).
 A client offers a compacting snapshot only when its state equals a known
-sequence number.
+sequence number. A spreadsheet's unconfirmed edits are kept on the device
+at once (`sheet-pending:<id>`, beside the confirmed copy `sheet:<id>`) and
+resent with their original op ids when it is opened again, so closing a
+sheet or tab while offline or reconnecting loses nothing; panels register
+half-typed text in `Sheet.beforeClose`.
 
 Sync message 10 is plain text from a client with edit rights, for the search
 index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.

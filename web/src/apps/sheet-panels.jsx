@@ -175,7 +175,7 @@ export function ViewBar({ s, onClose, onLink }) {
     <div class="sp-viewbar" role="region" aria-label="Filter view">
       <Filter size={15} />
       <span>Filter view</span>
-      <TextField aria-label="Filter view name" class="input sp-viewname" value={v.name} onCommit={rename} />
+      <TextField aria-label="Filter view name" class="input sp-viewname" s={s} value={v.name} onCommit={rename} />
       <span class="sp-range">{v.ref ? rangeText(s.model, v.ref, s.sheet) : ''}</span>
       <span class="grow" />
       <span class="sp-note">Only you see this filter while the view is open.</span>

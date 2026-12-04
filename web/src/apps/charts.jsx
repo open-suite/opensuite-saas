@@ -119,17 +119,47 @@ export function ChartLayer({ s, selected, onSelect, onEdit }) {
 }
 
 // A text box that commits on Enter or when left, and is never overwritten
-// while someone is typing in it.
-export function TextField({ value, onCommit, error, ...rest }) {
+// while someone is typing in it. Given the sheet `s`, what is typed is also
+// committed when the box goes away or the sheet closes, so leaving without
+// pressing Enter loses nothing. `live` (ms) commits while typing, after that
+// pause; for text whose half-typed form is still valid, like a title.
+export function TextField({ value, onCommit, error, s, live, ...rest }) {
   const [v, setV] = useState(value)
   const focused = useRef(false)
+  const at = useRef({}) // { commit, sent, timer }: the latest commit, and what it last sent
+  const box = useRef()
   useEffect(() => {
     if (!focused.current) setV(value)
+    at.current.sent = undefined
   }, [value])
-  const commit = () => v !== value && onCommit(v)
+  const commit = (text = v) => {
+    clearTimeout(at.current.timer)
+    if (text === value || text === at.current.sent || (s && !s.model)) return
+    at.current.sent = text
+    onCommit(text)
+  }
+  at.current.commit = commit
+  useEffect(() => {
+    if (!s) return
+    // The box itself, not the last render: a key pressed just before the
+    // tab closes may not have been rendered yet.
+    const flush = () => at.current.commit(box.current?.value)
+    s.beforeClose.add(flush)
+    return () => {
+      s.beforeClose.delete(flush)
+      flush()
+    }
+  }, [s])
   return (
-    <input class="input" {...rest} value={v} aria-invalid={error || undefined}
-      onInput={(e) => setV(e.target.value)}
+    <input class="input" {...rest} ref={box} value={v} aria-invalid={error || undefined}
+      onInput={(e) => {
+        const text = e.target.value
+        setV(text)
+        if (live) {
+          clearTimeout(at.current.timer)
+          at.current.timer = setTimeout(() => at.current.commit(text), live)
+        }
+      }}
       onFocus={() => (focused.current = true)}
       onBlur={() => { focused.current = false; commit() }}
       onKeyDown={(e) => e.key === 'Enter' && e.target.blur()} />
@@ -169,7 +199,7 @@ export function ChartPanel({ s, chart, onClose, onDelete }) {
         </div>
         <Field label="Data range" error={bad ? 'Enter a range such as A1:C8' : ''}>
           <div class="row">
-            <TextField aria-label="Data range" key={chart.id} spellcheck={false} value={chart.ref ? rangeText(s.model, chart.ref, s.sheet) : ''} error={bad} onCommit={setRange} />
+            <TextField aria-label="Data range" key={chart.id} s={s} spellcheck={false} value={chart.ref ? rangeText(s.model, chart.ref, s.sheet) : ''} error={bad} onCommit={setRange} />
             <IconButton icon={Crosshair} label="Use the selected cells" onClick={useSelection} />
           </div>
         </Field>
@@ -178,10 +208,10 @@ export function ChartPanel({ s, chart, onClose, onDelete }) {
           <Check label="First column is labels" checked={chart.labels} onChange={(v) => set({ labels: v })} />
           <Check label="Switch rows and columns" checked={chart.byRows} onChange={(v) => set({ byRows: v })} />
         </div>
-        <Field label="Title"><TextField aria-label="Chart title" key={chart.id} value={chart.title || ''} placeholder="Add a title" onCommit={(v) => set({ title: v.trim() })} /></Field>
+        <Field label="Title"><TextField aria-label="Chart title" key={chart.id} s={s} live={500} value={chart.title || ''} placeholder="Add a title" onCommit={(v) => set({ title: v.trim() })} /></Field>
         {chart.type !== 'pie' && <>
-          <Field label="Horizontal axis"><TextField aria-label="Horizontal axis title" key={chart.id} value={chart.xTitle || ''} placeholder="Add an axis title" onCommit={(v) => set({ xTitle: v.trim() })} /></Field>
-          <Field label="Vertical axis"><TextField aria-label="Vertical axis title" key={chart.id} value={chart.yTitle || ''} placeholder="Add an axis title" onCommit={(v) => set({ yTitle: v.trim() })} /></Field>
+          <Field label="Horizontal axis"><TextField aria-label="Horizontal axis title" key={chart.id} s={s} live={500} value={chart.xTitle || ''} placeholder="Add an axis title" onCommit={(v) => set({ xTitle: v.trim() })} /></Field>
+          <Field label="Vertical axis"><TextField aria-label="Vertical axis title" key={chart.id} s={s} live={500} value={chart.yTitle || ''} placeholder="Add an axis title" onCommit={(v) => set({ yTitle: v.trim() })} /></Field>
         </>}
         <Field label="Legend">
           <select class="select" aria-label="Legend" value={chart.legend || 'bottom'} onChange={(e) => set({ legend: e.target.value })}>

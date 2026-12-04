@@ -58,11 +58,14 @@ export class DocSocket {
   // handlers: base(seq, bytes), update(seq, bytes, mine), synced(seq),
   //           awareness(peer, bytes), leave(peer), hello(peer, canEdit),
   //           title(text), status(online)
-  constructor(id, handlers, since = 0, ready = Promise.resolve()) {
+  // pending: update frames a previous session sent (or meant to send) but
+  // never saw confirmed, kept on the device; they are sent again with their
+  // original ids, so the server stores each only once.
+  constructor(id, handlers, since = 0, ready = Promise.resolve(), pending = []) {
     this.id = id
     this.h = handlers
     this.seq = since
-    this.pending = new Map() // op id (hex) -> framed payload
+    this.pending = new Map(pending.map((f) => [hex(f.subarray(1, 9)), f])) // op id (hex) -> framed payload, send order
     this.synced = false
     this.closed = false
     this.retry = 0
