@@ -194,19 +194,68 @@ func (s *Server) mailSetup(ctx context.Context, base string) error {
 	return s.mailRelay(ctx, base)
 }
 
-// mailRelay routes outbound mail through a smarthost when OS_MAIL_RELAY is
-// set (host:port:user:password); otherwise the engine delivers directly.
+// relayLogin is one account on the outbound relay.
+type relayLogin struct {
+	Host     string
+	Port     int
+	User     string
+	Password string
+}
+
+// parseRelay reads OS_MAIL_RELAY: one host:port:user:password per line, or
+// file:/path to read the lines from a file. The first line carries mail from
+// any sender. Relays such as MXroute or Gmail only accept mail from their
+// login's own address, so a further line whose user is an address carries
+// that address's mail with its own login.
+func parseRelay(v string) ([]relayLogin, error) {
+	if path, ok := strings.CutPrefix(v, "file:"); ok {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		v = string(b)
+	}
+	var out []relayLogin
+	for _, line := range strings.Split(v, "\n") {
+		if line = strings.TrimSpace(line); line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		p := strings.SplitN(line, ":", 4)
+		port, err := strconv.Atoi(p[min(1, len(p)-1)])
+		if len(p) != 4 || err != nil || strings.ContainsAny(p[2], "'\\") {
+			return nil, errf("OS_MAIL_RELAY: each line must be host:port:user:password")
+		}
+		out = append(out, relayLogin{p[0], port, p[2], p[3]})
+	}
+	return out, nil
+}
+
+// relayStrategy routes local domains locally, each address with a login of
+// its own through that login's route, and everything else through the first.
+func relayStrategy(logins []relayLogin) map[string]any {
+	match := map[string]any{"0": map[string]string{"if": "is_local_domain(rcpt_domain)", "then": "'local'"}}
+	for i, l := range logins[1:] {
+		match[itoa(i+1)] = map[string]string{"if": "sender == '" + strings.ToLower(l.User) + "'", "then": "'" + relayRouteName(i+1) + "'"}
+	}
+	return map[string]any{"match": match, "else": "'smarthost'"}
+}
+
+func relayRouteName(i int) string {
+	if i == 0 {
+		return "smarthost"
+	}
+	return "smarthost-" + itoa(i)
+}
+
+// mailRelay routes outbound mail through the relay in OS_MAIL_RELAY;
+// without one the engine delivers directly.
 func (s *Server) mailRelay(ctx context.Context, base string) error {
-	relay := env("OS_MAIL_RELAY", "")
-	if relay == "" {
-		return nil
+	logins, err := parseRelay(env("OS_MAIL_RELAY", ""))
+	if err != nil || len(logins) == 0 {
+		return err
 	}
-	p := strings.SplitN(relay, ":", 4)
-	if len(p) != 4 {
-		return errf("OS_MAIL_RELAY must be host:port:user:password")
-	}
-	// The engine has built-in routes ("mx", "local"); ours is the one named
-	// "smarthost", created once and updated when the setting changes.
+	// The engine has built-in routes ("mx", "local"); ours are named
+	// "smarthost" and "smarthost-<n>", kept in step with the setting.
 	res, err := s.jmapAdmin(ctx, base, jmapCall{"x:MtaRoute/get", map[string]any{"properties": []string{"name"}}})
 	if err != nil {
 		return err
@@ -215,51 +264,44 @@ func (s *Server) mailRelay(ctx context.Context, base string) error {
 		List []struct{ ID, Name string } `json:"list"`
 	}
 	json.Unmarshal(res[0].Args, &g)
-	port := 587
-	json.Unmarshal([]byte(p[1]), &port)
-	route := map[string]any{
-		"host": p[0], "port": port, "protocol": "smtp", "implicitTls": port == 465,
-		"authUsername": p[2], "authSecret": map[string]string{"@type": "Value", "secret": p[3]}}
-	set := map[string]any{"update": map[string]any{}}
+	existing := map[string]string{}
 	for _, r := range g.List {
-		if r.Name == "smarthost" {
-			set["update"] = map[string]any{r.ID: route}
+		existing[r.Name] = r.ID
+	}
+	create, update, destroy := map[string]any{}, map[string]any{}, []string{}
+	for i, l := range logins {
+		name := relayRouteName(i)
+		route := map[string]any{
+			"host": l.Host, "port": l.Port, "protocol": "smtp", "implicitTls": l.Port == 465,
+			"authUsername": l.User, "authSecret": map[string]string{"@type": "Value", "secret": l.Password}}
+		if id, ok := existing[name]; ok {
+			update[id] = route
+			delete(existing, name)
+		} else {
+			route["@type"], route["name"] = "Relay", name
+			create["r"+itoa(i)] = route
 		}
 	}
-	if len(set["update"].(map[string]any)) == 0 {
-		route["@type"], route["name"] = "Relay", "smarthost"
-		set = map[string]any{"create": map[string]any{"r": route}}
-	}
-	// Some relays (MXroute, Gmail, Microsoft 365) accept only the login as the
-	// envelope sender. OS_MAIL_RELAY_SENDER makes every message people send
-	// carry that envelope sender; the From people see is unchanged, and
-	// bounces go to that address.
-	rewrite := map[string]any{"match": map[string]any{}, "else": "false"}
-	if sender := env("OS_MAIL_RELAY_SENDER", ""); sender != "" {
-		if !strings.Contains(sender, "@") || strings.ContainsAny(sender, "'\\ ") {
-			return errf("OS_MAIL_RELAY_SENDER must be one address")
+	for name, id := range existing {
+		if strings.HasPrefix(name, "smarthost-") {
+			destroy = append(destroy, id)
 		}
-		rewrite = map[string]any{"match": map[string]any{"0": map[string]string{
-			"if": "!is_empty(authenticated_as)", "then": "'" + sender + "'"}}, "else": "false"}
 	}
+	// Routes are created before the strategy that names them, and removed after.
 	res, err = s.jmapAdmin(ctx, base,
-		jmapCall{"x:MtaRoute/set", set},
-		jmapCall{"x:MtaOutboundStrategy/set", map[string]any{"update": map[string]any{"singleton": map[string]any{"route": map[string]any{
-			"match": map[string]any{"0": map[string]string{"if": "is_local_domain(rcpt_domain)", "then": "'local'"}}, "else": "'smarthost'"}}}}},
-		jmapCall{"x:MtaStageMail/set", map[string]any{"update": map[string]any{"singleton": map[string]any{"rewrite": rewrite}}}},
+		jmapCall{"x:MtaRoute/set", map[string]any{"create": create, "update": update}},
+		jmapCall{"x:MtaOutboundStrategy/set", map[string]any{"update": map[string]any{"singleton": map[string]any{"route": relayStrategy(logins)}}}},
+		jmapCall{"x:MtaRoute/set", map[string]any{"destroy": destroy}},
 	)
 	if err != nil {
 		return err
 	}
-	var sr setResult
-	json.Unmarshal(res[0].Args, &sr)
-	if len(sr.NotCreated) > 0 || len(sr.NotUpdated) > 0 {
-		return errf("mail engine refused the relay: %s", res[0].Args)
-	}
-	var stage setResult
-	json.Unmarshal(res[2].Args, &stage)
-	if res[2].Name != "x:MtaStageMail/set" || len(stage.NotUpdated) > 0 {
-		return errf("mail engine refused the relay sender: %s", res[2].Args)
+	for _, r := range res {
+		var sr setResult
+		json.Unmarshal(r.Args, &sr)
+		if !strings.HasSuffix(r.Name, "/set") || len(sr.NotCreated) > 0 || len(sr.NotUpdated) > 0 || len(sr.NotDestroyed) > 0 {
+			return errf("mail engine refused the relay: %s", r.Args)
+		}
 	}
 	// Outbound routing is read at startup; without a reload the engine keeps
 	// delivering directly.

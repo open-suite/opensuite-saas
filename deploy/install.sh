@@ -17,8 +17,6 @@ ACME_EMAIL=${2:?usage: install.sh <domain> <acme-email> [mail-domain]}
 MAIL_DOMAIN=${3:-$DOMAIN}
 # "file:/path" reads the address from a file on the server.
 case "$ACME_EMAIL" in file:*) ACME_EMAIL=$(cat "${ACME_EMAIL#file:}") ;; esac
-# The relay carries a password, so it can also live in a file on the server.
-case "${OS_MAIL_RELAY:-}" in file:*) OS_MAIL_RELAY=$(cat "${OS_MAIL_RELAY#file:}") ;; esac
 # So do the demo organisation's passwords (<org id>,<login>:<password>,...).
 case "${OS_DEMO:-}" in file:*) OS_DEMO=$(cat "${OS_DEMO#file:}") ;; esac
 
@@ -131,7 +129,6 @@ OS_MATRIX_URL=http://127.0.0.1:8008
 OS_MATRIX_NAME=$DOMAIN
 OS_MAIL_URL=http://127.0.0.1:8446
 OS_MAIL_RELAY=${OS_MAIL_RELAY:-}
-OS_MAIL_RELAY_SENDER=${OS_MAIL_RELAY_SENDER:-}
 OS_SIGNUP=${OS_SIGNUP:-open}
 OS_SIGNUP_CODE=${OS_SIGNUP_CODE:-}
 OS_OPERATORS=${OS_OPERATORS:-}

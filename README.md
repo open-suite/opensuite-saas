@@ -88,10 +88,10 @@ service restarts only if its binary or configuration changed. Optional
 settings pass through the environment: `OS_SIGNUP` (`open`, `code`, `closed`),
 `OS_SIGNUP_CODE`, `OS_OPERATORS` (sign-in addresses of platform operators),
 `OS_MAIL_RELAY` (`host:port:user:password` for an outbound smarthost, or
-`file:/path` to read it from a file on the server), `OS_MAIL_RELAY_SENDER`
-(for relays such as MXroute or Gmail that only accept their login as the
-envelope sender: every message people send carries this address as envelope
-sender; the From they see is unchanged), `OS_DEMO`
+`file:/path` to read it from a file on the server; relays such as MXroute or
+Gmail only send mail from their login's own address, so the file can hold one
+`host:port:user:password` line per address, the first line carrying everyone
+else), `OS_DEMO`
 (`<org id>,<login>:<password>,...`, or `file:/path`: a public demo
 organisation, put back to the example story in `server/demo/` every morning at
 04:00 Berlin time and from Admin → All organisations), and

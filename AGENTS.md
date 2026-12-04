@@ -438,11 +438,15 @@ go-imap gotchas:
   mail domain `kentonasian.com`. Changes it needs go into this project and
   are then deployed there; no fork, only settings. Reach it through `het`
   like the demo box.
-- Deploy: `OS_SIGNUP=closed OS_OPERATORS=gareth@kentonasian.com OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_MAIL_RELAY_SENDER=website@kentonasian.com deploy/deploy.sh ka-server office.kentonasian.com gareth@kentonasian.com kentonasian.com`
-- Outbound goes through MXroute (`sunfire.mxrouting.net:587`, login
-  `website@kentonasian.com`), which already signs kentonasian.com (DKIM
-  selector `x`, SPF `include:mxroute.com`). MXroute only accepts its login as
-  envelope sender, hence `OS_MAIL_RELAY_SENDER`.
+- Deploy: `OS_SIGNUP=closed OS_OPERATORS=gareth@kentonasian.com OS_MAIL_RELAY=file:/etc/opensuite/mail-relay deploy/deploy.sh ka-server office.kentonasian.com gareth@kentonasian.com kentonasian.com`
+- Outbound goes through MXroute (`sunfire.mxrouting.net:587`), which already
+  signs kentonasian.com (DKIM selector `x`, SPF `include:mxroute.com`).
+  MXroute refuses any envelope sender or From header but the login's own
+  address, so `/etc/opensuite/mail-relay` holds one line per MXroute mailbox
+  (each address sends as itself), the first (website@) carrying the rest. An
+  address with no MXroute mailbox (bookings@) cannot send until it has one.
+- Trial (from 2026-12-04): MX still points at MXroute. The `mx-sync.timer`
+  runs `/root/mx/import-all.sh` every 2 minutes, a one-way read-only copy.
 - Organisation `2x74fdcpfe` (team plan): people gareth (owner), al, aldot,
   isabel, debbie; groups bookings, invoices, reports, website. Their MXroute
   mail was copied in with `/root/mx/import-all.sh` (passwords in
