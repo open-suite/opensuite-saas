@@ -203,6 +203,11 @@ func (s *Server) mailCall(w http.ResponseWriter, r *http.Request, u *User, calls
 		fail(w, 502, "The mail service could not do that: "+err.Error())
 		return nil
 	}
+	for i := range res {
+		if res[i].Name == "Email/get" {
+			res[i].Args, _ = fixEmailList(res[i].Args, func(blob string) string { return s.blobType(ctx, u, acct, blob) })
+		}
+	}
 	return res
 }
 
@@ -543,10 +548,16 @@ func (s *Server) resolveAttachments(w http.ResponseWriter, r *http.Request, u *U
 			}
 			m.attach = append(m.attach, *p)
 		case a.BlobID != "":
-			if a.Type == "" {
-				a.Type = "application/octet-stream"
+			var sniff func() string
+			if acct, code, _ := s.mailAccount(r, u); code == 0 {
+				sniff = func() string { return s.blobType(r.Context(), u, acct, a.BlobID) }
 			}
-			m.attach = append(m.attach, jmapPart{BlobID: a.BlobID, Name: cleanName(a.Name), Type: a.Type})
+			name := strings.TrimSpace(a.Name)
+			if name != "" {
+				name = cleanName(name)
+			}
+			name, ctype := fileIdentity(name, a.Type, sniff)
+			m.attach = append(m.attach, jmapPart{BlobID: a.BlobID, Name: cleanName(name), Type: ctype})
 		default:
 			fail(w, 400, "Each attachment needs a blobId or a fileId.")
 			return false
