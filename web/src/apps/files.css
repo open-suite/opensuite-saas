@@ -106,6 +106,27 @@ button.drive-th:not(:disabled):hover, .drive-th.on { color: var(--ink); }
 .preview-frame { flex: 1; width: 100%; border: 0; background: var(--bg); }
 .preview-scroll { flex: 1; overflow: auto; padding: 20px; }
 .preview-text { max-width: 920px; margin: 0 auto; padding: 22px 26px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.preview-body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+/* Download and Save to Files, floating in the attachment overlay's corner. */
+.preview-float { position: absolute; right: 18px; bottom: 18px; z-index: 2; display: flex; gap: 6px; padding: 5px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-2); }
+.preview-float .btn { height: 34px; }
+.preview-float .btn:hover { text-decoration: none; }
+.preview-count { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* The PDF and image viewers' floating tools: pages and zoom. */
+.pdf-tools { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; box-shadow: var(--shadow-2); }
+.pdf-at { min-width: 64px; padding: 0 6px; text-align: center; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pdf-zoom { min-width: 52px; height: 30px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.pdf-zoom:hover { background: var(--sunken); }
+.pdf-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
+
+/* The image viewer (ImageView): fitted to the window, or zoomed and scrolled. */
+.img-view { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.img-stage { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 20px 20px 72px; }
+.img-stage.zoomed { grid-template: max-content / max-content; justify-content: safe center; align-content: safe center; }
+.img-stage img { margin: auto; display: block; border-radius: 4px; box-shadow: var(--shadow-1); background: repeating-conic-gradient(var(--sunken) 0 25%, var(--bg) 0 50%) 0 0 / 18px 18px; cursor: zoom-in; }
+.img-stage.fit img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.img-stage.zoomed img { max-width: none; max-height: none; cursor: zoom-out; }
 
 /* public link page */
 .public { height: 100%; display: flex; flex-direction: column; background: var(--canvas); }
@@ -142,4 +163,6 @@ button.drive-th:not(:disabled):hover, .drive-th.on { color: var(--ink); }
   .ftile-art { height: 96px; }
   .preview-stage, .preview-scroll { padding: 10px; }
   .preview-text { padding: 14px; }
+  .preview-float { top: 10px; right: 10px; bottom: auto; } /* clear of the PDF tools */
+  .img-stage { padding: 10px; }
 }

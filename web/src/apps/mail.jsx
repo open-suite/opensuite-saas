@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   Inbox, Send, FileEdit, Archive, Trash2, ShieldAlert, Folder, PenSquare, Search, Reply, ReplyAll, Forward, Star,
-  MailOpen, Paperclip, X, ArrowLeft, Image as ImageIcon, Bold, Italic, List, Mail as MailIcon, FolderDown, FolderOpen,
-  Users, Settings2, Eye, CornerUpLeft, FileText,
+  MailOpen, Paperclip, X, ArrowLeft, Image as ImageIcon, Bold, Italic, List, Mail as MailIcon, FolderOpen,
+  Users, Settings2, Eye, CornerUpLeft,
 } from 'lucide-preact'
-import { saveAttachment, attachFile, pickFromFiles } from '../lib/files.js'
-import { isPdf, openPdf, pdfKey, prefetchPdf, pdfOpen } from '../lib/pdf.js'
+import { attachFile, pickFromFiles } from '../lib/files.js'
+import { pdfOpen } from '../lib/pdf.js'
+import { Attachments } from './attachments.jsx'
 import './mail.css'
 import './groups.css'
 import { toast, boot, user, peopleById } from '../lib/store.js'
@@ -125,21 +126,9 @@ function MessageBody({ email, group }) {
   )
 }
 
-const saveToFiles = (a, group) => saveAttachment(a, group).then((n) => toast(`Saved "${n.name}" to Files`), (e) => toast(e.message, 'error'))
-
 function Message({ email, open, onToggle, group }) {
   const from = email.from?.[0]
   const files = (email.attachments || []).filter((a) => !(a.cid && a.disposition === 'inline')).filter(notCalendar)
-  // A PDF in a message being read is fetched now, so it opens at once.
-  useEffect(() => {
-    if (open) files.filter(isPdf).forEach((a) => { const src = blobURL(a, group, '&dl=1'); prefetchPdf(pdfKey(src), src, a.size) })
-  }, [open, email.id, files.length])
-  const view = (e, a) => {
-    if (!isPdf(a) || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return
-    e.preventDefault()
-    const src = blobURL(a, group, '&dl=1')
-    openPdf({ item: { name: a.name || 'attachment.pdf', mime: 'application/pdf', size: a.size }, src, download: src, from: person(from), onSave: () => saveToFiles(a, group) })
-  }
   return (
     <article class="msg">
       <div class={cx('msg-head', 'fold')} onClick={onToggle}>
@@ -152,18 +141,7 @@ function Message({ email, open, onToggle, group }) {
       </div>
       {open && !group && <Invitation email={email} />}
       {open && (email.bodyValues ? <MessageBody email={email} group={group} /> : <div class="msg-body muted">{email.preview}</div>)}
-      {open && files.length > 0 && (
-        <div class="atts">
-          {files.map((a) => (
-            <span class="row" style={{ gap: 2 }} key={a.blobId}>
-              <a class="att" href={blobURL(a, group, '&dl=1')} download={a.name} onClick={(e) => view(e, a)} title={isPdf(a) ? 'Open ' + (a.name || 'attachment') : 'Download ' + (a.name || 'attachment')}>
-                {isPdf(a) ? <FileText size={14} /> : <Paperclip size={14} />}<span class="ellipsis">{a.name || 'attachment'}</span><span class="muted">{bytes(a.size || 0)}</span>
-              </a>
-              <IconButton icon={FolderDown} label="Save to Files" onClick={() => saveToFiles(a, group)} />
-            </span>
-          ))}
-        </div>
-      )}
+      {open && files.length > 0 && <Attachments list={files} group={group} from={person(from)} subject={email.subject} />}
     </article>
   )
 }

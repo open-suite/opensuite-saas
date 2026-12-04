@@ -156,6 +156,7 @@ kbd { font: 11px var(--mono); color: var(--faint); margin-left: auto; padding-le
 /* file chip: attachments in mail and chat */
 .att { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink); font-size: 13px; max-width: 260px; }
 .att:hover { background: var(--canvas); text-decoration: none; }
+.att > .muted { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .att .x { border: 0; background: transparent; padding: 0; color: var(--faint); display: grid; }
 .only-narrow { display: none; }
 @media (max-width: 760px) { .only-narrow { display: inline-grid; } }

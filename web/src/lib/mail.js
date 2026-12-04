@@ -18,6 +18,7 @@ export const mailReady = signal(false)
 const SUMMARY = ['id', 'threadId', 'mailboxIds', 'keywords', 'from', 'to', 'cc', 'subject', 'receivedAt', 'preview', 'hasAttachment']
 const FULL = [...SUMMARY, 'bcc', 'replyTo', 'messageId', 'inReplyTo', 'references', 'sentAt', 'htmlBody', 'textBody', 'bodyValues', 'attachments']
 const PAGE = 50
+const KEEP_IMAGES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']) // those served cacheable (server/mail.go inlineImage)
 const BOXES = ['name', 'role', 'totalEmails', 'unreadEmails', 'parentId', 'sortOrder']
 
 // The marks members leave on a group's messages so the others see who read
@@ -34,6 +35,10 @@ export const groupQuery = (group, sep = '?') => (group ? sep + 'group=' + encode
 // attachmentURL is where an attachment's bytes are served; extra adds query
 // parameters ('&dl=1' for a download).
 export const attachmentURL = (a, group, extra = '') => `/api/mail/blob/${a.blobId}/${encodeURIComponent(a.name || 'attachment')}?type=${encodeURIComponent(a.type)}${extra}${groupQuery(group, '&')}`
+
+// zipURL downloads several attachments as one zip ("Download all").
+export const zipURL = (list, name, group) =>
+  `/api/mail/zip/${encodeURIComponent(name)}?` + list.map((a) => `b=${encodeURIComponent(a.blobId)}&n=${encodeURIComponent(a.name || 'attachment')}&t=${encodeURIComponent(a.type || '')}`).join('&') + groupQuery(group, '&')
 
 export async function jmap(calls, group) {
   // passive: mail traffic never changes what /api/boot reports
@@ -104,15 +109,21 @@ function makeBox(group) {
     persist()
     // Warm the conversations at the top of the list so opening one is instant.
     // Their PDFs are put on the device too, in the background.
-    if (!more) idle(() => (g.list || []).slice(0, 8).forEach((e) => box.loadThread(e.threadId, true).then(() => keepThreadPdfs(e.threadId))))
+    if (!more) idle(() => (g.list || []).slice(0, 8).forEach((e) => box.loadThread(e.threadId, true).then(() => keepThreadFiles(e.threadId))))
   }
 
-  function keepThreadPdfs(threadId) {
+  // keepThreadFiles fetches a conversation's PDFs and pictures in the
+  // background: PDFs onto the device, pictures into the browser's cache
+  // (served cacheable for a day), where their cards and the viewer find them.
+  function keepThreadFiles(threadId) {
     for (const id of box.threads.value[threadId] || []) {
       for (const a of box.emails.value[id]?.attachments || []) {
-        if (!isPdf(a)) continue
-        const src = attachmentURL(a, box.group, '&dl=1')
-        keepPdf(pdfKey(src), src, a.size)
+        if (isPdf(a)) {
+          const src = attachmentURL(a, box.group, '&dl=1')
+          keepPdf(pdfKey(src), src, a.size)
+        } else if (KEEP_IMAGES.has(a.type) && a.size <= 8 << 20 && !(a.cid && a.disposition === 'inline')) {
+          fetch(attachmentURL(a, box.group), { credentials: 'same-origin', priority: 'low' }).then((r) => r.blob()).catch(() => {})
+        }
       }
     }
   }

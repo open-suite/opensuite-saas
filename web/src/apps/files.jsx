@@ -6,6 +6,7 @@ import {
   Folder, FolderPlus, FolderUp, FolderInput, File as FileIcon, FileText, FileImage, FileVideo, FileAudio, FileArchive, FileSpreadsheet,
   Presentation, Plus, Upload, MoreHorizontal, Trash2, Users, Pencil, RotateCcw, Search, Download, Share2, Link2, Clock, HardDrive,
   ChevronRight, ChevronLeft, LayoutGrid, List as ListIcon, ArrowUp, ArrowDown, X, Check, FileInput, ExternalLink, FolderDown,
+  ZoomIn, ZoomOut, Maximize2,
 } from 'lucide-preact'
 import './files.css'
 import { user, peopleById, toast } from '../lib/store.js'
@@ -19,14 +20,14 @@ import {
 import { markdownToHtml } from '../lib/markdown.js'
 import { viewer, loadViewer, pdfKey, prefetchPdf, isPdf, pdfOpen, closePdf } from '../lib/pdf.js'
 import { cx, when, whenFull, bytes, copyText } from '../lib/util.js'
-import { Button, Empty, IconButton, Menu, Modal } from '../ui.jsx'
+import { Button, Empty, IconButton, Menu, Modal, keepFocus } from '../ui.jsx'
 import { KindIcon, kindIcons, ShareDialog, RenameDialog, importFile, importBlob } from './docs.jsx'
 
 const typeIcons = {
   image: FileImage, picture: FileImage, video: FileVideo, film: FileVideo, audio: FileAudio, sound: FileAudio, pdf: FileText,
   markdown: FileText, text: FileText, document: FileText, sheet: FileSpreadsheet, slides: Presentation, archive: FileArchive, other: FileIcon,
 }
-const typeTint = { image: 'img', picture: 'img', video: 'media', film: 'media', audio: 'media', sound: 'media', pdf: 'pdf', sheet: 'sheet', archive: 'zip' }
+export const typeTint = { image: 'img', picture: 'img', video: 'media', film: 'media', audio: 'media', sound: 'media', pdf: 'pdf', sheet: 'sheet', archive: 'zip' }
 
 export function ItemIcon({ item, size = 17 }) {
   if (item.type === 'doc') return <KindIcon kind={item.kind} />
@@ -654,6 +655,61 @@ function PdfBody(props) {
   return m ? <m.PdfPages {...props} /> : <div class="preview-stage" />
 }
 
+const IMAGE_ZOOMS = [0.1, 0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3, 4, 6, 8]
+
+// ImageView shows a picture fitted to the window; it zooms with the buttons,
+// + and - (0 fits it again), or a click, and scrolls when larger than the view.
+function ImageView({ src, name }) {
+  const img = useRef()
+  const [zoom, setZoom] = useState(null) // null: fitted
+  const [fit, setFit] = useState(1) // the scale fitting shows it at
+  const [size, setSize] = useState(null)
+  const measure = () => {
+    const i = img.current
+    if (i?.naturalWidth) setFit(Math.min(1, i.clientWidth / i.naturalWidth, i.clientHeight / i.naturalHeight))
+  }
+  const now = zoom ?? fit
+  const step = (dir) => {
+    const next = dir > 0 ? IMAGE_ZOOMS.find((z) => z > now + 0.001) : [...IMAGE_ZOOMS].reverse().find((z) => z < now - 0.001)
+    if (next) setZoom(next)
+  }
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable], .modal')) return
+      if (e.key === '+' || e.key === '=') step(1)
+      else if (e.key === '-') step(-1)
+      else if (e.key === '0') setZoom(null)
+      else return
+      e.preventDefault()
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  })
+  useEffect(() => {
+    if (zoom !== null) return
+    addEventListener('resize', measure)
+    return () => removeEventListener('resize', measure)
+  }, [zoom])
+  const style = zoom !== null && size ? { width: size.w * zoom + 'px', height: size.h * zoom + 'px' } : undefined
+  return (
+    <div class="img-view">
+      <div class={cx('img-stage', zoom === null ? 'fit' : 'zoomed')} data-ready={size ? '1' : undefined}>
+        <img ref={img} src={src} alt={name} style={style}
+          onLoad={(e) => { setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight }); measure() }}
+          onClick={() => setZoom(zoom === null ? (fit < 1 ? 1 : Math.min(8, fit * 2)) : null)} />
+      </div>
+      {size && (
+        <div class="pdf-tools" onMouseDown={keepFocus}>
+          <IconButton icon={ZoomOut} label="Zoom out (−)" onClick={() => step(-1)} />
+          <button class="pdf-zoom" title="Fit to the window (0)" onClick={() => setZoom(null)}>{Math.round(now * 100)}%</button>
+          <IconButton icon={ZoomIn} label="Zoom in (+)" onClick={() => step(1)} />
+          <IconButton icon={Maximize2} label="Fit to the window (0)" active={zoom === null} onClick={() => setZoom(null)} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 // PreviewBody shows one file. src is where its content comes from, so the
 // same view serves the drive, a public link and a mail attachment.
 // turnPages: the left and right arrows are free to turn a PDF's pages.
@@ -667,7 +723,7 @@ export function PreviewBody({ item, src, download, turnPages = false }) {
     setFailed(false)
     if (textual) fetchText(src).then(setText, () => setFailed(true))
   }, [src, textual])
-  if (type === 'image') return <div class="preview-stage"><img src={src} alt={item.name} /></div>
+  if (type === 'image') return <ImageView src={src} name={item.name} />
   if (type === 'video') return <div class="preview-stage"><video src={src} controls autoplay playsInline /></div>
   if (type === 'audio') return <div class="preview-stage"><div class="preview-audio"><ItemIcon item={item} size={34} /><audio src={src} controls autoplay /></div></div>
   if (type === 'pdf') return <PdfBody src={src} cacheKey={pdfKey(src, item.updated)} name={item.name} download={download} turnPages={turnPages} />
@@ -730,38 +786,59 @@ function Preview({ item, siblings, onShare, onOpenAs }) {
   )
 }
 
-// AttachmentPreview shows a file from elsewhere in the suite (a mail
-// attachment) in the same preview, over the whole window.
+// AttachmentPreview shows files from elsewhere in the suite (a message's
+// attachments) in the same preview, over the whole window. The arrows step
+// through them; Download and Save to Files float in the corner.
 export function AttachmentPreview() {
   const p = pdfOpen.value
   const root = useRef()
+  const list = p?.list || []
+  const at = Math.max(0, Math.min(p?.at || 0, list.length - 1))
+  // step moves from what shows now, which a key pressed twice in a row
+  // may have changed since this rendered.
+  const step = (d) => {
+    const now = pdfOpen.value
+    const i = (now?.at || 0) + d
+    if (now && i >= 0 && i < now.list.length) pdfOpen.value = { ...now, at: i }
+  }
+  const open = !!p
   useEffect(() => {
-    if (!p) return
+    if (!open) return
     root.current?.focus()
     const key = (e) => {
-      if (e.key === 'Escape' && !e.target.closest?.('.modal')) {
-        e.preventDefault()
-        closePdf()
-      }
+      if (e.target.closest?.('input, textarea, select, .modal')) return
+      if (e.key === 'Escape') closePdf()
+      else if (e.key === 'ArrowLeft') step(-1)
+      else if (e.key === 'ArrowRight') step(1)
+      else return
+      e.preventDefault()
     }
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
-  }, [p])
+  }, [open])
   if (!p) return null
-  const { item } = p
+  const cur = list[at]
+  const { item } = cur
   return (
     <div class="preview pdf-overlay" role="dialog" aria-modal="true" aria-label={item.name} ref={root} tabIndex={-1}>
       <header class="preview-bar">
         <IconButton icon={X} label="Close (Esc)" onClick={closePdf} />
         <ItemIcon item={{ type: 'file', ...item }} />
         <div class="grow" style={{ minWidth: 0 }}>
-          <div class="ellipsis name">{item.name}</div>
+          <div class="ellipsis name" title={item.name}>{item.name}</div>
           <div class="sub ellipsis">{bytes(item.size || 0)}{p.from ? ' · ' + p.from : ''}</div>
         </div>
-        {p.onSave && <Button icon={FolderDown} onClick={p.onSave}><span class="wide-only">Save to Files</span></Button>}
-        <a class="btn btn-primary" href={p.download} download={item.name}><Download size={16} /><span class="wide-only">Download</span></a>
+        {list.length > 1 && <span class="preview-count">{at + 1} of {list.length}</span>}
+        {list.length > 1 && <IconButton icon={ChevronLeft} label="Previous (←)" disabled={at === 0} onClick={() => step(-1)} />}
+        {list.length > 1 && <IconButton icon={ChevronRight} label="Next (→)" disabled={at === list.length - 1} onClick={() => step(1)} />}
       </header>
-      <PreviewBody key={p.src} item={item} src={p.src} download={p.download} turnPages />
+      <div class="preview-body">
+        <PreviewBody key={cur.src} item={item} src={cur.src} download={cur.download} turnPages={list.length === 1} />
+        <div class="preview-float" onMouseDown={keepFocus}>
+          {cur.onSave && <Button icon={FolderDown} onClick={cur.onSave} aria-label="Save to Files" title="Save to Files"><span class="wide-only">Save to Files</span></Button>}
+          <a class="btn btn-primary" href={cur.download} download={item.name} aria-label="Download" title={'Download ' + item.name}><Download size={16} /><span class="wide-only">Download</span></a>
+        </div>
+      </div>
     </div>
   )
 }

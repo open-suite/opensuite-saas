@@ -10,7 +10,10 @@ import { ApiError } from './api.js'
 import { idle } from './util.js'
 
 export const viewer = signal(null) // the viewer module, once loaded
-export const pdfOpen = signal(null) // { item: { name, mime, size }, src, download, onSave } while the overlay shows one
+// The attachment overlay (files.jsx AttachmentPreview) while it shows:
+// { list: [{ item: { name, mime, size }, src, download, onSave }], at, from }.
+// It shows PDFs, images and, for the rest, a way to download them.
+export const pdfOpen = signal(null)
 
 let loading = null
 export function loadViewer() {
@@ -147,10 +150,40 @@ export function keepPdf(key, url, size = 0) {
   pdfBytes(key, url, 'low').then((bytes) => draw && loadViewer().then((m) => m.preopen(key, bytes)), () => {})
 }
 
-// openPdf shows a PDF in the overlay.
-export function openPdf(spec) {
+// openPreview shows list[at] in the overlay; the arrows step through list.
+export function openPreview(spec) {
   performance.mark('os:pdf-open')
   loadViewer()
   pdfOpen.value = spec
+}
+
+// --- first-page thumbnails ------------------------------------------------------
+
+// pdfThumb resolves to a picture of a PDF's first page (an object URL), for an
+// attachment card. Drawn once per document and kept for the session.
+const thumbs = new Map() // key -> Promise<string | null>
+const thumbsDone = new Map() // key -> string, oldest first
+export const pdfThumbNow = (key) => thumbsDone.get(key)
+export function pdfThumb(key, url, size = 0) {
+  if (size > PREFETCH_MAX) return Promise.resolve(null)
+  if (!thumbs.has(key)) {
+    const p = Promise.all([pdfBytes(key, url), loadViewer()])
+      .then(([bytes, m]) => m.thumbnail(key, bytes))
+      .then((u) => {
+        thumbsDone.set(key, u)
+        for (const [k, old] of thumbsDone) {
+          if (thumbsDone.size <= 200) break
+          thumbsDone.delete(k)
+          thumbs.delete(k)
+          URL.revokeObjectURL(old)
+        }
+        return u
+      }, () => {
+        thumbs.delete(key)
+        return null
+      })
+    thumbs.set(key, p)
+  }
+  return thumbs.get(key)
 }
 export const closePdf = () => (pdfOpen.value = null)

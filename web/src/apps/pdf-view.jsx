@@ -97,6 +97,18 @@ export function preopen(key, bytes) {
   }).catch(() => {})
 }
 
+// thumbnail draws a document's first page `width` CSS pixels wide and returns
+// it as an image URL, for an attachment card.
+export async function thumbnail(key, bytes, width = 240) {
+  const doc = await entry(key, bytes).p
+  const page = await doc.getPage(1)
+  const { canvas, task } = paint(page, width / page.getViewport({ scale: 1 }).width)
+  await task.promise
+  const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'))
+  if (!blob) throw new Error('no thumbnail')
+  return URL.createObjectURL(blob)
+}
+
 // --- warming up -------------------------------------------------------------------
 
 function tinyPdf() {

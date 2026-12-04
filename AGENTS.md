@@ -76,6 +76,19 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
   behind the mail copy's large writes); the device write waits for idle;
   `keepPdf` puts the top-of-inbox PDFs on the device and draws the newest two
   ahead; the viewer draws neighbouring pages only after page 1's frame.
+- **Mail attachments** (2026-12-05) are cards (`apps/attachments.jsx`, the
+  only attachment code in `mail.jsx` is one `<Attachments>` line): fixed
+  width, fixed-height thumbnail (picture, PDF page 1 via `pdfThumb`, else the
+  type icon), name cut in the middle (`splitName`) so the extension shows,
+  Download / Save to Files floating on hover (always on touch), "Download
+  all" = `GET /api/mail/zip/{name}` (`server/mailzip.go`, stored, streamed).
+  PDFs and pictures open in `AttachmentPreview` with the whole list (arrows
+  step, `ImageView` zooms); other types download. Pictures are fetched by
+  their thumbnails at high priority (served cacheable, so the viewer is a
+  cache hit) and in the background for the top-of-inbox conversations
+  (`keepThreadFiles`). Checks: `tests/e2e-attachments.cjs` (layout, zip,
+  viewer; OS_SHOTS=dir for screenshots) and the photo cases in
+  `tests/perf-pdf.cjs`.
 
 ## The parts added on 2026-11-22
 

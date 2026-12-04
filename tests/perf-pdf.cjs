@@ -16,11 +16,15 @@
 // - the same, clicked the moment the attachment shows: then the budget is
 //   from the bytes' arrival to the painted page, with no further requests;
 // - the newest message, whose PDF the app already put on the device.
+// And a photo attached to a message, read for a second, opened in the image
+// viewer.
 const { connect, login, BASE } = require('./browser.cjs')
+const { photoPng } = require('./fixtures.cjs')
 
 const BUDGET = 100
 const MESSAGES = 5
 const EARLY = 3
+const PHOTOS = 3 // messages with a photo, opened in the image viewer
 const FILLERS = 8 // newer messages without attachments, above the measured ones
 const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]
 let over = false
@@ -86,10 +90,11 @@ function reportPdf(title, pages = 6) {
     const now = Date.now()
     const min = 60000
     const messages = [
-      { subject: `Kept report ${run}`, at: now, pdf: true },
+      { subject: `Kept report ${run}`, at: now, pdf: true, photo: photoPng(1000, 750, 9).toString('base64') },
       ...Array.from({ length: FILLERS }, (_, i) => ({ subject: `Note ${run} ${i + 1}`, at: now - (i + 1) * 1000 })),
       ...Array.from({ length: MESSAGES }, (_, i) => ({ subject: `Daily report ${run} ${i + 1}`, at: now - 60 * min - i * min, pdf: true })),
       ...Array.from({ length: EARLY }, (_, i) => ({ subject: `Early report ${run} ${i + 1}`, at: now - 120 * min - i * min, pdf: true })),
+      ...Array.from({ length: PHOTOS }, (_, i) => ({ subject: `Site photo ${run} ${i + 1}`, at: now - 30 * min - i * min, photo: photoPng(1000, 750, i + 1).toString('base64') })),
     ].map((m, i) => ({ ...m, at: new Date(m.at).toISOString(), body: m.pdf ? reportPdf(`Department Performance ${run} #${i}`) : null }))
     Object.assign(made, await page.evaluate(async ({ messages, run }) => {
       const jmap = (calls) => fetch('/api/mail/jmap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ methodCalls: calls }) }).then((r) => r.json()).then((r) => r.methodResponses)
@@ -103,6 +108,11 @@ function reportPdf(title, pages = 6) {
         if (m.body) {
           const up = await fetch('/api/mail/upload', { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: m.body }).then((r) => r.json())
           attachments.push({ blobId: up.blobId, type: 'application/pdf', name: 'Department Performance_20261204', disposition: 'attachment' })
+        }
+        if (m.photo) {
+          const png = Uint8Array.from(atob(m.photo), (c) => c.charCodeAt(0))
+          const up = await fetch('/api/mail/upload', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: png }).then((r) => r.json())
+          attachments.push({ blobId: up.blobId, type: 'image/png', name: 'IMG_2041.png', disposition: 'attachment' })
         }
         const [[, set]] = await jmap([['Email/set', { create: { m: {
           mailboxIds: { [inbox]: true }, keywords: {}, from: [{ name: 'Reports', email: me }], to: [{ email: me }],
@@ -137,25 +147,26 @@ function reportPdf(title, pages = 6) {
     const ready = `!!document.querySelector('.pdf-pages[data-ready]')`
     const closed = `!document.querySelector('.pdf-overlay')`
 
-    // Opens a conversation, waits `read` ms after its attachment shows, clicks
-    // it. Returns click → painted, the bytes' arrival → painted, and how often
-    // the bytes were fetched.
-    const openPdfIn = (subject, read) => page.evaluate(async ({ subject, read }) => {
+    // Opens a conversation, waits `read` ms after its attachments show, clicks
+    // the nth. Returns click → painted, the bytes' arrival → painted, and how
+    // often the bytes were fetched.
+    const openPdfIn = (subject, read, nth = 0) => page.evaluate(async ({ subject, read, nth }) => {
       const row = [...document.querySelectorAll('.mrow')].find((r) => r.textContent.includes(subject))
       const opened = performance.now()
       row.click()
-      await window.__until(() => document.querySelector('.read-scroll h1')?.textContent === subject && document.querySelector('.atts .att'))
+      const card = () => document.querySelectorAll('.attc-main')[nth]
+      await window.__until(() => document.querySelector('.read-scroll h1')?.textContent === subject && card())
       if (read) await new Promise((r) => setTimeout(r, read))
       const t = performance.now()
-      document.querySelector('.atts .att').click()
-      await window.__until(() => document.querySelector('.pdf-pages[data-ready]'))
+      card().click()
+      await window.__until(() => document.querySelector('.pdf-pages[data-ready], .img-stage[data-ready]'))
       await window.__painted()
       const done = performance.now()
-      const src = new URL(document.querySelector('.atts .att').href).pathname
+      const src = new URL(card().href).pathname
       const fetched = performance.getEntriesByType('resource').filter((e) => e.startTime >= opened - 1 && e.name.includes(src))
       const arrived = Math.max(t, ...fetched.map((e) => e.responseEnd))
-      return { took: done - t, afterBytes: done - arrived, fetches: fetched.length, shown: document.querySelector('.atts .att .ellipsis').textContent }
-    }, { subject, read })
+      return { took: done - t, afterBytes: done - arrived, fetches: fetched.length, shown: card().title }
+    }, { subject, read, nth })
     const closeViewer = async () => {
       await page.keyboard.press('Escape')
       await page.waitForFunction(new Function('return ' + closed))
@@ -186,7 +197,7 @@ function reportPdf(title, pages = 6) {
       await page.keyboard.press('PageDown')
       await page.waitForFunction(() => document.querySelector('.pdf-at')?.textContent.trim() === '2 / 6')
       await closeViewer()
-      agains.push(await click('.atts .att', ready))
+      agains.push(await click('.attc-main', ready))
       await closeViewer()
     }
     report('mail: read a message 1 s, click its PDF, first page painted', firsts)
@@ -205,6 +216,27 @@ function reportPdf(title, pages = 6) {
     report('mail: the same, from the bytes arriving to the page painted', afterBytes)
 
     report('mail: newest message, PDF clicked 0.3 s after it shows (kept on the device)', [kept.took])
+
+    // A photo: its card's thumbnail fetches it, and the viewer shows the same.
+    const photos = []
+    const photoBytes = []
+    for (let i = 0; i < PHOTOS; i++) {
+      const r = await openPdfIn(`Site photo ${run} ${i + 1}`, 1000)
+      if (r.shown !== 'IMG_2041.png') throw new Error(`photo shown as "${r.shown}"`)
+      photos.push(r.took)
+      photoBytes.push(r.afterBytes)
+      fetchCounts.push(r.fetches)
+      await closeViewer()
+    }
+    // A 1.3 MB photo can take longer than the second to arrive over a slow
+    // link: then the budget is from its arrival.
+    report('mail: read a message 1 s, click its photo, picture painted (network bound)', photos, 0)
+    report('mail: the same, from the bytes arriving to the picture painted', photoBytes)
+    const keptPhoto = await openPdfIn(`Kept report ${run}`, 300, 1)
+    if (keptPhoto.shown !== 'IMG_2041.png') throw new Error(`photo shown as "${keptPhoto.shown}"`)
+    fetchCounts.push(keptPhoto.fetches)
+    await closeViewer()
+    report('mail: newest message, photo clicked 0.3 s after it shows (fetched in the background)', [keptPhoto.took])
     if (fetchCounts.some((n) => n > 1)) throw new Error(`an attachment was fetched more than once: ${fetchCounts}`)
     console.log(` ok   each attachment fetched at most once while measured (${fetchCounts.join(' ')})`)
 

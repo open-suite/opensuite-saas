@@ -270,6 +270,7 @@ func (s *Server) routes() http.Handler {
 	// mail: one JMAP endpoint, proxied with the caller's mailbox credentials
 	m.HandleFunc("POST /api/mail/jmap", s.auth(s.handleJMAP))
 	m.HandleFunc("GET /api/mail/blob/{blob}/{name}", s.auth(s.handleMailBlob))
+	m.HandleFunc("GET /api/mail/zip/{name}", s.auth(s.handleMailZip))
 	m.HandleFunc("POST /api/mail/upload", s.auth(s.handleMailUpload))
 	m.HandleFunc("GET /api/mail/events", s.auth(s.handleMailEvents))
 	m.HandleFunc("POST /api/calendar/freebusy", s.auth(s.handleFreeBusy))
