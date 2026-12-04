@@ -4,14 +4,24 @@
 //
 //   OS_BASE=... OS_E2E_USER=... OS_E2E_PASS=... node tests/perf-pdf.cjs
 //
-// Puts five daily-report style messages in the inbox (a six-page PDF each,
-// named without an extension, the way the report that prompted this arrives)
-// and one PDF in a new folder in Files, and removes them afterwards. Also
-// checks that the attachment is shown with its extension.
+// Puts daily-report style messages in the inbox (a six-page PDF each, named
+// without an extension, the way the report that prompted this arrives) and
+// one PDF in a new folder in Files, and removes them afterwards. Also checks
+// that the attachment is shown with its extension and fetched only once.
+//
+// The app is a returning visitor's (service worker installed, page loaded
+// again). Mail is measured three ways:
+// - a message below the conversations the app warms ahead, read for a second
+//   before the PDF is clicked (its bytes are fetched when it is opened);
+// - the same, clicked the moment the attachment shows: then the budget is
+//   from the bytes' arrival to the painted page, with no further requests;
+// - the newest message, whose PDF the app already put on the device.
 const { connect, login, BASE } = require('./browser.cjs')
 
 const BUDGET = 100
 const MESSAGES = 5
+const EARLY = 3
+const FILLERS = 8 // newer messages without attachments, above the measured ones
 const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]
 let over = false
 function report(label, samples, budget = BUDGET) {
@@ -62,6 +72,7 @@ function reportPdf(title, pages = 6) {
   try {
     page = await b.open()
     await page.addInitScript(() => {
+      performance.setResourceTimingBufferSize(100000)
       window.__until = (cond) => new Promise((res) => {
         if (cond()) return res()
         const mo = new MutationObserver(() => { if (cond()) { mo.disconnect(); res() } })
@@ -72,33 +83,48 @@ function reportPdf(title, pages = 6) {
     await login(page, process.env.OS_E2E_USER, process.env.OS_E2E_PASS)
 
     const run = Date.now().toString(36)
-    const pdfs = Array.from({ length: MESSAGES }, (_, i) => reportPdf(`Department Performance ${run} #${i + 1}`))
-    Object.assign(made, await page.evaluate(async ({ pdfs, run }) => {
+    const now = Date.now()
+    const min = 60000
+    const messages = [
+      { subject: `Kept report ${run}`, at: now, pdf: true },
+      ...Array.from({ length: FILLERS }, (_, i) => ({ subject: `Note ${run} ${i + 1}`, at: now - (i + 1) * 1000 })),
+      ...Array.from({ length: MESSAGES }, (_, i) => ({ subject: `Daily report ${run} ${i + 1}`, at: now - 60 * min - i * min, pdf: true })),
+      ...Array.from({ length: EARLY }, (_, i) => ({ subject: `Early report ${run} ${i + 1}`, at: now - 120 * min - i * min, pdf: true })),
+    ].map((m, i) => ({ ...m, at: new Date(m.at).toISOString(), body: m.pdf ? reportPdf(`Department Performance ${run} #${i}`) : null }))
+    Object.assign(made, await page.evaluate(async ({ messages, run }) => {
       const jmap = (calls) => fetch('/api/mail/jmap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ methodCalls: calls }) }).then((r) => r.json()).then((r) => r.methodResponses)
       const [[, boxes]] = await jmap([['Mailbox/get', { properties: ['role'] }, '0']])
       const inbox = boxes.list.find((m) => m.role === 'inbox').id
       const boot = await fetch('/api/boot').then((r) => r.json())
       const me = boot.mail?.address || boot.user.email
       const emails = []
-      for (let i = 0; i < pdfs.length; i++) {
-        const up = await fetch('/api/mail/upload', { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: pdfs[i] }).then((r) => r.json())
+      for (const m of messages) {
+        const attachments = []
+        if (m.body) {
+          const up = await fetch('/api/mail/upload', { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: m.body }).then((r) => r.json())
+          attachments.push({ blobId: up.blobId, type: 'application/pdf', name: 'Department Performance_20261204', disposition: 'attachment' })
+        }
         const [[, set]] = await jmap([['Email/set', { create: { m: {
           mailboxIds: { [inbox]: true }, keywords: {}, from: [{ name: 'Reports', email: me }], to: [{ email: me }],
-          subject: `Daily report ${run} ${i + 1}`, receivedAt: new Date(Date.now() - i * 60000).toISOString(),
-          bodyValues: { t: { value: 'Please find the daily report attached.' } }, textBody: [{ partId: 't', type: 'text/plain' }],
-          attachments: [{ blobId: up.blobId, type: 'application/pdf', name: 'Department Performance_20261204', disposition: 'attachment' }],
+          subject: m.subject, receivedAt: m.at,
+          bodyValues: { t: { value: 'Please find the daily report attached.' } }, textBody: [{ partId: 't', type: 'text/plain' }], attachments,
         } } }, '0']])
         emails.push(set.created.m.id)
       }
       const folder = await fetch('/api/files/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'PDF speed check ' + run }) }).then((r) => r.json())
-      await fetch(`/api/files/upload?parent=${folder.id}&name=${encodeURIComponent('Quarterly report.pdf')}`, { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: pdfs[0] })
+      await fetch(`/api/files/upload?parent=${folder.id}&name=${encodeURIComponent('Quarterly report.pdf')}`, { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: messages[0].body })
       return { emails, folder: folder.id }
-    }, { pdfs, run }))
+    }, { messages, run }))
 
-    // A warm app: loaded once, its idle work (the viewer, the worker) done.
+    // A returning visitor's app: installed on the device, loaded again, its
+    // idle work (the viewer, the worker, the newest conversations) done.
     await page.goto(BASE + '/mail')
     await page.waitForSelector('.mrow')
-    await page.waitForTimeout(2500)
+    if (BASE.startsWith('https:')) await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 60000 })
+    await page.waitForTimeout(3000)
+    await page.goto(BASE + '/mail')
+    await page.waitForSelector(`.mrow:has-text("Early report ${run} ${EARLY}")`)
+    await page.waitForTimeout(3000)
 
     const click = (selector, ready) => page.evaluate(async ({ selector, ready }) => {
       const t = performance.now()
@@ -111,32 +137,76 @@ function reportPdf(title, pages = 6) {
     const ready = `!!document.querySelector('.pdf-pages[data-ready]')`
     const closed = `!document.querySelector('.pdf-overlay')`
 
+    // Opens a conversation, waits `read` ms after its attachment shows, clicks
+    // it. Returns click → painted, the bytes' arrival → painted, and how often
+    // the bytes were fetched.
+    const openPdfIn = (subject, read) => page.evaluate(async ({ subject, read }) => {
+      const row = [...document.querySelectorAll('.mrow')].find((r) => r.textContent.includes(subject))
+      const opened = performance.now()
+      row.click()
+      await window.__until(() => document.querySelector('.read-scroll h1')?.textContent === subject && document.querySelector('.atts .att'))
+      if (read) await new Promise((r) => setTimeout(r, read))
+      const t = performance.now()
+      document.querySelector('.atts .att').click()
+      await window.__until(() => document.querySelector('.pdf-pages[data-ready]'))
+      await window.__painted()
+      const done = performance.now()
+      const src = new URL(document.querySelector('.atts .att').href).pathname
+      const fetched = performance.getEntriesByType('resource').filter((e) => e.startTime >= opened - 1 && e.name.includes(src))
+      const arrived = Math.max(t, ...fetched.map((e) => e.responseEnd))
+      return { took: done - t, afterBytes: done - arrived, fetches: fetched.length, shown: document.querySelector('.atts .att .ellipsis').textContent }
+    }, { subject, read })
+    const closeViewer = async () => {
+      await page.keyboard.press('Escape')
+      await page.waitForFunction(new Function('return ' + closed))
+      await page.waitForTimeout(150)
+    }
+
+    // First, as a returning visitor does: the newest message's PDF, clicked as
+    // fast as a person can move to it. (Within some 150 ms of opening, a click
+    // also waits for Mail's own work on opening a message: marking it read
+    // redraws the list.)
+    const fetchCounts = []
+    const kept = await openPdfIn(`Kept report ${run}`, 300)
+    fetchCounts.push(kept.fetches)
+    await closeViewer()
+
     const firsts = []
     const agains = []
     for (let i = 0; i < MESSAGES; i++) {
-      await page.click(`.mrow:has-text("Daily report ${run} ${i + 1}")`)
-      await page.waitForSelector('.atts .att')
-      const shown = await page.textContent('.atts .att .ellipsis')
-      if (shown !== 'Department Performance_20261204.pdf') throw new Error(`attachment shown as "${shown}"`)
       // Reading the message for a moment, as a person does before clicking.
-      await page.waitForTimeout(700)
-      firsts.push(await click('.atts .att', ready))
+      const r = await openPdfIn(`Daily report ${run} ${i + 1}`, 1000)
+      if (r.shown !== 'Department Performance_20261204.pdf') throw new Error(`attachment shown as "${r.shown}"`)
+      firsts.push(r.took)
+      fetchCounts.push(r.fetches)
       const label = await page.textContent('.pdf-at')
       if (!/^1 \/ 6$/.test(label.trim())) throw new Error(`page counter reads "${label}"`)
       const drawn = await page.$$eval('.pdf-page canvas', (c) => c.length)
       if (drawn >= 6 && i === 0) console.log('info  every page was drawn at once (expected only those near the view)')
       await page.keyboard.press('PageDown')
       await page.waitForFunction(() => document.querySelector('.pdf-at')?.textContent.trim() === '2 / 6')
-      await page.keyboard.press('Escape')
-      await page.waitForFunction(new Function('return ' + closed))
-      await page.waitForTimeout(150)
+      await closeViewer()
       agains.push(await click('.atts .att', ready))
-      await page.keyboard.press('Escape')
-      await page.waitForFunction(new Function('return ' + closed))
-      await page.waitForTimeout(150)
+      await closeViewer()
     }
-    report('mail: click a PDF attachment, first page painted (first open)', firsts)
+    report('mail: read a message 1 s, click its PDF, first page painted', firsts)
     report('mail: open the same PDF again', agains)
+
+    const early = []
+    const afterBytes = []
+    for (let i = 0; i < EARLY; i++) {
+      const r = await openPdfIn(`Early report ${run} ${i + 1}`, 0)
+      early.push(r.took)
+      afterBytes.push(r.afterBytes)
+      fetchCounts.push(r.fetches)
+      await closeViewer()
+    }
+    report('mail: click the PDF the moment it shows, click to painted (network bound)', early, 0)
+    report('mail: the same, from the bytes arriving to the page painted', afterBytes)
+
+    report('mail: newest message, PDF clicked 0.3 s after it shows (kept on the device)', [kept.took])
+    if (fetchCounts.some((n) => n > 1)) throw new Error(`an attachment was fetched more than once: ${fetchCounts}`)
+    console.log(` ok   each attachment fetched at most once while measured (${fetchCounts.join(' ')})`)
 
     // Files: point at the PDF, then click it.
     await page.goto(BASE + '/files/folder/' + made.folder)

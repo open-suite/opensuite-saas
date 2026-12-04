@@ -10,7 +10,7 @@ import './mail.css'
 import './groups.css'
 import { toast, boot, user, peopleById } from '../lib/store.js'
 import { query, navigate } from '../lib/router.js'
-import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, groupQuery } from '../lib/mail.js'
+import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL } from '../lib/mail.js'
 import { mayManage } from '../lib/groups.js'
 import { cx, when, whenFull, bytes, escapeHtml, debounce } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu } from '../ui.jsx'
@@ -23,7 +23,7 @@ const folderName = { inbox: 'Inbox', sent: 'Sent', drafts: 'Drafts', archive: 'A
 const label = (m) => folderName[m.role] || m.name
 const person = (a) => a?.name || a?.email || ''
 const addrList = (list) => (list || []).map((a) => (a.name ? `${a.name} <${a.email}>` : a.email)).join(', ')
-const blobURL = (a, group, extra = '') => `/api/mail/blob/${a.blobId}/${encodeURIComponent(a.name || 'attachment')}?type=${encodeURIComponent(a.type)}${extra}${groupQuery(group, '&')}`
+const blobURL = attachmentURL
 
 function parseAddrs(text) {
   const out = []

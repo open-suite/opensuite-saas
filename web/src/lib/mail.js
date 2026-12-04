@@ -11,6 +11,7 @@ import { boot, unread, user } from './store.js'
 import { api } from './api.js'
 import { kvGet, kvSet } from './idb.js'
 import { debounce, idle } from './util.js'
+import { isPdf, keepPdf, pdfKey } from './pdf.js'
 
 export const mailReady = signal(false)
 
@@ -29,6 +30,10 @@ export const myGroups = computed(() => (boot.value?.groups || []).filter((g) => 
 
 // groupQuery is what every mail request adds to work in a group's mailbox.
 export const groupQuery = (group, sep = '?') => (group ? sep + 'group=' + encodeURIComponent(group.id) : '')
+
+// attachmentURL is where an attachment's bytes are served; extra adds query
+// parameters ('&dl=1' for a download).
+export const attachmentURL = (a, group, extra = '') => `/api/mail/blob/${a.blobId}/${encodeURIComponent(a.name || 'attachment')}?type=${encodeURIComponent(a.type)}${extra}${groupQuery(group, '&')}`
 
 export async function jmap(calls, group) {
   // passive: mail traffic never changes what /api/boot reports
@@ -98,7 +103,18 @@ function makeBox(group) {
     box.lists.value = { ...box.lists.value, [key]: { ids, total: q.total ?? ids.length, at: Date.now() } }
     persist()
     // Warm the conversations at the top of the list so opening one is instant.
-    if (!more) idle(() => (g.list || []).slice(0, 8).forEach((e) => box.loadThread(e.threadId, true)))
+    // Their PDFs are put on the device too, in the background.
+    if (!more) idle(() => (g.list || []).slice(0, 8).forEach((e) => box.loadThread(e.threadId, true).then(() => keepThreadPdfs(e.threadId))))
+  }
+
+  function keepThreadPdfs(threadId) {
+    for (const id of box.threads.value[threadId] || []) {
+      for (const a of box.emails.value[id]?.attachments || []) {
+        if (!isPdf(a)) continue
+        const src = attachmentURL(a, box.group, '&dl=1')
+        keepPdf(pdfKey(src), src, a.size)
+      }
+    }
   }
 
   const loading = new Map()

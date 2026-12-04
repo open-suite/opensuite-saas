@@ -82,9 +82,12 @@ const ahead = new Map() // key -> { scale, canvas }
 
 // preopen parses a document likely to be opened next and draws its first page.
 export function preopen(key, bytes) {
-  entry(key, bytes).p.then(async (doc) => {
-    if (ahead.has(key)) return
+  const e = entry(key, bytes)
+  e.p.then(async (doc) => {
+    // Already open on screen (clicked before the bytes came): it draws its own.
+    if (ahead.has(key) || e.users) return
     const page = await doc.getPage(1)
+    if (e.users) return
     const scale = fitZoom(page.getViewport({ scale: 1 }), innerWidth) * UNIT
     const { canvas, task } = paint(page, scale)
     await task.promise
@@ -164,7 +167,9 @@ class Pages {
       this.els[0].append(pre.canvas)
       this.els[0].drawn = this.scale
     } else await this.draw(0)
-    this.watch()
+    // The pages around it are drawn once the first is on screen, so the frame
+    // that shows it does not wait for them.
+    requestAnimationFrame(() => setTimeout(() => this.stopped || this.watch()))
   }
 
   scaleFor() {
@@ -313,6 +318,7 @@ class Pages {
   }
 
   stop(key) {
+    this.stopped = true
     // The first page is kept for the next opening, which is often soon.
     const first = this.els[0]
     const canvas = first?.drawn === this.scale && first.querySelector('canvas')

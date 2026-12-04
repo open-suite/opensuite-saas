@@ -6,10 +6,20 @@ const CACHE = 'opensuite-' + VERSION
 const ASSETS = "__ASSETS__"
 const SHELL = '/?shell'
 
+// The whole build is fetched at low priority: on a slow line its megabytes
+// must not hold up the mail, documents and attachments being opened meanwhile.
+async function keepAll(c) {
+  await Promise.all([SHELL, ...ASSETS].map(async (url) => {
+    const res = await fetch(new Request(url, { priority: 'low', credentials: 'same-origin' }))
+    if (!res.ok) throw new Error(url + ': ' + res.status)
+    await c.put(url, res)
+  }))
+}
+
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE)
-      .then((c) => c.addAll([SHELL, ...ASSETS]))
+      .then(keepAll)
       .then(() => self.skipWaiting()),
   )
 })

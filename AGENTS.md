@@ -67,7 +67,15 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
   `pdf:*`, document parsed, page 1 drawn ahead at full-window size in
   `ahead`); and the closed viewer handing page 1 back to `ahead`. pdf.js data
   (fonts, wasm, ICC, cmaps) is copied to `/assets/pdfjs-<version>/` by
-  `vite.config.js`. `tests/perf-pdf.cjs` measures click to first page.
+  `vite.config.js`. `tests/perf-pdf.cjs` measures click to first page; run
+  it against the live demo too (OS_BASE), since a slow link changes the
+  picture. Over a real network (2026-12-04, ~180 ms RTT): attachment fetches
+  are `priority: 'high'` and the service worker's precache `low`; the
+  IndexedDB lookup never holds up the network (`fromDevice`: the `pdf:index`
+  key set, then a raced read, because the shared `kv` store queues reads
+  behind the mail copy's large writes); the device write waits for idle;
+  `keepPdf` puts the top-of-inbox PDFs on the device and draws the newest two
+  ahead; the viewer draws neighbouring pages only after page 1's frame.
 
 ## The parts added on 2026-11-22
 

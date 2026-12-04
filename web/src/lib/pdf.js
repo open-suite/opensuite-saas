@@ -7,6 +7,7 @@
 import { signal } from '@preact/signals'
 import { kvGet, kvSet, kvDel } from './idb.js'
 import { ApiError } from './api.js'
+import { idle } from './util.js'
 
 export const viewer = signal(null) // the viewer module, once loaded
 export const pdfOpen = signal(null) // { item: { name, mime, size }, src, download, onSave } while the overlay shows one
@@ -19,7 +20,10 @@ export function loadViewer() {
 
 // warmPdf loads the viewer and has it rehearse on a tiny document, so the
 // first real one meets a running worker and compiled code.
-export const warmPdf = () => loadViewer().then((m) => m.warm()).catch(() => {})
+export function warmPdf() {
+  readDisk()
+  return loadViewer().then((m) => m.warm()).catch(() => {})
+}
 
 // pdfKey names a PDF's bytes: where they come from and, for a file that can
 // change, its version.
@@ -33,6 +37,7 @@ const MEM_MAX = 64 << 20 // in memory, most recent first out last
 const DISK_MAX = 200 << 20 // on the device
 const DISK_FILES = 80
 const PREFETCH_MAX = 30 << 20 // larger files are fetched when opened
+const KEEP_MAX = 8 << 20 // larger ones are not fetched for conversations not yet opened
 
 const mem = new Map() // key -> Uint8Array, oldest first
 let memSize = 0
@@ -61,6 +66,7 @@ function touchIndex(key, size) {
     while (index.length && (total > DISK_MAX || index.length > DISK_FILES)) {
       const old = index.shift()
       total -= old.size
+      onDisk?.delete(old.key)
       kvDel('pdf:' + old.key)
     }
     await kvSet('pdf:index', index)
@@ -71,9 +77,27 @@ function touchIndex(key, size) {
 // cachedPdf returns the bytes if they are in memory, without waiting.
 export const cachedPdf = (key) => mem.get(key)
 
+// Which PDFs the device holds, read once. Every other device copy shares one
+// IndexedDB store, and a read queues behind any write in progress there (the
+// mail copy is several megabytes), so the network is never kept waiting on a
+// lookup for a PDF that is not on the device.
+let onDisk = null
+let diskRead = null
+const readDisk = () => (diskRead ??= kvGet('pdf:index').then((index) => (onDisk = new Set((index || []).map((e) => e.key)))))
+const after = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function fromDevice(key) {
+  if (!onDisk) await Promise.race([readDisk(), after(40)])
+  if (onDisk && !onDisk.has(key)) return undefined
+  // On the device (or not known yet): the network starts if the store is slow.
+  const saved = await Promise.race([kvGet('pdf:' + key), after(onDisk ? 250 : 40)])
+  return saved instanceof Uint8Array ? saved : undefined
+}
+
 // pdfBytes resolves to a PDF's bytes: from memory, from the device, or from
-// the server (then kept in both).
-export function pdfBytes(key, url) {
+// the server (then kept in both). priority is the fetch's: 'high' for one
+// being opened or read now, 'low' for one fetched in the background.
+export function pdfBytes(key, url, priority = 'high') {
   const hit = mem.get(key)
   if (hit) {
     keep(key, hit)
@@ -81,17 +105,22 @@ export function pdfBytes(key, url) {
   }
   if (inflight.has(key)) return inflight.get(key)
   const p = (async () => {
-    const saved = await kvGet('pdf:' + key)
-    if (saved instanceof Uint8Array) {
+    const saved = await fromDevice(key)
+    if (saved) {
       keep(key, saved)
       touchIndex(key, saved.byteLength)
       return saved
     }
-    const res = await fetch(url, { credentials: 'same-origin' })
+    const res = await fetch(url, { credentials: 'same-origin', priority })
     if (!res.ok) throw new ApiError(res.status, res.status === 404 ? 'That file is no longer available.' : "That file couldn't be opened.")
     const bytes = new Uint8Array(await res.arrayBuffer())
     keep(key, bytes)
-    kvSet('pdf:' + key, bytes).then(() => touchIndex(key, bytes.byteLength))
+    // Written to the device once the page is drawn: copying the bytes into
+    // IndexedDB is main-thread work the first page should not wait behind.
+    idle(() => kvSet('pdf:' + key, bytes).then(() => {
+      onDisk?.add(key)
+      return touchIndex(key, bytes.byteLength)
+    }))
     return bytes
   })().finally(() => inflight.delete(key))
   inflight.set(key, p)
@@ -103,6 +132,19 @@ export function pdfBytes(key, url) {
 export function prefetchPdf(key, url, size = 0) {
   if (size > PREFETCH_MAX) return
   Promise.all([pdfBytes(key, url), loadViewer()]).then(([bytes, m]) => m.preopen(key, bytes), () => {})
+}
+
+// keepPdf puts a PDF on the device in the background, for the conversations
+// at the top of the inbox: opened later, it needs no network at all.
+// The newest two also have their first page drawn ahead, as an opened
+// conversation's are: the first PDF opened after the app starts is usually one
+// of them, and drawing a first page for the first time costs a few hundred
+// milliseconds (fonts, the canvas, the page's layout).
+let drawnAhead = 0
+export function keepPdf(key, url, size = 0) {
+  if (size > KEEP_MAX) return
+  const draw = drawnAhead++ < 2
+  pdfBytes(key, url, 'low').then((bytes) => draw && loadViewer().then((m) => m.preopen(key, bytes)), () => {})
 }
 
 // openPdf shows a PDF in the overlay.
