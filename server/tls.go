@@ -59,14 +59,17 @@ func (c *CertManager) run(ctx context.Context) {
 		log.Print("tls: OS_ACME_EMAIL not set, certificate management is off")
 		return
 	}
-	t := time.NewTicker(12 * time.Hour)
-	defer t.Stop()
 	for {
-		c.sweep(ctx)
+		// A certificate usually fails because DNS doesn't point here yet;
+		// try again soon rather than leave the site down for hours.
+		wait := 12 * time.Hour
+		if !c.sweep(ctx) {
+			wait = 15 * time.Minute // under Let's Encrypt's 5 failures per host per hour
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(wait):
 		case <-c.kick:
 		}
 	}
@@ -90,14 +93,16 @@ func (c *CertManager) domains() []string {
 	return out
 }
 
-func (c *CertManager) sweep(ctx context.Context) {
-	issued := false
+// sweep issues missing or expiring certificates and reports whether all succeeded.
+func (c *CertManager) sweep(ctx context.Context) bool {
+	issued, allOK := false, true
 	for _, d := range c.domains() {
 		if c.fresh(d) {
 			continue
 		}
 		if err := c.issue(ctx, d); err != nil {
 			log.Printf("tls: %s: %v", d, err)
+			allOK = false
 		} else {
 			log.Printf("tls: issued certificate for %s", d)
 			issued = issued || d == c.s.cfg.MailHost
@@ -107,6 +112,7 @@ func (c *CertManager) sweep(ctx context.Context) {
 		c.s.mailSyncCert(ctx)
 		c.mailSynced = true
 	}
+	return allOK
 }
 
 func (c *CertManager) fresh(domain string) bool {
