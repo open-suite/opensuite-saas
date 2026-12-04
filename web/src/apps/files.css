@@ -93,6 +93,7 @@ button.drive-th:not(:disabled):hover, .drive-th.on { color: var(--ink); }
 
 /* preview */
 .preview { position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; background: var(--canvas); }
+.pdf-overlay { position: fixed; z-index: 60; outline: none; }
 .preview-bar { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 6px 14px; background: var(--bg); border-bottom: 1px solid var(--line); flex: none; }
 .preview-bar .name { font-weight: 600; font-size: 15px; }
 .preview-bar .sub { color: var(--muted); font-size: 12.5px; }

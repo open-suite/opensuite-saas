@@ -17,7 +17,8 @@ import { Reminders } from './apps/agenda.jsx'
 import { Avatar, Logo, Menu, Toasts } from './ui.jsx'
 import { Login, Signup, SetPassword } from './apps/auth.jsx'
 import { Home } from './apps/home.jsx'
-import { Drive, FilePicker } from './apps/files.jsx'
+import { Drive, FilePicker, AttachmentPreview } from './apps/files.jsx'
+import { warmPdf } from './lib/pdf.js'
 import { PublicLink } from './apps/public.jsx'
 import { startFiles } from './lib/files.js'
 import { Mail } from './apps/mail.jsx'
@@ -110,6 +111,7 @@ function App() {
     idle(() => {
       Object.keys(heavy).forEach(load)
       loadConnect()
+      warmPdf()
     })
   }, [u?.id, b?.chat?.ready, b?.mail?.ready])
   useEffect(() => { if (u) idle(warmPhotos) }, [u?.id, b?.people])
@@ -161,6 +163,7 @@ function App() {
         {view}
       </main>
       <FilePicker />
+      <AttachmentPreview />
       <SearchPalette />
       <Reminders />
       <Toasts />

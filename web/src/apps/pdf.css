@@ -1,0 +1,20 @@
+/* The PDF viewer (pdf-view.jsx), inside a preview (files.css .preview). */
+.pdf-view { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; background: var(--canvas); }
+.pdf-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 20px 24px 88px; width: max-content; min-width: 100%; box-sizing: border-box; }
+.pdf-page { flex: none; background: #fff; box-shadow: var(--shadow-1); border-radius: 2px; overflow: hidden; }
+.pdf-page canvas { display: block; width: 100%; height: 100%; }
+.pdf-tools { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; box-shadow: var(--shadow-2); }
+.pdf-at { min-width: 64px; padding: 0 6px; text-align: center; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pdf-zoom { min-width: 52px; height: 30px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.pdf-zoom:hover { background: var(--sunken); }
+.pdf-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
+
+.pdf-print { display: none; }
+@media print {
+  html.pdf-printing body > :not(.pdf-print) { display: none !important; }
+  html.pdf-printing, html.pdf-printing body { height: auto; overflow: visible; background: #fff; }
+  html.pdf-printing .pdf-print { display: block; }
+  .pdf-print img { display: block; width: 100%; height: auto; break-after: page; }
+  .pdf-print img:last-child { break-after: auto; }
+}

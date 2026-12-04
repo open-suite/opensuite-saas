@@ -46,6 +46,25 @@ sequence number.
 Sync message 10 is plain text from a client with edit rights, for the search
 index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
 
+## File names and the PDF viewer (added 2026-12-04)
+
+- **`fileIdentity`** (`server/filetype.go`) is the only place that decides a
+  file's name and type: no recognised extension gets the type's; a generic
+  type is replaced by the extension's or by sniffing (PDF, images, OOXML and
+  OpenDocument by zip entries, legacy Office by the compound file's
+  directory). Email/get answers are rewritten with it in `handleJMAP` and
+  `mailCall`, so the browser never needs its own copy of the rules. Downloads
+  carry the real type except `activeTypes` (`downloadType`).
+- **PDFs** open in `apps/pdf-view.jsx` (pdf.js, lazy chunk), reached through
+  `PreviewBody` in Files and `AttachmentPreview` (the mail overlay, driven by
+  `pdfOpen` in `lib/pdf.js`). The 100 ms budget rests on: `warmPdf` at idle
+  (worker started, a tiny document drawn once); `prefetchPdf` when a message
+  with a PDF is read or a file is pointed at (bytes in memory and IndexedDB
+  `pdf:*`, document parsed, page 1 drawn ahead at full-window size in
+  `ahead`); and the closed viewer handing page 1 back to `ahead`. pdf.js data
+  (fonts, wasm, ICC, cmaps) is copied to `/assets/pdfjs-<version>/` by
+  `vite.config.js`. `tests/perf-pdf.cjs` measures click to first page.
+
 ## The parts added on 2026-11-22
 
 - **Search** (`server/search.go`, `lib/search.js`, `lib/search-sources.js`).
