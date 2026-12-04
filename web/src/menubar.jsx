@@ -92,12 +92,35 @@ function Item({ it, hot, onHover, onPick, sub, openSub }) {
   )
 }
 
+// A submenu is position: fixed, placed beside its item here. It cannot be an
+// absolute child of the item: the drop-down scrolls (overflow: auto, for long
+// menus on short screens), and a scrolling box clips everything absolutely
+// positioned inside it, so the submenu was cut off to nothing. A fixed box is
+// not clipped by its ancestors' overflow; it stays in the menu bar's tree, so
+// clicks in it keep focus and do not count as clicks outside.
+function place(el) {
+  const item = el.parentElement.getBoundingClientRect()
+  const w = el.offsetWidth
+  const h = el.offsetHeight
+  const gap = 2
+  let x = item.right + gap
+  if (x + w > innerWidth - 8) x = Math.max(8, item.left - gap - w) // no room on the right: open to the left
+  let y = item.top - 6
+  if (y + h > innerHeight - 8) y = Math.max(8, innerHeight - 8 - h)
+  el.style.left = `${x}px`
+  el.style.top = `${y}px`
+}
+
 function List({ items, path, hot, setHot, onPick, depth }) {
   const list = live(items)
   const at = hot[depth]
   const open = at !== undefined && list[at]?.items && hot.length > depth + 1
+  const ref = useRef()
+  useLayoutEffect(() => { if (depth) place(ref.current) })
+  // Scrolling a list would leave its open submenu behind; close it instead.
+  const scrolled = () => hot.length > depth + 1 && setHot(hot.slice(0, depth + 1))
   return (
-    <div class={cx('menu', depth ? 'mb-sub' : 'mb-drop')} role="menu" aria-label={path.join(' › ')}>
+    <div ref={ref} class={cx('menu', depth ? 'mb-sub' : 'mb-drop')} role="menu" aria-label={path.join(' › ')} onScroll={scrolled}>
       {list.map((it, i) => (
         <Item key={i} it={it} hot={at === i}
           onHover={() => setHot([...hot.slice(0, depth), i, ...(it.items && !it.disabled ? [-1] : [])])}

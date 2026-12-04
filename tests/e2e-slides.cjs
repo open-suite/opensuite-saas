@@ -11,7 +11,7 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { connect, login, collect, BASE } = require('./browser.cjs')
+const { connect, login, collect, subMenuShown, BASE } = require('./browser.cjs')
 const JSZip = require('../web/node_modules/jszip')
 
 const { state, save } = require('./browser.cjs').remember()
@@ -329,6 +329,7 @@ async function sibling(page, url, opened) {
     })
     await A.click('.menubar >> text=File')
     await A.hover('.menu >> text=Download')
+    await subMenuShown(A)
     await A.click('.menu >> text=Microsoft PowerPoint')
     await A.waitForFunction(() => window.__saved, null, { timeout: 20000 })
     const b64 = await A.evaluate(async () => {

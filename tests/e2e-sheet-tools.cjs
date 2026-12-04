@@ -10,7 +10,7 @@
 //
 // Run tests/e2e.cjs once first: it creates the colleague these checks sign in as.
 const JSZip = require('../web/node_modules/jszip')
-const { connect, login, collect, BASE } = require('./browser.cjs')
+const { connect, login, collect, subMenuShown, BASE } = require('./browser.cjs')
 
 const { state } = require('./browser.cjs').remember()
 const ADMIN = { user: process.env.OS_E2E_USER, pass: process.env.OS_E2E_PASS }
@@ -27,8 +27,10 @@ async function menu(page, top, ...path) {
   await page.click(`.mb-btn:text-is("${top}")`)
   for (let i = 0; i < path.length; i++) {
     const sel = `.menu .menu-item:has(.mb-label:text-is("${path[i]}"))`
-    if (i < path.length - 1) await page.hover(sel)
-    else await page.click(sel)
+    if (i < path.length - 1) {
+      await page.hover(sel)
+      await subMenuShown(page)
+    } else await page.click(sel)
   }
 }
 

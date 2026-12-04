@@ -105,6 +105,23 @@ exports.fakeMedia = () => {
   }
 }
 
+// subMenuShown waits for the menu bar's open submenu and checks a person can
+// actually see it: its middle is the submenu itself and no drop-down had to
+// scroll sideways to get there. Playwright's own hover and click scroll a
+// clipped element into view, so a submenu cut off by its drop-down's overflow
+// once passed every check while no one could open it.
+exports.subMenuShown = async function subMenuShown(page) {
+  const sub = page.locator('.menubar .mb-sub').last()
+  await sub.waitFor()
+  const seen = await sub.evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 20))
+    const scrolled = [...document.querySelectorAll('.menubar .menu')].some((m) => m !== el && m.scrollLeft > 0)
+    return r.width > 0 && r.right <= innerWidth && r.bottom <= innerHeight && el.contains(hit) && !scrolled
+  })
+  if (!seen) throw new Error('the submenu opened but is not visible')
+}
+
 // collect records everything that should never happen during a run.
 exports.collect = function collect(page, name, problems) {
   page.on('console', (m) => m.type() === 'error' && problems.push(`${name} console: ${m.text()}`))

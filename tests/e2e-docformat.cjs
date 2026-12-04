@@ -12,7 +12,7 @@
 const fs = require('fs')
 const path = require('path')
 const os = require('os')
-const { connect, login, collect, BASE } = require('./browser.cjs')
+const { connect, login, collect, subMenuShown, BASE } = require('./browser.cjs')
 
 const { state } = require('./browser.cjs').remember()
 const ADMIN = { user: process.env.OS_E2E_USER, pass: process.env.OS_E2E_PASS }
@@ -86,8 +86,10 @@ async function menu(page, ...path) {
   await page.click(`.menubar .mb-btn:text-is("${path[0]}")`)
   for (const [i, label] of path.slice(1).entries()) {
     const item = page.locator(`.menubar .menu-item:has(.mb-label:text-is("${label}"))`).last()
-    if (i < path.length - 2) await item.hover()
-    else await item.click()
+    if (i < path.length - 2) {
+      await item.hover()
+      await subMenuShown(page)
+    } else await item.click()
   }
 }
 
