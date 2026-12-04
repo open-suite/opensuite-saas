@@ -72,7 +72,7 @@ which have no macOS build; those two screens only work on a server. Set
 
 ## Deploy
 
-On a fresh Ubuntu 24.04 server with ports 80, 443, 25, 465, 587, 993,
+On a fresh Ubuntu 24.04 server (x86_64 or arm64) with ports 80, 443, 25, 465, 587, 993,
 7881/tcp and 7882/udp open, and DNS for the domain pointing at it:
 
 ```sh
@@ -88,7 +88,10 @@ service restarts only if its binary or configuration changed. Optional
 settings pass through the environment: `OS_SIGNUP` (`open`, `code`, `closed`),
 `OS_SIGNUP_CODE`, `OS_OPERATORS` (sign-in addresses of platform operators),
 `OS_MAIL_RELAY` (`host:port:user:password` for an outbound smarthost, or
-`file:/path` to read it from a file on the server), `OS_DEMO`
+`file:/path` to read it from a file on the server), `OS_MAIL_RELAY_SENDER`
+(for relays such as MXroute or Gmail that only accept their login as the
+envelope sender: every message people send carries this address as envelope
+sender; the From they see is unchanged), `OS_DEMO`
 (`<org id>,<login>:<password>,...`, or `file:/path`: a public demo
 organisation, put back to the example story in `server/demo/` every morning at
 04:00 Berlin time and from Admin → All organisations), and

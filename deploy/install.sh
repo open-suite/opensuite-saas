@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Open Suite — native single-server install (Ubuntu 24.04, run as root).
+# Open Suite — native single-server install (Ubuntu 24.04, x86_64 or arm64, run as root).
 #
 #   install.sh <domain> <acme-email> [mail-domain]
 #
@@ -25,6 +25,12 @@ case "${OS_DEMO:-}" in file:*) OS_DEMO=$(cat "${OS_DEMO#file:}") ;; esac
 TUWUNEL_VERSION=v2.0.0
 STALWART_VERSION=v1.1.1
 LIVEKIT_VERSION=1.13.11
+# Release names for this machine (x86_64 or arm64 servers).
+case "$(uname -m)" in
+  x86_64) DEB_ARCH=amd64 GNU_ARCH=x86_64 TUWUNEL_ARCH=x86_64-v2 NODE_ARCH=x64 ;;
+  aarch64) DEB_ARCH=arm64 GNU_ARCH=aarch64 TUWUNEL_ARCH=aarch64-v8 NODE_ARCH=arm64 ;;
+  *) echo "unsupported architecture $(uname -m)" >&2; exit 1 ;;
+esac
 # The content engine (the app's own document code, run on demand by the API).
 NODE_VERSION=24.21.0
 PANDOC_VERSION=3.14
@@ -73,7 +79,7 @@ fi
 # forbids); the project's own build carries them inside.
 if [ "$(pandoc --version 2>/dev/null | awk 'NR==1{print $2}')" != "$PANDOC_VERSION" ]; then
   export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
-  curl -fsSL -o /tmp/pandoc.deb "https://github.com/jgm/pandoc/releases/download/$PANDOC_VERSION/pandoc-$PANDOC_VERSION-1-amd64.deb"
+  curl -fsSL -o /tmp/pandoc.deb "https://github.com/jgm/pandoc/releases/download/$PANDOC_VERSION/pandoc-$PANDOC_VERSION-1-$DEB_ARCH.deb"
   apt-get install -y -qq /tmp/pandoc.deb >/dev/null
   rm -f /tmp/pandoc.deb
 fi
@@ -84,6 +90,8 @@ getent group opensuite-certs >/dev/null || groupadd --system opensuite-certs
 usermod -aG opensuite-certs opensuite
 usermod -aG opensuite-certs www-data
 mkdir -p "$ETC" "$OPT/bin" "$OPT/web" "$DATA/certs" "$DATA/blobs" "$DATA/files"
+# The services read their own files here; secrets are protected per file.
+chmod 0755 "$ETC"
 chown opensuite:opensuite "$DATA/blobs" "$DATA/files"
 # Uploaded files are read and written by the app alone.
 chmod 0750 "$DATA/files"
@@ -123,6 +131,7 @@ OS_MATRIX_URL=http://127.0.0.1:8008
 OS_MATRIX_NAME=$DOMAIN
 OS_MAIL_URL=http://127.0.0.1:8446
 OS_MAIL_RELAY=${OS_MAIL_RELAY:-}
+OS_MAIL_RELAY_SENDER=${OS_MAIL_RELAY_SENDER:-}
 OS_SIGNUP=${OS_SIGNUP:-open}
 OS_SIGNUP_CODE=${OS_SIGNUP_CODE:-}
 OS_OPERATORS=${OS_OPERATORS:-}
@@ -134,7 +143,7 @@ say "chat engine (Tuwunel $TUWUNEL_VERSION)"
 chat=0
 if ! dpkg -s tuwunel >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
-  curl -fsSL -o /tmp/tuwunel.deb "https://github.com/matrix-construct/tuwunel/releases/download/${TUWUNEL_VERSION}-assets/${TUWUNEL_VERSION}-assets-release-default-x86_64-v2-linux-gnu-tuwunel.deb"
+  curl -fsSL -o /tmp/tuwunel.deb "https://github.com/matrix-construct/tuwunel/releases/download/${TUWUNEL_VERSION}-assets/${TUWUNEL_VERSION}-assets-release-default-${TUWUNEL_ARCH}-linux-gnu-tuwunel.deb"
   apt-get install -y -qq /tmp/tuwunel.deb >/dev/null
   rm -f /tmp/tuwunel.deb
   chat=1
@@ -204,7 +213,7 @@ ensure tuwunel $chat
 say "video engine (LiveKit $LIVEKIT_VERSION)"
 video=0
 if [ "$(/usr/local/bin/livekit-server --version 2>/dev/null | awk '{print $NF}')" != "$LIVEKIT_VERSION" ]; then
-  curl -fsSL "https://github.com/livekit/livekit/releases/download/v${LIVEKIT_VERSION}/livekit_${LIVEKIT_VERSION}_linux_amd64.tar.gz" | tar -xz -C /usr/local/bin livekit-server
+  curl -fsSL "https://github.com/livekit/livekit/releases/download/v${LIVEKIT_VERSION}/livekit_${LIVEKIT_VERSION}_linux_${DEB_ARCH}.tar.gz" | tar -xz -C /usr/local/bin livekit-server
   chmod 755 /usr/local/bin/livekit-server
   video=1
 fi
@@ -231,7 +240,7 @@ EOF
 say "mail engine (Stalwart $STALWART_VERSION)"
 mail=0
 if [ "$(/usr/local/bin/stalwart -V 2>/dev/null | awk '{print $NF}')" != "${STALWART_VERSION#v}" ]; then
-  curl -fsSL "https://github.com/stalwartlabs/stalwart/releases/download/${STALWART_VERSION}/stalwart-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/bin stalwart
+  curl -fsSL "https://github.com/stalwartlabs/stalwart/releases/download/${STALWART_VERSION}/stalwart-${GNU_ARCH}-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/bin stalwart
   chmod 755 /usr/local/bin/stalwart
   mail=1
 fi
@@ -249,7 +258,7 @@ put /etc/systemd/system/opensuite-mail.service 644 root:root < "$HERE/systemd/op
 
 say "content engine runtime (Node $NODE_VERSION)"
 if [ "$("$OPT/node/bin/node" --version 2>/dev/null)" != "v$NODE_VERSION" ]; then
-  tarball="node-v$NODE_VERSION-linux-x64.tar.xz"
+  tarball="node-v$NODE_VERSION-linux-$NODE_ARCH.tar.xz"
   curl -fsSL -o "/tmp/$tarball" "https://nodejs.org/dist/v$NODE_VERSION/$tarball"
   curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt" | grep " $tarball\$" | (cd /tmp && sha256sum -c --quiet -)
   rm -rf "$OPT/node.new"
@@ -299,6 +308,9 @@ else
   for _ in $(seq 1 30); do curl -fs -o /dev/null http://127.0.0.1:8446/ && break; sleep 1; done
   (set -a; . "$ETC/opensuite.env"; . "$ETC/secrets.env"; set +a; "$OPT/bin/opensuite" mail-setup http://127.0.0.1:8446)
 fi
+# mail-setup runs as root and opens the database, creating it on a fresh
+# server; the app must own it.
+find "$DATA" -maxdepth 1 -name 'opensuite.db*' -exec chown opensuite:opensuite {} +
 ensure opensuite $app
 
 say "nginx"

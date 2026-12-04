@@ -478,7 +478,7 @@ func (s *Server) groupOps() []*apiOp {
 			Desc: "A shared mailbox with an address on one of the organisation's mail domains. Add members with set_group_member.",
 			Body: object(js{
 				"name":        str("Display name, e.g. \"Sales\". Mail from the group is sent under this name."),
-				"username":    str("The part of the address before @: 3 to 32 lowercase letters, digits, dots or dashes."),
+				"username":    str("The part of the address before @: 2 to 32 lowercase letters, digits, dots or dashes."),
 				"domain":      str("A mail domain of the organisation; default is the installation's."),
 				"description": str("What the group is for."),
 				"posting":     enum(postingHelp, postingRules...),

@@ -276,7 +276,7 @@ func (s *Server) adminOps() []*apiOp {
 				"Both get a mailbox, calendar, files and chat, and both count towards the plan's people limit.",
 			Body: object(js{
 				"name":     str("Display name."),
-				"username": str("The part of the address before @: 3 to 32 lowercase letters, digits, dots or dashes."),
+				"username": str("The part of the address before @: 2 to 32 lowercase letters, digits, dots or dashes."),
 				"domain":   str("A mail domain of the organisation; default is the installation's."),
 				"role":     enum("Default member.", "member", "admin"),
 				"agent":    boolean("Add an agent instead of a person."),

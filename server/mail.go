@@ -229,10 +229,23 @@ func (s *Server) mailRelay(ctx context.Context, base string) error {
 		route["@type"], route["name"] = "Relay", "smarthost"
 		set = map[string]any{"create": map[string]any{"r": route}}
 	}
+	// Some relays (MXroute, Gmail, Microsoft 365) accept only the login as the
+	// envelope sender. OS_MAIL_RELAY_SENDER makes every message people send
+	// carry that envelope sender; the From people see is unchanged, and
+	// bounces go to that address.
+	rewrite := map[string]any{"match": map[string]any{}, "else": "false"}
+	if sender := env("OS_MAIL_RELAY_SENDER", ""); sender != "" {
+		if !strings.Contains(sender, "@") || strings.ContainsAny(sender, "'\\ ") {
+			return errf("OS_MAIL_RELAY_SENDER must be one address")
+		}
+		rewrite = map[string]any{"match": map[string]any{"0": map[string]string{
+			"if": "!is_empty(authenticated_as)", "then": "'" + sender + "'"}}, "else": "false"}
+	}
 	res, err = s.jmapAdmin(ctx, base,
 		jmapCall{"x:MtaRoute/set", set},
 		jmapCall{"x:MtaOutboundStrategy/set", map[string]any{"update": map[string]any{"singleton": map[string]any{"route": map[string]any{
 			"match": map[string]any{"0": map[string]string{"if": "is_local_domain(rcpt_domain)", "then": "'local'"}}, "else": "'smarthost'"}}}}},
+		jmapCall{"x:MtaStageMail/set", map[string]any{"update": map[string]any{"singleton": map[string]any{"rewrite": rewrite}}}},
 	)
 	if err != nil {
 		return err
@@ -241,6 +254,11 @@ func (s *Server) mailRelay(ctx context.Context, base string) error {
 	json.Unmarshal(res[0].Args, &sr)
 	if len(sr.NotCreated) > 0 || len(sr.NotUpdated) > 0 {
 		return errf("mail engine refused the relay: %s", res[0].Args)
+	}
+	var stage setResult
+	json.Unmarshal(res[2].Args, &stage)
+	if res[2].Name != "x:MtaStageMail/set" || len(stage.NotUpdated) > 0 {
+		return errf("mail engine refused the relay sender: %s", res[2].Args)
 	}
 	// Outbound routing is read at startup; without a reload the engine keeps
 	// delivering directly.

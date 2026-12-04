@@ -261,10 +261,11 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
   Organisations made under `*.demo.opensuite.online` before the switch keep
   those domains, which reach the box through the old wildcard A record.
 - **Outbound: decided 2026-12-03, do not reopen.** Inbound comes straight to
-  this server. Outbound always goes through a relay (Brevo), never direct
+  this server. Outbound always goes through a relay (Brevo; MXroute for
+  Kenton Asian, see below), never direct
   from the server's IP: a new Hetzner IP has no sending reputation and
   Microsoft in particular junks or blocks it, and nothing on our side fixes
-  that. Each customer domain that sends (first: kentonasian.com) must be
+  that. Each customer domain that sends through Brevo must be
   authenticated in Brevo (its brevo-code TXT and DKIM records), so Brevo
   signs as that domain and DMARC aligns. An unauthenticated domain gets
   Brevo's shared signature and lands in spam.
@@ -378,9 +379,8 @@ go-imap gotchas:
   volumes are kept in `/root/k3s-archive/`), so nginx owns 80/443 directly.
   Port 22 may be blocked on the owner's network; reach the box through
   `het` on Tailscale (`ssh -o ProxyCommand='ssh -W %h:%p root@100.67.188.28'`).
-- The box hosts real customers too: organisation "Kenton Asian"
-  (`4568p3mjep`, team plan) with `kentonasian.com` for mail and
-  `office.kentonasian.com` for the web. It is not a throwaway demo any more.
+- An unused organisation "Kenton Asian" (`4568p3mjep`) is left there from
+  a mix-up; Kenton Asian has its own installation (below).
 - Deploy: `OS_OPERATORS=ada@demo.opensuite.online OS_SIGNUP=open OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_DEMO=file:/etc/opensuite/demo OS_ORG_DOMAIN_SUFFIX=opensuite.online OS_MAIL_HOST=mail.opensuite.online deploy/deploy.sh root@95.217.109.206 office.demo.opensuite.online file:/etc/opensuite/acme-email demo.opensuite.online`
   The settings are rewritten on every deploy, so pass all of them each time.
   `/etc/opensuite/demo` names "Analytical Engines" (`j7axt4urdx`) and the
@@ -399,6 +399,23 @@ go-imap gotchas:
   moved them from `@office.demo.opensuite.online`.
 - The production name `office.opensuite.online` has no DNS record yet (DNS is
   at Namecheap; no API access from here).
+
+## Kenton Asian installation (first beta customer)
+
+- Its own installation on `ka-server` (`46.62.226.80`, Hetzner Cloud CAX,
+  arm64, 8 GB, Ubuntu 24.04), set up 2026-12-04: `office.kentonasian.com`,
+  mail domain `kentonasian.com`. Changes it needs go into this project and
+  are then deployed there; no fork, only settings. Reach it through `het`
+  like the demo box.
+- Deploy: `OS_SIGNUP=closed OS_OPERATORS=gareth@kentonasian.com OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_MAIL_RELAY_SENDER=website@kentonasian.com deploy/deploy.sh ka-server office.kentonasian.com gareth@kentonasian.com kentonasian.com`
+- Outbound goes through MXroute (`sunfire.mxrouting.net:587`, login
+  `website@kentonasian.com`), which already signs kentonasian.com (DKIM
+  selector `x`, SPF `include:mxroute.com`). MXroute only accepts its login as
+  envelope sender, hence `OS_MAIL_RELAY_SENDER`.
+- Organisation `2x74fdcpfe` (team plan): people gareth (owner), al, aldot,
+  isabel, debbie; groups bookings, invoices, reports, website. Their MXroute
+  mail was copied in with `/root/mx/import-all.sh` (passwords in
+  `/root/mx/*.pw`); re-running it copies only what is new.
 
 ## Gotchas already paid for
 

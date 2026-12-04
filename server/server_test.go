@@ -88,7 +88,7 @@ func TestSmallHelpers(t *testing.T) {
 	if !sameHost("https://office.test", "office.test") || sameHost("https://evil.test", "office.test") {
 		t.Error("sameHost")
 	}
-	for name, ok := range map[string]bool{"jane": true, "j.doe-2": true, "ab": false, "admin": false, "Jane": false, ".jane": false, "jane@x": false} {
+	for name, ok := range map[string]bool{"jane": true, "j.doe-2": true, "al": true, "a": false, "admin": false, "Jane": false, ".jane": false, "jane@x": false} {
 		if (validUsername(name) == "") != ok {
 			t.Errorf("validUsername(%q) = %v, want %v", name, !ok, ok)
 		}

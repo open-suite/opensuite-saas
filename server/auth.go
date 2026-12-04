@@ -54,7 +54,7 @@ func planFor(name string) Plan {
 const sessionCookie = "os_s"
 const sessionTTL = 30 * 86400
 
-var usernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,30}[a-z0-9]$`)
+var usernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,30}[a-z0-9]$`)
 
 var reservedNames = []string{"admin", "administrator", "postmaster", "abuse", "root", "support", "noreply", "no-reply",
 	"hostmaster", "webmaster", "mailer-daemon", "security", "opensuite", "billing", "help", "info", "system"}
@@ -158,7 +158,7 @@ func validUsername(name string) string { return validLocalPart(name, true) }
 // protect the installation's shared mail domain from impersonation.
 func validLocalPart(name string, sharedDomain bool) string {
 	if !usernameRe.MatchString(name) {
-		return "Use 3 to 32 letters, digits, dots or dashes."
+		return "Use 2 to 32 letters, digits, dots or dashes."
 	}
 	if sharedDomain && slices.Contains(reservedNames, name) {
 		return "That address is reserved."

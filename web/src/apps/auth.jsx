@@ -89,7 +89,7 @@ export function Signup() {
   const setOrg = (e) => setF({ ...f, org: e.target.value, slug: slugTouched ? f.slug : slugify(e.target.value) })
   // With their own domain, any name is free inside it; only the domain is checked.
   const slugAvail = useCheck(suffix && '/api/signup/check?slug=', f.slug, 3)
-  const userAvail = useCheck(!suffix && '/api/signup/check?username=', f.username, 3)
+  const userAvail = useCheck(!suffix && '/api/signup/check?username=', f.username, 2)
   const domain = suffix ? (f.slug || 'your-organisation') + '.' + suffix : b?.mailDomain
 
   const submit = async (e) => {
