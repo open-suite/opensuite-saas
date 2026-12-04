@@ -96,10 +96,10 @@ export const unread = signal({ mail: 0, chat: 0 })
 // Transient messages.
 export const toasts = signal([])
 let toastId = 0
-export function toast(text, kind = 'info') {
+// toast shows a short message; action ({ label, run }) adds a button to it.
+export function toast(text, kind = 'info', action = null) {
   const id = ++toastId
-  toasts.value = [...toasts.value, { id, text, kind }]
-  setTimeout(() => {
-    toasts.value = toasts.value.filter((t) => t.id !== id)
-  }, kind === 'error' ? 6000 : 3200)
+  const close = () => (toasts.value = toasts.value.filter((t) => t.id !== id))
+  toasts.value = [...toasts.value, { id, text, kind, action: action && { label: action.label, run: () => (close(), action.run()) } }]
+  setTimeout(close, action ? 12000 : kind === 'error' ? 6000 : 3200)
 }

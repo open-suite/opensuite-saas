@@ -224,6 +224,8 @@ kbd { font: 11px var(--mono); color: var(--faint); margin-left: auto; padding-le
 .toasts { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 200; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 .toast { padding: 9px 15px; border-radius: 9px; background: var(--ink); color: var(--bg); box-shadow: var(--shadow-2); font-weight: 550; }
 .toast-error { background: var(--danger); color: #fff; }
+.toast-act { pointer-events: auto; display: flex; align-items: center; gap: 12px; }
+.toast-act button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 
 /* --- empty state ------------------------------------------------------ */
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 48px 24px; text-align: center; color: var(--muted); height: 100%; }

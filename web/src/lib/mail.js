@@ -7,7 +7,8 @@
 // server picks the group's mailbox from ?group= and decides by the person's
 // role what they may do in it.
 import { signal, computed, effect } from '@preact/signals'
-import { boot, unread, user } from './store.js'
+import { boot, unread, user, toast } from './store.js'
+import { navigate } from './router.js'
 import { api } from './api.js'
 import { kvGet, kvSet } from './idb.js'
 import { debounce, idle } from './util.js'
@@ -24,6 +25,24 @@ const BOXES = ['name', 'role', 'totalEmails', 'unreadEmails', 'parentId', 'sortO
 // and who answered (server/groups.go).
 export const readMark = (id) => 'os-read-' + id
 export const replyMark = (id) => 'os-replied-' + id
+
+// The server marks a sent message a recipient refused for good, and the
+// non-delivery notice it files in the Inbox (server/delivery.go).
+export const undeliveredMark = 'os-undelivered'
+
+// What happened to the messages of a conversation that this mailbox sent:
+// asked for in the same request as the conversation itself. The server adds
+// osDelivery, the delivery in plain words, to each submission.
+const submissionCalls = (threadId) => [
+  ['EmailSubmission/query', { filter: { threadIds: [threadId] }, sort: [{ property: 'sentAt', isAscending: true }] }, 'sq'],
+  ['EmailSubmission/get', { '#ids': { resultOf: 'sq', name: 'EmailSubmission/query', path: '/ids' }, properties: ['emailId', 'sendAt', 'envelope', 'deliveryStatus'] }, 'sg'],
+]
+
+// A delivery is settled when no recipient is still waiting.
+export const settled = (d) => !d || d.recipients.every((r) => r.state !== 'sending' && r.state !== 'delayed')
+
+// Recent undelivered messages the person has already been told about.
+const toldKey = () => 'os:undelivered:' + (boot.value?.mail?.address || '')
 
 // The groups whose mail this person can open, with their role in each.
 export const myGroups = computed(() => (boot.value?.groups || []).filter((g) => g.role))
@@ -49,6 +68,7 @@ function makeBox(group) {
     emails: signal({}), // emailId -> message (summary, plus body once opened)
     threads: signal({}), // threadId -> [emailId]
     identity: signal(null),
+    deliveries: signal({}), // emailId -> delivery of a message this mailbox sent
   }
   const call = (calls) => jmap(calls, box.group)
   const store = () => (box.group ? 'mail:' + box.group.id : 'mail')
@@ -67,8 +87,41 @@ function makeBox(group) {
       if (!keep.has(id)) continue
       slim[id] = e.bodyValues && bodies++ > 40 ? Object.fromEntries(SUMMARY.map((k) => [k, e[k]])) : e
     }
-    kvSet(store(), { user: boot.value?.mail?.address, mailboxes: box.mailboxes.value, lists: box.lists.value, emails: slim, threads: box.threads.value, identity: box.identity.value })
+    const deliveries = Object.fromEntries(Object.entries(box.deliveries.value).filter(([id]) => slim[id]))
+    kvSet(store(), { user: boot.value?.mail?.address, mailboxes: box.mailboxes.value, lists: box.lists.value, emails: slim, threads: box.threads.value, identity: box.identity.value, deliveries })
   }, 1000)
+
+  // mergeDeliveries keeps the latest submission of each message.
+  function mergeDeliveries(sg) {
+    if (!sg?.list?.length) return
+    const next = { ...box.deliveries.value }
+    for (const s of sg.list) if (s.osDelivery && (!next[s.emailId] || next[s.emailId].sentAt <= s.osDelivery.sentAt)) next[s.emailId] = s.osDelivery
+    box.deliveries.value = next
+  }
+
+  // Undelivered messages: the newest few, asked for with the folder counts.
+  const undeliveredCalls = () => (box.group ? [] : [
+    ['Email/query', { filter: { hasKeyword: undeliveredMark }, sort: [{ property: 'receivedAt', isAscending: false }], limit: 5 }, 'uq'],
+    ['Email/get', { '#ids': { resultOf: 'uq', name: 'Email/query', path: '/ids' }, properties: SUMMARY }, 'ug'],
+  ])
+
+  // tellUndelivered raises a notice for each message that newly failed. The
+  // first time on a device it only learns what failed before.
+  function tellUndelivered(ug) {
+    if (!ug?.list) return
+    mergeEmails(ug.list)
+    let told = null
+    try {
+      told = JSON.parse(localStorage.getItem(toldKey()))
+    } catch {}
+    const fresh = told ? ug.list.filter((e) => !told.includes(e.id)) : []
+    localStorage.setItem(toldKey(), JSON.stringify([...new Set([...(told || []), ...ug.list.map((e) => e.id)])].slice(-50)))
+    for (const e of fresh) {
+      const all = [...(e.to || []), ...(e.cc || [])]
+      const to = all.length === 1 ? all[0].name || all[0].email : 'some of its recipients'
+      toast(`Not delivered: "${e.subject || '(no subject)'}" to ${to}`, 'error', { label: 'Open', run: () => navigate('/mail?open=' + encodeURIComponent(e.threadId)) })
+    }
+  }
 
   function setMailboxes(list) {
     const order = { inbox: 0, drafts: 1, sent: 2, archive: 3, junk: 4, trash: 5 }
@@ -118,18 +171,23 @@ function makeBox(group) {
   }
 
   const loading = new Map()
+  const asked = new Set() // conversations whose deliveries were asked for this session
 
   // loadThread fetches every message of a conversation with bodies.
   box.loadThread = (threadId, quiet = false) => {
     const have = box.threads.value[threadId]
     if (have && have.every((id) => box.emails.value[id]?.bodyValues)) return Promise.resolve()
     if (loading.has(threadId)) return loading.get(threadId)
+    // A group's viewers may not ask what happened to the group's mail.
+    if (box.maySend()) asked.add(threadId)
     const p = call([
       ['Thread/get', { ids: [threadId] }, 't'],
       ['Email/get', { '#ids': { resultOf: 't', name: 'Thread/get', path: '/list/*/emailIds' }, properties: FULL, fetchHTMLBodyValues: true, fetchTextBodyValues: true, maxBodyValueBytes: 1500000 }, 'g'],
+      ...(box.maySend() ? submissionCalls(threadId) : []),
     ])
-      .then(([t, g]) => {
+      .then(([t, g, , sg]) => {
         mergeEmails(g.list || [])
+        mergeDeliveries(sg)
         if (t.list?.[0]) box.threads.value = { ...box.threads.value, [threadId]: t.list[0].emailIds }
         persist()
       })
@@ -139,6 +197,31 @@ function makeBox(group) {
       .finally(() => loading.delete(threadId))
     loading.set(threadId, p)
     return p
+  }
+
+  // sentHere says whether a message of the open conversation was sent from
+  // this mailbox, so has a delivery to show.
+  box.sentHere = (e) => !!box.deliveries.value[e.id] || !!e.keywords?.[undeliveredMark] || (!e.keywords?.$draft && !!e.mailboxIds?.[box.byRole('sent')?.id])
+
+  // loadDeliveries refreshes what happened to a conversation's sent messages,
+  // for one whose delivery is not settled yet. Opening a conversation whose
+  // deliveries are all known asks nothing.
+  box.loadDeliveries = async (threadId) => {
+    if (!box.maySend()) return
+    asked.add(threadId)
+    const [, sg] = await call(submissionCalls(threadId))
+    mergeDeliveries(sg)
+    persist()
+  }
+
+  // freshDeliveries asks only when something is not known yet: a sent
+  // message never asked about on this device, one still on its way, or one
+  // the server has since marked undelivered.
+  box.freshDeliveries = (threadId) => {
+    const ds = box.deliveries.value
+    const mine = (box.threads.value[threadId] || []).map((id) => box.emails.value[id]).filter((e) => e && box.sentHere(e))
+    const need = mine.some((e) => (ds[e.id] ? !settled(ds[e.id]) || (e.keywords?.[undeliveredMark] && ds[e.id].state !== 'failed') : !asked.has(threadId)))
+    return need ? box.loadDeliveries(threadId) : Promise.resolve()
   }
 
   // update applies a JMAP patch to messages, on screen first, then on the server.
@@ -188,8 +271,9 @@ function makeBox(group) {
   }
 
   box.refreshCounts = async () => {
-    const [mb] = await call([['Mailbox/get', { properties: BOXES }]])
+    const [mb, , ug] = await call([['Mailbox/get', { properties: BOXES }], ...undeliveredCalls()])
     if (mb.list) setMailboxes(mb.list)
+    tellUndelivered(ug)
     persist()
   }
 
@@ -239,6 +323,7 @@ function makeBox(group) {
       box.emails.value = saved.emails || {}
       box.threads.value = saved.threads || {}
       box.identity.value = saved.identity || null
+      box.deliveries.value = saved.deliveries || {}
       if (!box.group) {
         unread.value = { ...unread.value, mail: box.byRole('inbox')?.unreadEmails || 0 }
         if (box.mailboxes.value.length) mailReady.value = true
@@ -246,8 +331,10 @@ function makeBox(group) {
     }
     const calls = [['Mailbox/get', { properties: BOXES }]]
     if (box.maySend()) calls.push(['Identity/get', {}])
-    const [mb, idn] = await call(calls)
+    // The own mailbox also asks what failed while the person was away.
+    const [mb, idn, , ug] = await call([...calls, ...undeliveredCalls()])
     setMailboxes(mb.list || [])
+    tellUndelivered(ug)
     // A person's own mailbox also lists their groups' addresses; each is sent
     // from its own box, so the copy lands in the right Sent.
     box.identity.value = idn?.list?.find((i) => i.email.toLowerCase() === box.address().toLowerCase()) || null

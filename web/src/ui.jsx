@@ -164,7 +164,10 @@ export function Toasts() {
   return (
     <div class="toasts" aria-live="polite">
       {toasts.value.map((t) => (
-        <div key={t.id} class={cx('toast', 'toast-' + t.kind)}>{t.text}</div>
+        <div key={t.id} class={cx('toast', 'toast-' + t.kind, t.action && 'toast-act')}>
+          {t.text}
+          {t.action && <button onClick={t.action.run}>{t.action.label}</button>}
+        </div>
       ))}
     </div>
   )

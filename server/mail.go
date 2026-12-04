@@ -169,6 +169,11 @@ func (s *Server) mailSetup(ctx context.Context, base string) error {
 		jmapCall{"x:Jmap/set", map[string]any{"update": map[string]any{"singleton": map[string]any{
 			"maxConcurrentRequests": 32, "maxConcurrentUploads": 8}}}},
 		jmapCall{"x:NetworkListener/query", map[string]any{}},
+		// A sent message shows what happened to it from its submission
+		// (delivery.go); the engine forgets submissions after 3 days by
+		// default, the day its last retry ends.
+		jmapCall{"x:DataRetention/set", map[string]any{"update": map[string]any{"singleton": map[string]any{
+			"expungeSubmissionsAfter": 30 * 86400 * 1000}}}},
 	)
 	if err != nil {
 		return err
@@ -532,16 +537,20 @@ func (s *Server) handleJMAP(w http.ResponseWriter, r *http.Request, u *User) {
 		return
 	}
 	body, _ := json.Marshal(map[string]any{"using": jmapUsing, "methodCalls": calls})
-	gets := false
+	gets, subs, sends := false, false, false
 	for _, c := range calls {
 		gets = gets || c[0] == "Email/get"
+		subs = subs || c[0] == "EmailSubmission/get"
+		sends = sends || c[0] == "EmailSubmission/set"
 	}
-	if !gets {
+	if !gets && !subs && !sends {
 		s.mailForward(w, r, u, "POST", "/jmap/", bytes.NewReader(body), "application/json", nil)
 		return
 	}
 	// Attachments are handed out under the names and types fileIdentity
-	// gives them, so every screen and every download agrees.
+	// gives them, so every screen and every download agrees. Submissions
+	// carry their delivery in plain words, and new ones are watched until
+	// they arrive or fail (delivery.go).
 	req, err := http.NewRequestWithContext(r.Context(), "POST", s.cfg.MailURL+"/jmap/", bytes.NewReader(body))
 	if err != nil {
 		fail(w, 500, "mail error")
@@ -561,7 +570,15 @@ func (s *Server) handleJMAP(w http.ResponseWriter, r *http.Request, u *User) {
 		return
 	}
 	if res.StatusCode == 200 {
-		raw = fixEmailResponses(raw, func(blob string) string { return s.blobType(r.Context(), u, acct, blob) })
+		if gets {
+			raw = fixEmailResponses(raw, func(blob string) string { return s.blobType(r.Context(), u, acct, blob) })
+		}
+		if subs {
+			raw = s.fixSubmissionResponses(r.Context(), raw)
+		}
+		if sends {
+			s.trackResponses(u, acct.ID, raw)
+		}
 	}
 	w.Header().Set("Content-Type", res.Header.Get("Content-Type"))
 	w.Header().Set("Cache-Control", "no-store")

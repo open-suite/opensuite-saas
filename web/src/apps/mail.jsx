@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   Inbox, Send, FileEdit, Archive, Trash2, ShieldAlert, Folder, PenSquare, Search, Reply, ReplyAll, Forward, Star,
   MailOpen, Paperclip, X, ArrowLeft, Image as ImageIcon, Bold, Italic, List, Mail as MailIcon, FolderDown, FolderOpen,
-  Users, Settings2, Eye, CornerUpLeft, FileText,
+  Users, Settings2, Eye, CornerUpLeft, FileText, CircleCheck, Clock, MailX,
 } from 'lucide-preact'
 import { saveAttachment, attachFile, pickFromFiles } from '../lib/files.js'
 import { isPdf, openPdf, pdfKey, prefetchPdf, pdfOpen } from '../lib/pdf.js'
@@ -10,7 +10,7 @@ import './mail.css'
 import './groups.css'
 import { toast, boot, user, peopleById } from '../lib/store.js'
 import { query, navigate } from '../lib/router.js'
-import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL } from '../lib/mail.js'
+import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled } from '../lib/mail.js'
 import { mayManage } from '../lib/groups.js'
 import { cx, when, whenFull, bytes, escapeHtml, debounce } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu } from '../ui.jsx'
@@ -125,9 +125,60 @@ function MessageBody({ email, group }) {
   )
 }
 
+// --- delivery ----------------------------------------------------------------
+
+const stateWords = { sending: 'Sending', delayed: 'Not delivered yet, retrying', delivered: 'Delivered', relayed: 'Handed on', failed: 'Not delivered' }
+const stateIcon = { sending: Clock, delayed: Clock, delivered: CircleCheck, relayed: CircleCheck, failed: MailX }
+const arrived = (r) => r.state === 'delivered' || r.state === 'relayed'
+
+// Delivery says what happened to a message this mailbox sent: one quiet line
+// when it arrived, each recipient with the reason when it did not. The
+// receiving server's own words are one click away.
+function Delivery({ email, delivery: d }) {
+  const [raw, setRaw] = useState({})
+  if (!d) {
+    if (!email.keywords?.[undeliveredMark]) return null
+    return <div class="dl dl-failed" role="status"><MailX size={15} /><span>Not delivered to everyone it was sent to.</span></div>
+  }
+  const all = d.recipients
+  if (!all.length) return null
+  if (all.every(arrived)) {
+    return <div class="dl dl-ok" title={all.map((r) => r.email).join(', ')}><CircleCheck size={14} /><span>Delivered{all.length > 1 ? ` to all ${all.length} recipients` : ''}</span></div>
+  }
+  if (all.every((r) => r.state === 'sending')) return <div class="dl"><Clock size={14} /><span>Sending</span></div>
+  return (
+    <div class={cx('dl', 'dl-list', 'dl-' + d.state)} role="status">
+      {all.map((r) => {
+        const Icon = stateIcon[r.state] || Clock
+        const retry = r.state === 'delayed' && r.nextAttempt
+        return (
+          <div key={r.email} class={cx('dl-r', 'dl-' + r.state)}>
+            <Icon size={15} />
+            <div class="grow">
+              <div><b>{r.email}</b> <span class="dl-state">{stateWords[r.state]}</span></div>
+              {r.reason && <div class="dl-why">{r.reason}</div>}
+              {retry && (
+                <div class="dl-why">
+                  Next try {when(Date.parse(r.nextAttempt))}{r.attempts ? ` (${r.attempts} ${r.attempts === 1 ? 'try' : 'tries'} so far)` : ''}
+                  {r.givesUpAt && `. Gives up ${whenFull(Date.parse(r.givesUpAt))}.`}
+                </div>
+              )}
+              {r.smtpReply && !arrived(r) && (
+                <button class="dl-more" aria-expanded={!!raw[r.email]} onClick={() => setRaw({ ...raw, [r.email]: !raw[r.email] })}>{raw[r.email] ? 'Hide server reply' : 'Server reply'}</button>
+              )}
+              {raw[r.email] && <code class="dl-raw">{r.smtpReply}</code>}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 const saveToFiles = (a, group) => saveAttachment(a, group).then((n) => toast(`Saved "${n.name}" to Files`), (e) => toast(e.message, 'error'))
 
-function Message({ email, open, onToggle, group }) {
+function Message({ email, open, onToggle, group, delivery }) {
+  const failed = delivery?.state === 'failed' || (!delivery && email.keywords?.[undeliveredMark])
   const from = email.from?.[0]
   const files = (email.attachments || []).filter((a) => !(a.cid && a.disposition === 'inline')).filter(notCalendar)
   // A PDF in a message being read is fetched now, so it opens at once.
@@ -148,8 +199,11 @@ function Message({ email, open, onToggle, group }) {
           <div class="from ellipsis">{person(from)} {from?.name && <span class="muted" style={{ fontWeight: 400 }}>&lt;{from.email}&gt;</span>}</div>
           <div class="to ellipsis">{open ? 'to ' + addrList([...(email.to || []), ...(email.cc || [])]) : email.preview}</div>
         </div>
+        {!open && failed && <span class="dl-badge"><MailX size={13} />Not delivered</span>}
+        {!open && delivery?.state === 'delayed' && <span class="dl-badge dl-badge-wait"><Clock size={13} />Retrying</span>}
         <div class="date" title={whenFull(new Date(email.receivedAt).getTime())}>{when(new Date(email.receivedAt).getTime())}</div>
       </div>
+      {open && <Delivery email={email} delivery={delivery} />}
       {open && !group && <Invitation email={email} />}
       {open && (email.bodyValues ? <MessageBody email={email} group={group} /> : <div class="msg-body muted">{email.preview}</div>)}
       {open && files.length > 0 && (
@@ -405,8 +459,23 @@ export function Mail() {
 
   useEffect(() => {
     if (!openId) return
-    box.loadThread(openId).catch((e) => toast(e.message, 'error'))
+    box.loadThread(openId).then(() => box.freshDeliveries(openId)).catch((e) => toast(e.message, 'error'))
   }, [box, openId])
+
+  // A sent message still on its way is looked at again while it is on
+  // screen; the engine pushes nothing when a delivery attempt ends. A failure
+  // marked by the server (a push) is read at once.
+  const deliveries = box.deliveries.value
+  const waiting = thread.some((e) => deliveries[e.id] && !settled(deliveries[e.id]))
+  const marked = thread.filter((e) => e.keywords?.[undeliveredMark] && deliveries[e.id]?.state !== 'failed').length
+  useEffect(() => {
+    if (!openId || !waiting) return
+    const t = setInterval(() => box.loadDeliveries(openId).catch(() => {}), 10000)
+    return () => clearInterval(t)
+  }, [box, openId, waiting])
+  useEffect(() => {
+    if (openId && marked) box.freshDeliveries(openId).catch(() => {})
+  }, [box, openId, marked])
 
   useEffect(() => {
     // Opening a conversation marks it read; in a group, as read by me.
@@ -522,6 +591,7 @@ export function Mail() {
                 <div class="top">
                   <span class="who ellipsis">{who}{count > 1 && <span class="muted" style={{ fontWeight: 400 }}> {count}</span>}</span>
                   <span class="marks">
+                    {e.keywords?.[undeliveredMark] && <span class="dl-mark" title="Not delivered" aria-label="Not delivered"><MailX size={13} /></span>}
                     {e.keywords?.$answered && group && <CornerUpLeft size={13} />}
                     {e.keywords?.$flagged && <Star size={13} class="star" fill="currentColor" />}
                     {e.hasAttachment && <Paperclip size={13} />}
@@ -562,7 +632,7 @@ export function Mail() {
               {group && <Activity thread={thread} />}
               {thread.map((e, i) => {
                 const isOpen = expanded[e.id] ?? (i === thread.length - 1 || !e.keywords?.$seen)
-                return <Message key={e.id} email={e} group={group} open={isOpen} onToggle={() => setExpanded({ ...expanded, [e.id]: !isOpen })} />
+                return <Message key={e.id} email={e} group={group} delivery={deliveries[e.id]} open={isOpen} onToggle={() => setExpanded({ ...expanded, [e.id]: !isOpen })} />
               })}
               <div class="row" style={{ marginTop: 6 }}>
                 {writer && <Button icon={Reply} onClick={() => startCompose(draftFor('reply', last, box))}>{group ? 'Reply as ' + group.name : 'Reply'}</Button>}

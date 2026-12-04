@@ -918,7 +918,7 @@ func (s *Server) mailUpload(ctx context.Context, u *User, account string, body [
 		BlobID string `json:"blobId"`
 	}
 	if res.StatusCode >= 300 || json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&up) != nil || up.BlobID == "" {
-		return "", errf("demo: the mail engine refused a message for %s (%d)", u.Email, res.StatusCode)
+		return "", errf("the mail engine refused a message for %s (%d)", u.Email, res.StatusCode)
 	}
 	return up.BlobID, nil
 }
