@@ -82,6 +82,8 @@ type messageSummary struct {
 	Flagged       bool          `json:"flagged"`
 	Draft         bool          `json:"draft"`
 	HasAttachment bool          `json:"hasAttachment"`
+	// Sent from this mailbox, and a recipient refused it for good.
+	Undelivered bool `json:"undelivered"`
 	// In a group's mailbox: the members who have read it and who answered it.
 	ReadBy    []string `json:"readBy,omitempty"`
 	RepliedBy []string `json:"repliedBy,omitempty"`
@@ -96,6 +98,8 @@ type message struct {
 	Text        string        `json:"text"`
 	HTML        string        `json:"html,omitempty"`
 	Attachments []jmapPart    `json:"attachments"`
+	// For a message sent from this mailbox: what happened to it.
+	Delivery *delivery `json:"delivery,omitempty"`
 }
 
 func nonNil(a []jmapAddress) []jmapAddress {
@@ -115,7 +119,7 @@ func (e *jmapEmail) summary() messageSummary {
 	sum := messageSummary{
 		ID: e.ID, ThreadID: e.ThreadID, Mailboxes: boxes, From: nonNil(e.From), To: nonNil(e.To), Cc: nonNil(e.Cc),
 		Subject: e.Subject, ReceivedAt: e.ReceivedAt, Preview: e.Preview, Unread: !e.Keywords["$seen"],
-		Flagged: e.Keywords["$flagged"], Draft: e.Keywords["$draft"], HasAttachment: e.HasAttachment,
+		Flagged: e.Keywords["$flagged"], Draft: e.Keywords["$draft"], HasAttachment: e.HasAttachment, Undelivered: e.Keywords[undeliveredMark],
 	}
 	for k, on := range e.Keywords {
 		if id, found := strings.CutPrefix(k, readMark("")); found && on {
@@ -293,7 +297,7 @@ func (s *Server) mailOps() []*apiOp {
 		"html":        str("The message as HTML; optional. Without it the text is sent as is."),
 		"attachments": attachments,
 	}
-	sent := object(js{"id": str("The sent message's id."), "threadId": str("")}, "id")
+	sent := object(js{"id": str("The sent message's id; get_message_delivery tells whether it arrived."), "threadId": str("")}, "id")
 	group := query("group", str("Work in this group's shared mailbox instead of your own: its id or address (see list_groups). "+
 		"Viewers of a group can read and mark read; users and group admins can also send as the group, file and delete."))
 	ops := []*apiOp{
@@ -312,8 +316,13 @@ func (s *Server) mailOps() []*apiOp {
 			Desc: "The whole message with its text, HTML and attachments. Reading does not mark it read; use update_message.", Params: []apiParam{id}, Result: ref("Message"), H: s.handleMessage},
 		{Method: "GET", Path: "/api/v1/mail/threads/{id}", ID: "get_thread", Tag: "Mail", Summary: "Read a conversation",
 			Params: []apiParam{pathParam("id", "Thread id (threadId of a message).")}, Result: object(js{"id": str(""), "messages": array(ref("Message"), "Oldest first.")}), H: s.handleThread},
+		{Method: "GET", Path: "/api/v1/mail/messages/{id}/delivery", ID: "get_message_delivery", Tag: "Mail", Summary: "Check whether a sent message arrived",
+			Desc: "Per recipient: still sending, delayed and being retried (with when it is tried next and when retrying stops), delivered, or failed with the reason in plain words and the receiving server's own reply. " +
+				"Delivery usually takes seconds; a refused message also gets a non-delivery notice in the Inbox, and its sender sees it in the app.",
+			Params: []apiParam{id}, Result: ref("Delivery"), H: s.handleDelivery},
 		{Method: "POST", Path: "/api/v1/mail/send", ID: "send_mail", Tag: "Mail", Summary: "Send a message", Write: true,
-			Desc: "Sends from your own address (or with `group` the group's) and files a copy in Sent. On the free plan, mail can only go to addresses hosted on this installation.",
+			Desc: "Sends from your own address (or with `group` the group's) and files a copy in Sent. On the free plan, mail can only go to addresses hosted on this installation. " +
+				"Sending only hands the message over; get_message_delivery tells whether it arrived.",
 			Body: object(compose, "to", "subject"), Result: sent, H: s.handleSend},
 		{Method: "POST", Path: "/api/v1/mail/messages/{id}/reply", ID: "reply_to_message", Tag: "Mail", Summary: "Reply to a message", Write: true,
 			Desc:   "Replies to the sender (or Reply-To), or with `all` to everyone else on it too, in the same conversation, quoting the original.",
@@ -466,20 +475,66 @@ func (s *Server) oneEmail(w http.ResponseWriter, r *http.Request, u *User, id st
 	return &list[0]
 }
 
-func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request, u *User) {
-	if e := s.oneEmail(w, r, u, r.PathValue("id")); e != nil {
-		ok(w, e.full())
+// readsDelivery says whether the caller may see what happened to the mail a
+// mailbox sent: everyone but a group's viewers.
+func (s *Server) readsDelivery(r *http.Request, u *User) bool {
+	acct, code, _ := s.mailAccount(r, u)
+	return code == 0 && acct.maySend()
+}
+
+// withDelivery reads a message, with its delivery when it was sent from this
+// mailbox, in one request to the engine.
+func (s *Server) withDelivery(e *jmapEmail, known map[string]delivery) message {
+	m := e.full()
+	if d := deliveryFor(e, known); d.State != "none" {
+		m.Delivery = d
 	}
+	return m
+}
+
+func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request, u *User) {
+	id := r.PathValue("id")
+	if !s.readsDelivery(r, u) {
+		if e := s.oneEmail(w, r, u, id); e != nil {
+			ok(w, e.full())
+		}
+		return
+	}
+	calls := append([]jmapCall{{"Email/get", map[string]any{"ids": []string{id}, "properties": mailFullProps,
+		"fetchTextBodyValues": true, "fetchHTMLBodyValues": true, "maxBodyValueBytes": 1500000}}},
+		submissionCalls(1, map[string]any{"emailIds": []string{id}})...)
+	res := s.mailCall(w, r, u, calls...)
+	if res == nil {
+		return
+	}
+	var g struct {
+		List []jmapEmail `json:"list"`
+	}
+	json.Unmarshal(res[0].Args, &g)
+	if len(g.List) == 0 {
+		fail(w, 404, "No such message.")
+		return
+	}
+	ok(w, s.withDelivery(&g.List[0], s.deliveriesFrom(r.Context(), res[2].Args)))
 }
 
 func (s *Server) handleThread(w http.ResponseWriter, r *http.Request, u *User) {
-	res := s.mailCall(w, r, u,
-		jmapCall{"Thread/get", map[string]any{"ids": []string{r.PathValue("id")}}},
-		jmapCall{"Email/get", map[string]any{"#ids": map[string]any{"resultOf": "0", "name": "Thread/get", "path": "/list/*/emailIds"},
+	calls := []jmapCall{
+		{"Thread/get", map[string]any{"ids": []string{r.PathValue("id")}}},
+		{"Email/get", map[string]any{"#ids": map[string]any{"resultOf": "0", "name": "Thread/get", "path": "/list/*/emailIds"},
 			"properties": mailFullProps, "fetchTextBodyValues": true, "fetchHTMLBodyValues": true, "maxBodyValueBytes": 1500000}},
-	)
+	}
+	sent := s.readsDelivery(r, u)
+	if sent {
+		calls = append(calls, submissionCalls(2, map[string]any{"threadIds": []string{r.PathValue("id")}})...)
+	}
+	res := s.mailCall(w, r, u, calls...)
 	if res == nil {
 		return
+	}
+	known := map[string]delivery{}
+	if sent {
+		known = s.deliveriesFrom(r.Context(), res[3].Args)
 	}
 	var t struct {
 		List []struct {
@@ -502,7 +557,7 @@ func (s *Server) handleThread(w http.ResponseWriter, r *http.Request, u *User) {
 	msgs := []message{}
 	for _, id := range t.List[0].EmailIDs {
 		if e := byID[id]; e != nil {
-			msgs = append(msgs, e.full())
+			msgs = append(msgs, s.withDelivery(e, known))
 		}
 	}
 	ok(w, map[string]any{"id": r.PathValue("id"), "messages": msgs})
@@ -678,6 +733,7 @@ func (s *Server) sendEmail(w http.ResponseWriter, r *http.Request, u *User, m *o
 		fail(w, 400, "That message couldn't be sent: "+e.Description)
 		return "", "", false
 	}
+	s.trackSubmissions(u, acct.ID, res[1].Args)
 	return set.Created["m"].ID, set.Created["m"].ThreadID, true
 }
 

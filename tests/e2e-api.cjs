@@ -233,8 +233,14 @@ const zip = (buf) => buf.subarray(0, 2).toString() === 'PK'
       assert.ok(boxes.items.some((b) => b.role === 'inbox'))
       const att = await api('POST', '/api/v1/mail/attachments', undefined, { raw: 'attached ' + stamp, type: 'text/plain' })
       const subject = 'API mail ' + stamp
-      await api('POST', '/api/v1/mail/send', { to: [ADDR], subject, text: 'Sent through the API.', attachments: [{ blobId: att.blobId, name: 'a.txt', type: 'text/plain' }, ...(fileId ? [{ fileId }] : [])] })
+      const sentMail = await api('POST', '/api/v1/mail/send', { to: [ADDR], subject, text: 'Sent through the API.', attachments: [{ blobId: att.blobId, name: 'a.txt', type: 'text/plain' }, ...(fileId ? [{ fileId }] : [])] })
       const got = await until('the message to arrive', async () => (await api('GET', '/api/v1/mail/messages?mailbox=inbox&q=' + encodeURIComponent(stamp))).items.find((m) => m.subject === subject))
+      const arrived = await until('its delivery to be reported', async () => {
+        const d = await api('GET', `/api/v1/mail/messages/${sentMail.id}/delivery`)
+        return d.state === 'delivered' && d
+      })
+      assert.deepEqual(arrived.recipients.map((r) => [r.email, r.state]), [[ADDR.toLowerCase(), 'delivered']])
+      assert.equal((await api('GET', '/api/v1/mail/messages/' + sentMail.id)).delivery.state, 'delivered')
       const full = await api('GET', '/api/v1/mail/messages/' + got.id)
       assert.match(full.text, /Sent through the API/)
       assert.equal(full.attachments.length, fileId ? 2 : 1)
@@ -261,7 +267,26 @@ const zip = (buf) => buf.subarray(0, 2).toString() === 'PK'
       for (const m of (await api('GET', '/api/v1/mail/messages?q=' + encodeURIComponent(stamp) + '&limit=50')).items) {
         await api('DELETE', `/api/v1/mail/messages/${m.id}?permanent=true`)
       }
-      ok('mail: sent with attachments (one from Files), read, attachment downloaded and filed, replied, forwarded, flagged, archived, draft saved, replaced and sent')
+      ok('mail: sent with attachments (one from Files), delivery reported, read, attachment downloaded and filed, replied, forwarded, flagged, archived, draft saved, replaced and sent')
+      // An address the outbound relay refuses (OS_E2E_BOUNCE_TO; locally
+      // tests/fake-relay.cjs refuses any address with "reject" in it): the
+      // failure, its reason and a notice in the Inbox.
+      if (process.env.OS_E2E_BOUNCE_TO) {
+        const bounce = 'API bounce ' + stamp
+        const since = new Date(Date.now() - 5000).toISOString()
+        const m = await api('POST', '/api/v1/mail/send', { to: [process.env.OS_E2E_BOUNCE_TO], subject: bounce, text: 'This one is refused.' })
+        const d = await until('the refusal to be reported', async () => {
+          const d = await api('GET', `/api/v1/mail/messages/${m.id}/delivery`)
+          return d.state === 'failed' && d
+        })
+        assert.ok(d.recipients[0].reason && d.recipients[0].smtpReply.startsWith('5'), JSON.stringify(d))
+        await until('the sent copy to be marked', async () => (await api('GET', '/api/v1/mail/messages/' + m.id)).undelivered)
+        const notice = await until('a non-delivery notice in the Inbox', async () =>
+          (await api('GET', '/api/v1/mail/messages?mailbox=inbox&limit=20')).items.find((x) => x.receivedAt >= since.slice(0, 19) && x.from[0]?.email.toLowerCase().startsWith('mailer-daemon')))
+        await api('DELETE', `/api/v1/mail/messages/${notice.id}?permanent=true`)
+        for (const x of (await api('GET', '/api/v1/mail/messages?q=' + encodeURIComponent(bounce))).items) await api('DELETE', `/api/v1/mail/messages/${x.id}?permanent=true`)
+        ok(`mail: a message ${process.env.OS_E2E_BOUNCE_TO} refuses is reported failed ("${d.recipients[0].reason}") with a notice in the Inbox`)
+      }
     }
 
     if (want('groups')) {

@@ -51,7 +51,7 @@ at that distance, 47 KB). Memory in use for the whole suite: about 500 MB.
 
 | Path | What |
 | --- | --- |
-| `server/` | Go backend. `main.go` routes, `auth.go`, `admin.go`, `docs.go` (sync hub), `versions.go` (history), `files.go` (drive), `search.go` (index), `mail.go`, `mailimport.go` (IMAP import), `groups.go` (shared inboxes), `calendar.go`, `chat.go`, `meet.go`, `tls.go` (ACME), `web.go`, `convert.go` (pandoc), `demo.go` (daily demo reset; its story and files in `server/demo/`). The public API: `api.go` (the operation table), `mailapi.go`, `calapi.go`, `chatapi.go`, `content.go` with `engine.go` (document content), `tokens.go`, `oauth.go`, `mcp.go`, `openapi.go`, `schema.go`. |
+| `server/` | Go backend. `main.go` routes, `auth.go`, `admin.go`, `docs.go` (sync hub), `versions.go` (history), `files.go` (drive), `search.go` (index), `mail.go`, `delivery.go` (delivery status of sent mail), `mailimport.go` (IMAP import), `groups.go` (shared inboxes), `calendar.go`, `chat.go`, `meet.go`, `tls.go` (ACME), `web.go`, `convert.go` (pandoc), `demo.go` (daily demo reset; its story and files in `server/demo/`). The public API: `api.go` (the operation table), `mailapi.go`, `calapi.go`, `chatapi.go`, `content.go` with `engine.go` (document content), `tokens.go`, `oauth.go`, `mcp.go`, `openapi.go`, `schema.go`. |
 | `web/` | Preact app. `src/lib/` data layers (`store`, `api`, `sync`, `mail`, `calendar`, `contacts`, `files`, `search`, `matrix`), `src/apps/` screens, `src/sw.js` offline shell. `src/headless/` builds the app's document code into the content engine (`dist-headless/engine.mjs`). |
 | `deploy/` | `deploy.sh` (build and ship), `install.sh` (server side, idempotent), nginx and systemd files. |
 | `dev/` | `mail.sh` (a loopback mail engine), `run.sh` (build and run a checkout locally). |
@@ -111,6 +111,7 @@ Check a deployment:
 ```sh
 OS_BASE=https://office.example.com OS_E2E_USER=... OS_E2E_PASS=... node tests/e2e.cjs
 OS_BASE=https://office.example.com OS_E2E_USER=... OS_E2E_PASS=... OS_E2E_COLLEAGUE_PASS=... node tests/e2e-groups.cjs
+OS_BASE=https://office.example.com OS_E2E_USER=... OS_E2E_PASS=... OS_E2E_BOUNCE_TO=<an address that refuses mail> node tests/e2e-delivery.cjs
 OS_BASE=https://office.example.com OS_E2E_USER=... OS_E2E_PASS=... node tests/perf.cjs
 OS_BASE=https://office.example.com OS_E2E_USER=... OS_E2E_PASS=... MCP_SDK=.../node_modules/@modelcontextprotocol/sdk node tests/e2e-api.cjs
 ```
@@ -139,6 +140,9 @@ client, including the OAuth flow) without a browser.
   certificates issued automatically.
 - Mail: folders, conversations, search, compose with attachments, reply and
   forward, archive, star, push delivery, remote images blocked until asked.
+  Every sent message shows, per recipient, whether it was delivered, is
+  being retried (and when next), or was refused and why; a refusal raises a
+  notice at once and leaves a non-delivery message in the Inbox.
 - Mail import: copy a mailbox from another provider over IMAP (every folder,
   with read and starred marks and dates) into your own mailbox from Account
   settings, or by an administrator into any person's or group's mailbox from

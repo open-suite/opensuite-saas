@@ -90,6 +90,44 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
   viewer; OS_SHOTS=dir for screenshots) and the photo cases in
   `tests/perf-pdf.cjs`.
 
+## Delivery status of sent mail (added 2026-12-05)
+
+`server/delivery.go`, the `Delivery` panel and `.dl-*` in `apps/mail.jsx`,
+`box.deliveries` in `lib/mail.js`, `tests/e2e-delivery.cjs`.
+
+- **Where it comes from.** The engine's JMAP EmailSubmission keeps a
+  `deliveryStatus` per recipient (`queued` with the engine's "250 Queued" =
+  sending, `queued` with a 4xx = delayed, `yes`, `unknown`, `no`). Every
+  EmailSubmission/get answer, the app's through `handleJMAP` and the API's,
+  gets `osDelivery`: state, plain-language reason and the server's reply per
+  recipient, and for delayed ones the retry schedule read from the engine's
+  queue (`x:QueuedMessage`, matched by recipient and creation time). The
+  browser has no copy of the rules. A conversation's submissions are asked
+  for in the same request as the conversation (`threadIds` filter), and a
+  cached one asks again only while a delivery is unsettled.
+- **Why a watcher.** The engine pushes nothing when a delivery attempt ends
+  (only an EmailSubmission change at creation), so every submission made
+  through the app or the API is a row in `mail_deliveries`, checked by
+  `deliveryWatch` (2 s, then backing off to 10 minutes) until every recipient
+  has a final answer. A permanent failure sets `os-undelivered` on the sent
+  message at once (an ordinary Email push: Sent shows a mark, the open
+  conversation re-reads, and `tellUndelivered` raises a toast with an Open
+  button; it rides on the folder-count request), then, 5 s later, files a
+  non-delivery notice (`os-nondelivery`) in the Inbox of the mailbox it was
+  sent from unless the engine's own bounce is already there.
+- **Why the user in the 2026-12-04 report got no bounce.** The engine does
+  write a bounce ("Failed to deliver message", from MAILER-DAEMON), but to the
+  envelope sender. With `OS_MAIL_RELAY_SENDER` every message's envelope
+  sender is the relay login, so the bounce went there and not to the person.
+  That is why the app files its own notice when none arrived; DSN generation
+  itself needs no setting. `undoStatus` stays `pending` after delivery and
+  `dsnBlobIds` is always empty in Stalwart 1.1.1; do not rely on either.
+- The engine forgets submissions after 3 days by default; `mailSetup` keeps
+  them 30 days (`x:DataRetention`). Past that a failed message still shows
+  "Not delivered" from its keyword, without detail.
+- Locally: `node tests/fake-relay.cjs` and `OS_MAIL_RELAY=127.0.0.1:2525:relay:relay`
+  for `dev/run.sh`; it refuses `reject@…` (550) and defers `later@…` (451).
+
 ## The parts added on 2026-11-22
 
 - **Search** (`server/search.go`, `lib/search.js`, `lib/search-sources.js`).

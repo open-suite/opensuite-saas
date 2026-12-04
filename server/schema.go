@@ -212,6 +212,7 @@ var components = map[string]js{
 		"flagged":       boolean(""),
 		"draft":         boolean(""),
 		"hasAttachment": boolean(""),
+		"undelivered":   boolean("Sent from this mailbox, and a recipient refused it for good; get_message_delivery says who and why."),
 		"readBy":        array(str(""), "In a group's mailbox: ids of the members who have read it."),
 		"repliedBy":     array(str(""), "In a group's mailbox: ids of the members who answered it."),
 	}, "id", "threadId", "subject"),
@@ -231,6 +232,8 @@ var components = map[string]js{
 		"unread":      boolean(""),
 		"flagged":     boolean(""),
 		"draft":       boolean(""),
+		"undelivered": boolean("Sent from this mailbox, and a recipient refused it for good."),
+		"delivery":    ref("Delivery"), // present only for a message sent from this mailbox
 		"readBy":      array(str(""), "In a group's mailbox: ids of the members who have read it."),
 		"repliedBy":   array(str(""), "In a group's mailbox: ids of the members who answered it."),
 		"text":        str("The plain-text body (converted from HTML when the message has no text part)."),

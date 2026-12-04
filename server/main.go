@@ -189,6 +189,7 @@ func main() {
 	go s.tls.run(ctx)
 	go s.janitor(ctx)
 	go s.mailGroupware(ctx)
+	go s.deliveryWatch(ctx)
 	if s.demo != nil {
 		go s.demoSchedule(ctx)
 	}
