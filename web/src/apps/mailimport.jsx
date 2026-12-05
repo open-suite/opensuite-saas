@@ -151,13 +151,15 @@ function ImportRow({ i, admin, onAgain, reload }) {
   )
 }
 
-// The imports as last seen, kept on the device so the card paints whole.
+// The imports as last seen, kept on the device so the card paints whole;
+// administrators fetch them at idle after start, so even the first visit does.
 const imports = stored('os:imports')
+export const loadImports = () => get('/api/v1/mail/imports').then((r) => (imports.value = r.items)).catch(() => (imports.value ||= []))
 
 export function MailImport({ admin = false }) {
   const list = imports.value
   const [dialog, setDialog] = useState(null) // { from } while the form is open
-  const reload = () => get('/api/v1/mail/imports').then((r) => (imports.value = r.items)).catch(() => (imports.value ||= []))
+  const reload = loadImports
   useEffect(() => { reload() }, [])
   const running = (list || []).some(active)
   useEffect(() => {
