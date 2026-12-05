@@ -58,11 +58,14 @@ const statusText = { accepted: 'Going', declined: 'Not going', tentative: 'Maybe
 const StatusMark = ({ status }) =>
   status === 'accepted' ? <Check size={13} class="st-yes" /> : status === 'declined' ? <X size={13} class="st-no" /> : status === 'tentative' ? <CircleHelp size={13} class="st-maybe" /> : null
 
-export function Rsvp({ ev }) {
-  const mine = myPart(ev)
-  if (!mine || isOrganizer(ev)) return null
+// Rsvp answers for the occurrence shown; for a repeating event it asks
+// whether the answer is for this one or for all of them.
+export function Rsvp({ occ }) {
+  const mine = myPart(occ.inst)
+  if (!mine || isOrganizer(occ.ev)) return null
+  const answer = (status) => scoped(occ, 'Answer repeating event', (scope) => rsvp(events.value[occ.id] || occ.ev, status, scope === 'one' ? occ.rid : null))
   const opt = (status, label) => (
-    <button class={cx('rsvp-btn', mine.status === status && 'on')} aria-pressed={mine.status === status} onClick={() => rsvp(events.value[ev.id] || ev, status)}>{label}</button>
+    <button class={cx('rsvp-btn', mine.status === status && 'on')} aria-pressed={mine.status === status} onClick={() => answer(status)}>{label}</button>
   )
   return (
     <div class="rsvp" role="group" aria-label="Your answer">
@@ -152,7 +155,7 @@ export function EventCard() {
       )}
       {notesOf(ev) && <div class="ev-line"><AlignLeft size={16} /><div class="ev-desc">{notesOf(ev)}</div></div>}
       {calendars.value.length > 1 && cal && <div class="ev-line muted"><CalendarDays size={16} /><div>{cal.name}</div></div>}
-      <Rsvp ev={occ.ev} />
+      <Rsvp occ={occ} />
     </Floating>
   )
 }

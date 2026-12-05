@@ -8,7 +8,7 @@
 import { escapeHtml } from './util.js'
 import { DAY, parseWall, instantOf, parseDuration, span, zoneLabel } from './time.js'
 import { describeRule } from './rrule.js'
-import { toICS, buildMail, addressOf } from './ics.js'
+import { toICS, buildMail, addressOf, occurrenceOf } from './ics.js'
 
 const addressOfMe = (me) => (me.email || '').toLowerCase()
 
@@ -88,9 +88,9 @@ ${ev.description ? `<p style="margin:12px 0 0;white-space:pre-wrap">${escapeHtml
 }
 
 // Each mail is { to: [{ name, email }], subject, raw (the whole message) }.
-function mail(me, zone, { to, subject, lead, ev, method, only }) {
-  const { text, html } = mailBody(ev, lead, zone)
-  return { to, subject, raw: buildMail({ from: me, to, subject, text, html, method, ics: toICS(ev, { method, only, zone }) }) }
+function mail(me, zone, { to, subject, lead, ev, method, only, rid }) {
+  const { text, html } = mailBody(rid ? occurrenceOf(ev, rid) : ev, lead, zone)
+  return { to, subject, raw: buildMail({ from: me, to, subject, text, html, method, ics: toICS(ev, { method, only, zone, rid }) }) }
 }
 
 const others = (ev, me) => guestsOf(ev).filter((g) => g.email && g.email !== addressOfMe(me))
@@ -119,14 +119,16 @@ export function guestMails(ev, prev, me, zone) {
   return out
 }
 
-// replyMails tells the organiser my answer; `ev` already carries it.
-export function replyMails(ev, status, me, zone) {
+// replyMails tells the organiser my answer; `ev` already carries it. With
+// `rid` the answer is for that one occurrence, at its own time.
+export function replyMails(ev, status, me, zone, rid = null) {
   const org = organizerOf(ev)
   if (!org.email || org.email === addressOfMe(me)) return []
+  const about = rid ? occurrenceOf(ev, rid) : ev
   return [mail(me, zone, {
-    to: [org], subject: `${statusWord[status] || 'Answer'}: ${ev.title || '(no title)'}`,
-    lead: `${me.name} ${status === 'accepted' ? 'accepted' : status === 'declined' ? 'declined' : 'might attend'} this event.`,
-    ev, method: 'REPLY', only: addressOfMe(me),
+    to: [org], subject: `${statusWord[status] || 'Answer'}: ${about.title || '(no title)'}`,
+    lead: `${me.name} ${status === 'accepted' ? 'accepted' : status === 'declined' ? 'declined' : 'might attend'} ${rid ? 'this occurrence of the event' : 'this event'}.`,
+    ev, method: 'REPLY', only: addressOfMe(me), rid,
   })]
 }
 

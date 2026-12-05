@@ -104,9 +104,11 @@ export function Invitation({ email }) {
   if (!part || !inv || !inv.start) return null
   // Place and meeting link are told apart as for any event: a link sent
   // as the location (for calendars that show nothing else) is not a place.
-  const sent = { virtualLocations: inv.conference ? { v: { uri: inv.conference } } : undefined, locations: { l: { name: inv.location } }, description: inv.description }
-  const mail = { ...inv, location: placeOf(sent), link: meetingLink(sent) }
   const ev = all && findByUid(inv.uid)
+  const sent = { virtualLocations: inv.conference ? { v: { uri: inv.conference } } : undefined, locations: { l: { name: inv.location } }, description: inv.description }
+  // An answer carries no repeat rule: one for a repeating event that names
+  // no single occurrence is for all of them.
+  const mail = { ...inv, location: placeOf(sent), link: meetingLink(sent), repeats: inv.repeats || (inv.method === 'REPLY' && !inv.occurrence && !!ev?.recurrenceRule) }
   const mine = ev && myPart(ev)
   // An older invitation shows the event as it is now, and says it changed.
   const cur = ev && inv.method === 'REQUEST' && !inv.cancelled && !!ev.recurrenceRule === inv.repeats ? asNow(ev) : null
@@ -138,7 +140,7 @@ export function Invitation({ email }) {
   if (inv.method === 'REPLY') {
     const who = inv.attendees[0]
     Icon = who?.status === 'declined' ? CalendarX : CalendarCheck
-    body = <div class="inv-actions"><span class="grow">{who?.name || who?.email || 'A guest'} {verb[who?.status] || 'answered'}.</span>{open}</div>
+    body = <div class="inv-actions"><span class="grow">{who?.name || who?.email || 'A guest'} {verb[who?.status] || 'answered'}{inv.occurrence ? ' for this date only' : mail.repeats ? ' for every occurrence' : ''}.</span>{open}</div>
   } else if (inv.method === 'CANCEL' || inv.cancelled) {
     Icon = CalendarX
     body = (

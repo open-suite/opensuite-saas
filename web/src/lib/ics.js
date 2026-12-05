@@ -133,18 +133,22 @@ function eventLines(ev, { method, sequence, only, recurrenceId, master, zone }) 
   return l
 }
 
+// occurrenceOf is one occurrence of a repeating event as an event of its own.
+export const occurrenceOf = (ev, rid) => applyPatch({ ...ev, start: rid, recurrenceRule: undefined, recurrenceOverrides: undefined }, ev.recurrenceOverrides?.[rid])
+
 // toICS writes the calendar object for one event and one purpose.
 //   method: REQUEST (invite or update), CANCEL, REPLY (only = my address)
+//   rid: about this one occurrence of a repeating event only (a REPLY)
 //   zone: where a time without a zone of its own is read (the viewer's)
-export function toICS(ev, { method, sequence, only, zone = localZone } = {}) {
+export function toICS(ev, { method, sequence, only, rid, zone = localZone } = {}) {
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Open Suite//Calendar//EN', 'CALSCALE:GREGORIAN', 'METHOD:' + method]
   if (ev.timeZone && !ev.showWithoutTime) lines.push(...timezoneBlock(ev.timeZone, new Date(parseWall(ev.start)).getUTCFullYear()))
-  lines.push(...eventLines(ev, { method, sequence, only, zone }))
+  if (rid) lines.push(...eventLines(occurrenceOf(ev, rid), { method, sequence, only, recurrenceId: rid, master: ev, zone }))
+  else lines.push(...eventLines(ev, { method, sequence, only, zone }))
   if (method === 'REQUEST') {
-    for (const [rid, patch] of Object.entries(ev.recurrenceOverrides || {})) {
+    for (const [r, patch] of Object.entries(ev.recurrenceOverrides || {})) {
       if (!patch || patch.excluded) continue
-      const one = applyPatch({ ...ev, start: rid, recurrenceRule: undefined, recurrenceOverrides: undefined }, patch)
-      lines.push(...eventLines(one, { method, sequence, recurrenceId: rid, master: ev, zone }))
+      lines.push(...eventLines(occurrenceOf(ev, r), { method, sequence, recurrenceId: r, master: ev, zone }))
     }
   }
   lines.push('END:VCALENDAR')
@@ -234,6 +238,7 @@ export function parseICS(text) {
     conference: props.CONFERENCE?.value.trim() || '', // the meeting link
     start: start?.ms, end: end?.ms, allDay: !!start?.allDay,
     repeats: !!props.RRULE,
+    occurrence: !!props['RECURRENCE-ID'], // about one occurrence of a repeating event
     cancelled: props.STATUS?.value?.toUpperCase() === 'CANCELLED',
     sequence: parseInt(props.SEQUENCE?.value || '0', 10) || 0,
     organizer: props.ORGANIZER ? person(props.ORGANIZER) : null,

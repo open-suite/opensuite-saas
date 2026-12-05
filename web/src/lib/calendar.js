@@ -347,17 +347,33 @@ export function deleteOccurrence(occ, scope = 'all') {
   }).catch((e) => failed(e, () => put(ev)))
 }
 
-// rsvp records my answer to an invitation and tells the organiser.
-export function rsvp(ev, status) {
+// rsvp records my answer to an invitation and tells the organiser: for one
+// occurrence of a repeating event (`rid`), or for the whole event, which
+// replaces any answers given to single occurrences.
+export function rsvp(ev, status, rid = null) {
   const mine = myPart(ev)
   if (!mine) return
-  const next = answered(ev, status, me())
+  const path = `participants/${mine.key}/participationStatus`
+  let next
+  let patch
+  if (rid) {
+    const one = { ...ev.recurrenceOverrides?.[rid], [path]: status }
+    next = { ...ev, recurrenceOverrides: { ...ev.recurrenceOverrides, [rid]: one } }
+    patch = { ['recurrenceOverrides/' + rid]: one }
+  } else {
+    next = answered(ev, status, me())
+    patch = { [path]: status }
+    if (Object.values(ev.recurrenceOverrides || {}).some((o) => o && path in o)) {
+      next.recurrenceOverrides = Object.fromEntries(Object.entries(ev.recurrenceOverrides).map(([k, o]) => [k, o && Object.fromEntries(Object.entries(o).filter(([p]) => p !== path))]))
+      patch.recurrenceOverrides = next.recurrenceOverrides
+    }
+  }
   put(next)
   queue(ev.id, async () => {
     const id = real(ev.id)
-    const [r] = await jm([['CalendarEvent/set', { update: { [id]: { [`participants/${mine.key}/participationStatus`]: status } } }]])
+    const [r] = await jm([['CalendarEvent/set', { update: { [id]: patch } }]])
     if (r.notUpdated?.[id]) throw new Error(r.notUpdated[id].description || "Your answer couldn't be saved.")
-    await deliver(replyMails(next, status, me(), localZone))
+    await deliver(replyMails(next, status, me(), localZone, rid))
   }).catch((e) => failed(e, () => put(ev)))
 }
 

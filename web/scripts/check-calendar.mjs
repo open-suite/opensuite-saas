@@ -109,6 +109,17 @@ const r = parseICS(reply)
 assert.equal(r.method, 'REPLY')
 assert.deepEqual(r.attendees, [{ name: 'Grace Hopper', email: 'grace.hopper@office.test', status: 'declined' }])
 assert.doesNotMatch(reply, /RRULE:FREQ=WEEKLY|DESCRIPTION/)
+// An answer for one occurrence names it and carries its own (moved) time.
+const late = '2026-12-09T14:00:00'
+const oneReply = toICS({ ...ev, recurrenceOverrides: { ...ev.recurrenceOverrides, [late]: { ...ev.recurrenceOverrides[late], 'participants/g1/participationStatus': 'declined' } } }, { method: 'REPLY', only: 'grace.hopper@office.test', rid: late })
+const o = parseICS(oneReply)
+assert.match(oneReply.replace(/\r\n /g, ''), /RECURRENCE-ID;TZID=Europe\/Amsterdam:20261209T140000\r\nDTSTART;TZID=Europe\/Amsterdam:20261209T160000/)
+assert.equal(o.occurrence, true)
+assert.equal(o.start, utc('2026-12-09T15:00:00Z'))
+assert.equal(o.title, 'Planning (late)')
+assert.deepEqual(o.attendees.map((a) => a.status), ['declined'])
+assert.equal(r.occurrence, false)
+assert.equal(back.conference, 'https://office.test/meet/abc-defg-hij')
 assert.equal(parseICS(toICS(ev, { method: 'CANCEL' })).cancelled, true)
 
 // All-day events carry dates, not times.
