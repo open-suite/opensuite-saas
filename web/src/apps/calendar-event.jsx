@@ -241,7 +241,6 @@ function eventOf(f, base) {
   const startWall = parseWall(f.startDate + 'T' + (f.allDay ? '00:00' : f.startTime) + ':00')
   let endWall = parseWall(f.endDate + 'T' + (f.allDay ? '00:00' : f.endTime) + ':00')
   if (f.allDay) endWall = Math.max(endWall, startWall) + DAY
-  else if (endWall <= startWall) endWall = startWall + 30 * MIN
   const me = user.value
   const ev = { ...base, title: f.title.trim(), start: formatWall(startWall), duration: f.allDay ? `P${Math.round((endWall - startWall) / DAY)}D` : formatDuration(endWall - startWall) }
   ev.showWithoutTime = f.allDay || undefined
@@ -341,7 +340,7 @@ function Availability({ form, startMs, endMs, self }) {
     return () => { live = false; clearTimeout(t) }
   }, [emails.join(), day])
   const rows = form.guests.filter((g) => busy[g.email])
-  if (!rows.length || form.allDay) return null
+  if (!rows.length || form.allDay || endMs <= startMs) return null
   const from = day + 7 * 3600000
   const to = day + 21 * 3600000
   const pos = (s, e) => ({ left: Math.max(0, ((s - from) / (to - from)) * 100) + '%', width: Math.max(0.8, ((Math.min(e, to) - Math.max(s, from)) / (to - from)) * 100) + '%' })
@@ -406,8 +405,14 @@ export function EventEditor() {
     const end = formatWall(next + (endWall - startWall))
     set({ startDate: date, startTime: time, endDate: end.slice(0, 10), endTime: end.slice(11, 16) })
   }
+  // An end time at or before the start time is the next day (a late shift),
+  // unless the end date was already set further out.
+  const nextDay = formatWall(parseWall(f.startDate + 'T00:00') + DAY).slice(0, 10)
+  const setEndTime = (time) => set({ endTime: time, endDate: f.endDate > nextDay ? f.endDate : time > f.startTime ? f.startDate : nextDay })
+  const backwards = !f.allDay && endMs <= startMs
   const save = () => {
     if (!f.startDate || !f.endDate) return toast('Choose a date.', 'error')
+    if (backwards) return toast('The event ends before it starts.', 'error')
     if (one) {
       const ev = eventOf(f, d.ev)
       const changes = { title: ev.title, start: ev.start, duration: ev.duration, description: ev.description ?? null, locations: ev.locations ?? null, virtualLocations: ev.virtualLocations ?? null }
@@ -446,9 +451,10 @@ export function EventEditor() {
               <input class="input" type="date" value={f.startDate} aria-label="Start date" onChange={(e) => setStart(e.target.value, f.startTime)} />
               {!f.allDay && <input class="input" type="time" value={f.startTime} aria-label="Start time" step="300" onChange={(e) => setStart(f.startDate, e.target.value)} />}
               <span class="muted">to</span>
-              {!f.allDay && <input class="input" type="time" value={f.endTime} aria-label="End time" step="300" onChange={on('endTime')} />}
+              {!f.allDay && <input class="input" type="time" value={f.endTime} aria-label="End time" step="300" onChange={(e) => setEndTime(e.target.value)} />}
               {(f.allDay || f.endDate !== f.startDate) && <input class="input" type="date" value={f.endDate} min={f.startDate} aria-label="End date" onChange={on('endDate')} />}
             </div>
+            {backwards && <div class="avail-note warn" role="alert">The event ends before it starts.</div>}
             <div class="row" style={{ marginTop: 8, flexWrap: 'wrap' }}>
               <label class="check"><input type="checkbox" checked={f.allDay} onChange={on('allDay')} disabled={one} /> All day</label>
               {!f.allDay && !one && (
