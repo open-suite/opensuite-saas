@@ -22,7 +22,7 @@ import { user, docs, upsertDoc, toast, confirmed } from '../lib/store.js'
 import { navigate } from '../lib/router.js'
 import { api, post, refreshBoot } from '../lib/api.js'
 import { DocSocket, fetchState } from '../lib/sync.js'
-import { findDoc, renameDoc, trashDoc, convert, whenCreated } from '../lib/docs.js'
+import { findDoc, renameDoc, trashDoc, convert, whenCreated, isFresh } from '../lib/docs.js'
 import { colorFor, cx, debounce, download as saveFile, pickFile, newId } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu, Modal, Popover, Swatches, inkColors, markColors, keepFocus } from '../ui.jsx'
 import { MenuBar } from '../menubar.jsx'
@@ -66,7 +66,11 @@ function keepWarm(id, state) {
   if (warm.size > 24) warm.delete(warm.keys().next().value)
 }
 
-function extensionsFor(ydoc, awareness, who) {
+// A colleague's name shows over their caret when it moves, then fades, so it
+// never sits over the text (or under the toolbar) for long.
+const nameTag = (tag) => tag.animate?.([{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 2500, fill: 'forwards' })
+
+function extensionsFor(ydoc, awareness, who, hint = () => 'Start writing…') {
   return [
     ...formatExtensions(who),
     Collaboration.configure({ document: ydoc }),
@@ -76,15 +80,17 @@ function extensionsFor(ydoc, awareness, who) {
       render: (u) => {
         const caret = document.createElement('span')
         caret.className = 'caret'
+        caret.dataset.u = u.id || ''
         caret.style.borderColor = u.color
         const tag = document.createElement('span')
         tag.style.background = u.color
         tag.textContent = u.name
         caret.append(tag)
+        nameTag(tag)
         return caret
       },
     }),
-    Placeholder.configure({ placeholder: 'Start writing…' }),
+    Placeholder.configure({ placeholder: hint }),
     CharacterCount,
     FindReplace,
   ]
@@ -147,10 +153,18 @@ function openDocument(id, element, me, role, onChange) {
   const color = colorFor(me.id)
   awareness.setLocalStateField('user', { name: me.name, color, id: me.id })
 
+  // mode: 'edit' changes the text, 'suggest' proposes changes, 'view' reads
+  // the document as it would be with every suggestion accepted. Someone who
+  // may only comment can suggest but never edit directly. The role can change
+  // while the document is open (setRole).
+  // loading: this device holds nothing of the document yet, so the page is
+  // neither an empty page to write on nor "Start writing…" until it arrives.
+  const state = { offline: false, canEdit: true, role, mode: role === 'comment' ? 'suggest' : 'edit', loading: !warm.has(id) && !isFresh(id) }
+
   const t1 = performance.now()
   const editor = new Editor({
     element,
-    extensions: extensionsFor(ydoc, awareness, { name: me.name, color, id: me.id }),
+    extensions: extensionsFor(ydoc, awareness, { name: me.name, color, id: me.id }, () => (state.loading ? '' : 'Start writing…')),
     editorProps: {
       attributes: { class: 'paper', spellcheck: 'true' },
       handlePaste: (view, e) => insertFiles([...(e.clipboardData?.files || [])]),
@@ -180,28 +194,30 @@ function openDocument(id, element, me, role, onChange) {
   const peers = new Map() // server peer id -> awareness client ids
   let queue = []
   let timer = null
-  // mode: 'edit' changes the text, 'suggest' proposes changes, 'view' reads
-  // the document as it would be with every suggestion accepted. Someone who
-  // may only comment can suggest but never edit directly.
-  const state = { online: false, canEdit: true, mode: role === 'comment' ? 'suggest' : 'edit' }
   const applyMode = () => {
-    const editable = state.canEdit && role !== 'view' && state.mode !== 'view'
+    const editable = state.canEdit && !state.loading && state.role !== 'view' && state.mode !== 'view'
     if (editor.isEditable !== editable) editor.setEditable(editable)
     if (isSuggesting(editor) !== (state.mode === 'suggest')) setSuggesting(editor, state.mode === 'suggest')
   }
   applyMode()
 
   const flush = () => {
-    timer = null
     if (!queue.length) return
     sock.sendUpdate(queue.length === 1 ? queue[0] : Y.mergeUpdates(queue))
     queue = []
     onChange()
   }
+  // A change goes out at once; any that follow within 50 ms (fast typing)
+  // travel together after it.
   ydoc.on('update', (update, origin) => {
     if (origin === REMOTE || origin === local) return
     queue.push(update)
-    timer ??= setTimeout(flush, 50)
+    if (timer) return
+    flush()
+    timer = setTimeout(() => {
+      timer = null
+      flush()
+    }, 50)
   })
 
   const announce = () => sock.sendAwareness(encodeAwarenessUpdate(awareness, [ydoc.clientID]))
@@ -209,20 +225,39 @@ function openDocument(id, element, me, role, onChange) {
     if (origin !== REMOTE) sock.sendAwareness(encodeAwarenessUpdate(awareness, [...added, ...updated, ...removed]))
     onChange()
   })
+  // A colleague's caret that moved shows their name again.
+  const carets = new Map() // client id -> where its caret was
+  awareness.on('change', ({ added, updated }, origin) => {
+    if (origin !== REMOTE) return
+    for (const cid of [...added, ...updated]) {
+      const st = awareness.getStates().get(cid)
+      const at = JSON.stringify(st?.cursor ?? null)
+      if (!st?.user || carets.get(cid) === at) continue
+      carets.set(cid, at)
+      requestAnimationFrame(() => element.querySelectorAll(`.caret[data-u="${CSS.escape(st.user.id || '')}"] > span`).forEach(nameTag))
+    }
+  })
 
   const sock = new DocSocket(id, {
-    hello: (peer, canEdit) => {
+    hello: (peer, canEdit, role) => {
       state.canEdit = canEdit
       applyMode()
+      // The server's word on the role is newer than the list on the device:
+      // the owner may have just changed it.
+      const d = findDoc(id)
+      if (role && d && d.role !== role) upsertDoc({ ...d, role })
     },
+    // The first replay is collected and applied in one step at "synced", so
+    // the page goes straight to the current text instead of drawing every
+    // past state of the document on the way.
     base: (seq, bytes) => {
       if (!bytes.length) return
-      Y.applyUpdate(ydoc, bytes, REMOTE)
       if (first) history.push(bytes)
+      else Y.applyUpdate(ydoc, bytes, REMOTE)
     },
     update: (seq, bytes) => {
-      Y.applyUpdate(ydoc, bytes, REMOTE)
       if (first) history.push(bytes)
+      else Y.applyUpdate(ydoc, bytes, REMOTE)
     },
     ack: () => onChange(),
     synced: async (seq) => {
@@ -231,14 +266,22 @@ function openDocument(id, element, me, role, onChange) {
       first = false
       const got = history
       history = []
+      if (got.length) Y.applyUpdate(ydoc, got.length === 1 ? got[0] : Y.mergeUpdates(got), REMOTE)
+      loaded()
       // Send whatever this device has that the server lacks: edits made
       // offline in an earlier session.
       await local.whenSynced
       const server = new Y.Doc()
       for (const u of got) Y.applyUpdate(server, u)
+      // The difference always carries every deletion, so it is sent only if
+      // it changes what the server has; otherwise each open would resend it
+      // and show "Saving…" with nothing edited.
       const missing = Y.encodeStateAsUpdate(ydoc, Y.encodeStateVector(server))
+      const before = Y.snapshot(server)
+      Y.applyUpdate(server, missing)
+      const news = !Y.equalSnapshots(before, Y.snapshot(server))
       server.destroy()
-      if (missing.length > 2) sock.sendUpdate(missing)
+      if (news) sock.sendUpdate(missing)
       // A long log is folded into one snapshot so the next open is quick.
       else if (got.length > 60) sock.sendSnapshot(seq, Y.encodeStateAsUpdate(ydoc))
     },
@@ -258,8 +301,8 @@ function openDocument(id, element, me, role, onChange) {
       const d = findDoc(id)
       if (d && d.title !== title) upsertDoc({ ...d, title })
     },
-    status: (online) => {
-      state.online = online
+    offline: (off) => {
+      state.offline = off
       onChange()
     },
   }, 0, whenCreated(id))
@@ -268,9 +311,17 @@ function openDocument(id, element, me, role, onChange) {
   // happens while this view is closing.
   sock.text = () => docText(editor.state.doc)
 
+  function loaded() {
+    if (!state.loading || editor.isDestroyed) return
+    state.loading = false
+    applyMode()
+    editor.view.dispatch(editor.state.tr.setMeta('addToHistory', false)) // redraws the placeholder
+  }
+
   // A file chosen in "Import" becomes this document's first content, with
   // the page setup it came with.
   local.whenSynced.then(() => {
+    if (ydoc.getXmlFragment('default').length) loaded()
     const key = 'os:import:' + id
     const html = sessionStorage.getItem(key)
     if (html && editor.isEmpty) {
@@ -303,8 +354,17 @@ function openDocument(id, element, me, role, onChange) {
       applyMode()
       onChange()
     },
+    setRole(role) {
+      if (!role || role === state.role) return
+      if (role === 'comment' && state.mode === 'edit') state.mode = 'suggest'
+      else if (state.role === 'comment' && role !== 'view' && state.mode === 'suggest') state.mode = 'edit'
+      state.role = role
+      applyMode()
+      onChange()
+    },
     saved: () => sock.pending.size === 0 && queue.length === 0,
     close() {
+      clearTimeout(timer)
       flush()
       keepWarm(id, Y.encodeStateAsUpdate(ydoc))
       removeEventListener('pagehide', onUnload)
@@ -539,6 +599,17 @@ export default function EditorView({ id }) {
     }
   }, [id, !!doc])
 
+  // The version panel's code is fetched while the browser is idle, so the
+  // first "Version history" opens at once.
+  useEffect(() => {
+    const t = (window.requestIdleCallback || setTimeout)(() => import('./versions.jsx'), { timeout: 3000 })
+    return () => (window.cancelIdleCallback || clearTimeout)(t)
+  }, [])
+
+  // A role changed by the owner (or corrected by the server after the device's
+  // copy) takes effect in the open document at once.
+  useLayoutEffect(() => session.current?.setRole(doc?.role), [doc?.role])
+
   const rename = useRef(debounce((d, title) => renameDoc(d, title), 500)).current
 
   // The card for whatever the caret rests in lights up; moving out of it
@@ -554,8 +625,9 @@ export default function EditorView({ id }) {
   }, [tick])
 
   // A past version is shown by a second, read-only editor in place of the
-  // live one, which carries on underneath.
-  useEffect(() => {
+  // live one, which carries on underneath. Built before the frame is painted,
+  // so the page is never blank in between.
+  useLayoutEffect(() => {
     if (!past) return
     const view = new Editor({ element: pastHost.current, editable: false, extensions: formatExtensions(me), content: past.json, editorProps: { attributes: { class: 'paper' } } })
     return () => {
@@ -567,11 +639,18 @@ export default function EditorView({ id }) {
   const s = session.current
   const editor = s?.editor
   const items = useMemo(() => (editor ? reviewItems(editor, s.ydoc) : null), [editor?.state.doc, s?.state.rev])
+  // The rail opens by itself when there is something in it, and then stays
+  // open until it is closed by hand: a colleague resolving the last thread
+  // must not pull it (and the page) out from under the reader.
+  const autoRail = rail === null && !!items && items.open.length > 0 && matchMedia('(min-width: 1101px)').matches
+  useEffect(() => {
+    if (autoRail) setRail(true)
+  }, [autoRail])
 
   if (!doc) {
     return (
       <div class="page">
-        {confirmed.value && <Empty icon={FileX2} title="This document isn't available" text="It may have been deleted, or it hasn't been shared with you."><Button onClick={() => navigate('/docs')}>Back to Docs</Button></Empty>}
+        {confirmed.value && <Empty icon={FileX2} title="This document isn't available" text="It may have been deleted, or it hasn't been shared with you."><Button onClick={() => navigate('/docs')}>Back to Files</Button></Empty>}
       </div>
     )
   }
@@ -580,7 +659,7 @@ export default function EditorView({ id }) {
   const canEdit = role === 'owner' || role === 'edit'
   const canWrite = !!s && s.state.canEdit && role !== 'view'
   const mode = s?.state.mode
-  const railOpen = !!editor && !history && (!!pending || (rail ?? (items.open.length > 0 && matchMedia('(min-width: 1101px)').matches)))
+  const railOpen = !!editor && !history && (!!pending || (rail ?? autoRail))
   const editable = canWrite && mode !== 'view' && !past
 
   const comment = () => {
@@ -626,7 +705,7 @@ export default function EditorView({ id }) {
   }
   const others = s ? [...s.awareness.getStates().entries()].filter(([cid, st]) => cid !== s.awareness.clientID && st.user).map(([, st]) => st.user) : []
   const unique = [...new Map(others.map((u) => [u.id, u])).values()]
-  const status = !s ? '' : !s.state.online ? 'Offline · saved on this device' : s.saved() ? 'Saved' : 'Saving…'
+  const status = !s ? '' : s.state.offline ? 'Offline · saved on this device' : s.saved() ? 'Saved' : 'Saving…'
   const title = doc.title
   const page = s ? readPage(s.ydoc) : pageDefaults
   const shownPage = past ? readPage(past.ydoc) : page
@@ -737,7 +816,7 @@ export default function EditorView({ id }) {
     <div class="doc-view" style={{ position: 'relative' }} onKeyDown={keys}>
       <style>{pageCSS}</style>
       <div class="doc-bar with-menus">
-        <IconButton icon={ArrowLeft} label="All docs" onClick={() => navigate('/docs')} />
+        <IconButton icon={ArrowLeft} label="Back to Files" onClick={() => navigate('/docs')} />
         <div class="doc-head">
           <div class="doc-head-top">
             <input class="doc-title" aria-label="Title" placeholder="Untitled" value={title} disabled={!canEdit} ref={titleInput}
@@ -767,7 +846,7 @@ export default function EditorView({ id }) {
               <div class="doc-past" ref={pastHost} />
             </Page>
           </div>
-          {editor && !past && showCount && <WordFoot editor={editor} tick={tick} onClick={() => setDialog('count')} />}
+          {editor && !past && showCount && !s.state.loading && <WordFoot editor={editor} tick={tick} onClick={() => setDialog('count')} />}
           {editor && find && <FindBar editor={editor} tick={tick} replace={find.replace} canReplace={editable} onClose={() => setFind(null)} />}
           {editor && fnPos !== null && <FootnoteBox key={fnPos} editor={editor} pos={fnPos} box={main.current} canEdit={editable}
             onDone={(keep) => { if (keep) editor.chain().focus().setTextSelection(fnPos + 1).run() }} />}
