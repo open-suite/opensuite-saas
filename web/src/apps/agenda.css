@@ -6,7 +6,12 @@
 .agenda-none > svg { flex: none; }
 .agenda-none .btn:hover { text-decoration: none; }
 
-.reminders { position: fixed; top: 14px; right: 16px; z-index: 150; display: flex; flex-direction: column; gap: 8px; width: 360px; max-width: calc(100vw - 24px); }
+/* Bottom left, beside the rail (on a phone just above it): the apps keep
+   their main actions at the top and on the right (Share, Present, Send, the
+   calendar views, New event). Anything opened on top (a menu, the mail
+   being written, an event's card, a dialog) covers the reminder rather
+   than the other way round. */
+.reminders { position: fixed; bottom: 16px; left: calc(var(--rail-w) + 16px); z-index: 45; display: flex; flex-direction: column; gap: 8px; width: 360px; max-width: calc(100vw - 24px); }
 .reminder { display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 14px; background: var(--bg); border: 1px solid var(--line); border-left: 4px solid var(--brand); border-radius: 10px; box-shadow: var(--shadow-2); }
 .reminder > svg { flex: none; color: var(--brand); }
 .reminder .sub { color: var(--muted); font-size: 12.5px; }
@@ -17,6 +22,8 @@
 .inv-title { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
 .inv-when { color: var(--ink-2); }
 .inv-where { display: flex; align-items: center; gap: 5px; color: var(--muted); }
+.inv-where > svg { flex: none; }
+.inv-changed { color: var(--accent); font-size: 12.5px; font-weight: 600; }
 .inv-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .inv .rsvp-btn { height: 30px; padding: 0 14px; border-radius: 15px; border: 1px solid var(--line-strong); background: var(--bg); font-weight: 600; }
 .inv .rsvp-btn:hover { background: var(--sunken); }
@@ -29,5 +36,5 @@
 @media (max-width: 640px) {
   .rail .rail-link { width: auto; flex: 1 1 0; min-width: 0; font-size: 10px; }
   .rail-wide { display: none; }
-  .reminders { top: 8px; right: 8px; left: 8px; width: auto; }
+  .reminders { bottom: calc(66px + env(safe-area-inset-bottom)); right: 8px; left: 8px; width: auto; }
 }

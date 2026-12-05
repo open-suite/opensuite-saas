@@ -11,9 +11,9 @@ import { debounce, newId } from './util.js'
 import { boxByRole, ensureMailbox, identity, onPush } from './mail.js'
 import { DAY, MIN, localZone, parseWall, formatWall, wallIn, parseDuration, formatDuration, span, startOfDay } from './time.js'
 import { expandEvents } from './occurrences.js'
-import { partOf, organizes, meetingLink, placeOf, answered, reanswered, guestMails, replyMails, deleteMails } from './invite.js'
+import { guestsOf as invited, partOf, organizes, meetingLink, placeOf, answered, reanswered, guestMails, replyMails, deleteMails } from './invite.js'
 
-export { guestsOf, organizerOf, meetingLink, notesOf, placeOf, repeatText } from './invite.js'
+export { organizerOf, meetingLink, notesOf, placeOf, repeatText } from './invite.js'
 
 export const calendars = signal([]) // [{ id, name, color, isVisible, isDefault, sortOrder }]
 export const events = signal({}) // id -> event (a repeating event is one entry)
@@ -178,6 +178,19 @@ export async function deleteCalendar(cal) {
 
 // --- people in an event ---------------------------------------------------
 
+// Guests carry the name they were invited with; a colleague invited by
+// address alone is named from the organisation's people.
+let names = new Map()
+let namesFrom = null
+function directoryName(email) {
+  if (namesFrom !== people.value) {
+    namesFrom = people.value
+    names = new Map((namesFrom || []).map((p) => [p.email.toLowerCase(), p.name]))
+  }
+  return names.get(email) || ''
+}
+export const guestsOf = (ev) => invited(ev).map((g) => (g.name ? g : { ...g, name: directoryName(g.email) }))
+
 // The signed-in person, as invite.js needs them.
 const me = () => ({ name: user.value?.name || '', email: user.value?.email || '' })
 export const myAddress = () => me().email.toLowerCase()
@@ -262,8 +275,24 @@ export function blankEvent(start, end, allDay) {
   }
 }
 
-// saveEvent stores a new event or the changes to an existing one, then
-// tells the guests. `prev` is the event as it was before editing.
+// askGuests is the open question whether guests should hear about a change:
+// { names, answer(send) }. The change is saved while the organiser decides.
+export const askGuests = signal(null)
+
+function wantToTell(ev, prev) {
+  const mails = guestMails(ev, prev, me(), localZone)
+  if (!mails.length) return Promise.resolve(false)
+  // A question still open (a second quick change) is answered with this one.
+  const earlier = askGuests.value
+  const names = [...new Set([...(earlier?.names || []), ...mails.flatMap((m) => m.to.map((t) => t.name || t.email))])]
+  return new Promise((resolve) => {
+    askGuests.value = { names, answer: (send) => { askGuests.value = null; earlier?.answer(send); resolve(send) } }
+  })
+}
+
+// saveEvent stores a new event or the changes to an existing one. Guests of
+// a new event are invited; for a change the organiser is asked first.
+// `prev` is the event as it was before editing.
 export function saveEvent(ev, prev) {
   if (!prev) {
     const local = { ...ev, id: 'tmp-' + newId(10), isOrigin: true }
@@ -289,14 +318,17 @@ export function saveEvent(ev, prev) {
   const patch = diff(prev, ev)
   if (!Object.keys(patch).length) return ev
   put(ev)
-  queue(ev.id, async () => {
+  const tell = wantToTell(ev, prev)
+  const saved = queue(ev.id, async () => {
     const id = real(ev.id)
     const [r] = await jm([['CalendarEvent/set', { update: { [id]: patch } }]])
     if (r.notUpdated?.[id]) throw new Error(r.notUpdated[id].description || "That change couldn't be saved.")
     const stored = { ...(events.value[id] || ev), ...(r.updated?.[id] || {}), id }
     put(stored)
-    await notifyGuests(stored, prev)
-  }).catch((e) => failed(e, () => put(prev)))
+    return stored
+  })
+  saved.catch((e) => failed(e, () => put(prev)))
+  Promise.all([saved, tell]).then(([stored, send]) => send && notifyGuests(stored, prev), () => {})
   return ev
 }
 
@@ -334,17 +366,35 @@ export function deleteOccurrence(occ, scope = 'all') {
   }).catch((e) => failed(e, () => put(ev)))
 }
 
-// rsvp records my answer to an invitation and tells the organiser.
-export function rsvp(ev, status) {
+// rsvp records my answer to an invitation and tells the organiser: for one
+// occurrence of a repeating event (`rid`), or for the whole event, which
+// replaces any answers given to single occurrences.
+export function rsvp(ev, status, rid = null) {
   const mine = myPart(ev)
   if (!mine) return
-  const next = answered(ev, status, me())
+  const path = `participants/${mine.key}/participationStatus`
+  let next
+  let patch
+  if (rid) {
+    const one = { ...ev.recurrenceOverrides?.[rid], [path]: status }
+    next = { ...ev, recurrenceOverrides: { ...ev.recurrenceOverrides, [rid]: one } }
+    // Whole, as saveEvent sends it: the engine refuses a patch below a
+    // recurrenceOverrides the event does not have yet.
+    patch = { recurrenceOverrides: next.recurrenceOverrides }
+  } else {
+    next = answered(ev, status, me())
+    patch = { [path]: status }
+    if (Object.values(ev.recurrenceOverrides || {}).some((o) => o && path in o)) {
+      next.recurrenceOverrides = Object.fromEntries(Object.entries(ev.recurrenceOverrides).map(([k, o]) => [k, o && Object.fromEntries(Object.entries(o).filter(([p]) => p !== path))]))
+      patch.recurrenceOverrides = next.recurrenceOverrides
+    }
+  }
   put(next)
   queue(ev.id, async () => {
     const id = real(ev.id)
-    const [r] = await jm([['CalendarEvent/set', { update: { [id]: { [`participants/${mine.key}/participationStatus`]: status } } }]])
+    const [r] = await jm([['CalendarEvent/set', { update: { [id]: patch } }]])
     if (r.notUpdated?.[id]) throw new Error(r.notUpdated[id].description || "Your answer couldn't be saved.")
-    await deliver(replyMails(next, status, me(), localZone))
+    await deliver(replyMails(next, status, me(), localZone, rid))
   }).catch((e) => failed(e, () => put(ev)))
 }
 

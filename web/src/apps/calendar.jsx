@@ -1,5 +1,6 @@
 // The calendar screen: month, week, day and agenda over the events held on
 // the device. Nothing here waits on the network to draw.
+import { render } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { ChevronLeft, ChevronRight, Plus, MoreHorizontal, CalendarDays, Bell, Video, Repeat as RepeatIcon } from 'lucide-preact'
@@ -16,7 +17,7 @@ import {
   DAY, MIN, localZone, addDays, addMonths, startOfDay, startOfWeek, startOfMonth, sameDay, hhmm, monthTitle, weekdayName, dayLong,
   wallIn, formatWall, formatDuration, parseWall, instantOf, parseDuration, weekdayMonth,
 } from '../lib/time.js'
-import { card, quick, draft, closeAll, scoped, join, EventCard, QuickCreate, EventEditor, ScopeDialog } from './calendar-event.jsx'
+import { card, quick, draft, closeAll, scoped, join, EventCard, QuickCreate, EventEditor, ScopeDialog, NotifyDialog } from './calendar-event.jsx'
 
 const HOUR = 48 // pixels per hour in the time grid
 const hourLabel = new Intl.DateTimeFormat(undefined, { hour: 'numeric' })
@@ -31,6 +32,7 @@ const view = signal(['month', 'week', 'day', 'agenda'].includes(savedView) ? sav
 const cursor = signal(startOfDay(Date.now()))
 const agendaDays = signal(45)
 const editingCal = signal(null) // a calendar being named or coloured
+const reveal = signal(null) // { uid, day }: open this event's card once it is drawn
 
 function setView(v) {
   view.value = v
@@ -177,11 +179,12 @@ function TimeGrid({ days, occs }) {
     const t = setInterval(() => setNow(Date.now()), 60000)
     return () => clearInterval(t)
   }, [])
-  // Open on the working day rather than at midnight.
+  // Open on the working day rather than at midnight, with the first hour's
+  // label whole (labels are centred on their line).
   useLayoutEffect(() => {
     const today = days.find((d) => sameDay(d, Date.now()))
     const hour = today ? Math.max(0, new Date().getHours() - 2) : 7
-    scroll.current.scrollTop = Math.min(hour, 7.5) * HOUR
+    scroll.current.scrollTop = Math.max(0, Math.min(hour, 7.5) * HOUR - 10)
   }, [])
 
   const bars = lanes(occs.filter(spansDays), days)
@@ -399,7 +402,7 @@ function Month({ from, occs }) {
                 if (b.lane >= shown) return null
                 const solid = spansDays(b.o)
                 return (
-                  <button key={b.o.key} class={cx(solid ? 'bar' : 'chip', pending(b.o) && 'pending', declined(b.o) && 'declined', b.before && 'cut-l', b.after && 'cut-r')}
+                  <button key={b.o.key} data-key={b.o.key} class={cx(solid ? 'bar' : 'chip', pending(b.o) && 'pending', declined(b.o) && 'declined', b.before && 'cut-l', b.after && 'cut-r')}
                     style={{ gridColumn: `${b.from + 1} / ${b.to + 2}`, top: 26 + b.lane * 22, '--c': b.o.color }}
                     onPointerDown={(e) => down(e, b.o)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; setDrop(null) }}
                     onKeyDown={(e) => e.key === 'Enter' && openCard(b.o, e)}>
@@ -435,7 +438,7 @@ function Agenda({ from, to, occs }) {
           </button>
           <div class="ag-list">
             {list.map((o) => (
-              <button class={cx('ag-row', pending(o) && 'pending', declined(o) && 'declined')} key={o.key + d} onClick={(e) => openCard(o, e)}>
+              <button class={cx('ag-row', pending(o) && 'pending', declined(o) && 'declined')} key={o.key + d} data-key={o.key} onClick={(e) => openCard(o, e)}>
                 <span class="dot" style={{ background: o.color }} />
                 <span class="time">{o.allDay ? 'All day' : o.start < d ? 'Until ' + hhmm(o.end) : `${hhmm(o.start)} – ${hhmm(o.end)}`}</span>
                 <span class="grow ellipsis ttl">{o.title}</span>
@@ -560,12 +563,26 @@ export default function Calendar() {
   const days = useMemo(() => Array.from({ length: Math.round((to - from) / DAY) }, (_, i) => addDays(from, i)), [from, to])
 
   useEffect(() => {
-    // A link such as /calendar?new=1 or ?day=2026-11-25 lands in the right place.
+    // A link such as /calendar?new=1 or ?day=2026-11-25 lands in the right
+    // place; ?day=…&event=<uid> also opens that event.
     const p = new URLSearchParams(query.value)
     if (p.get('day')) cursor.value = startOfDay(new Date(p.get('day') + 'T12:00').getTime()) || cursor.value
+    if (p.get('event')) reveal.value = { uid: p.get('event'), day: cursor.value }
     if (p.get('new')) newEvent()
-    if (p.get('day') || p.get('new')) navigate('/calendar', { replace: true })
+    if (p.get('day') || p.get('new') || p.get('event')) navigate('/calendar', { replace: true })
   }, [query.value])
+
+  // The event a link asked for, opened beside where it is drawn.
+  const r = reveal.value // read here so a link to the day already shown still opens it
+  useLayoutEffect(() => {
+    const occ = r && (occs.find((o) => o.ev.uid === r.uid && o.start < r.day + DAY && o.end > r.day) || occs.find((o) => o.ev.uid === r.uid))
+    if (!occ) return
+    reveal.value = null
+    const el = document.querySelector(`.cal-main [data-key="${CSS.escape(occ.key)}"]`)
+    el?.scrollIntoView({ block: 'nearest' })
+    const box = el?.getBoundingClientRect()
+    openCard(occ, { currentTarget: el, clientX: box ? box.right : innerWidth / 2, clientY: box ? box.top : 120 })
+  })
 
   useEffect(() => {
     const onKey = (e) => {
@@ -616,7 +633,18 @@ export default function Calendar() {
       <QuickCreate />
       <EventEditor />
       <ScopeDialog />
+      <NotifyDialog />
       <CalendarForm />
     </div>
   )
+}
+
+// prewarm draws the screen once off the page while the browser is idle, so
+// the first real open runs on code the browser has already compiled (it
+// took about twice as long as later opens). Effects never run: the copy is
+// gone before the next frame.
+export function prewarm() {
+  const el = document.createElement('div')
+  render(<Calendar />, el)
+  render(null, el)
 }
