@@ -346,7 +346,10 @@ table.table { width: 100%; border-collapse: collapse; }
      from the left edge of that line, so none runs off the screen. */
   .doc-bar.with-menus { flex-wrap: wrap; height: auto; padding: 6px 10px 4px; row-gap: 2px; }
   .doc-bar.with-menus .doc-head { display: contents; }
+  /* The title line takes all the free space; the spacer that pushes Share
+     right on a wide screen would otherwise take half of it from the title. */
   .doc-bar.with-menus .doc-head-top { flex: 1 1 0; }
+  .doc-bar.with-menus > .grow { display: none; }
   .doc-bar.with-menus .menubar { order: 1; flex-basis: 100%; flex-wrap: wrap; height: auto; margin-left: 0; position: relative; }
   .menubar .mb-top { position: static; }
   .menubar .mb-btn { padding: 0 6px; }

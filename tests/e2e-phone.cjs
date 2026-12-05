@@ -1,8 +1,9 @@
 // Phone-width layout check against a live Open Suite, in a 390 x 844 tab.
 // Nothing may be wider than the screen; Mail has Compose and a picker with
 // every folder (Sent included); the compose sheet covers the width; the
-// account menu is on screen; in a document and a spreadsheet Share does not
-// cover the menu bar and every menu opens on screen; the calendar's title is
+// account menu is on screen; in a document and a spreadsheet the title fills
+// its line, Share does not cover the menu bar and every menu opens on
+// screen; the calendar's title is
 // not cut off. Makes one document and
 // one spreadsheet and moves them to the trash at the end. Sends no mail.
 //
@@ -67,6 +68,11 @@ const W = 390
       const share = await rect('.doc-bar > .btn:last-child')
       const bar = await rect('.doc-bar .menubar')
       if (bar.top < share.bottom) throw new Error(`${kind}: Share covers the menu bar`)
+      // The title takes the line's free space: no empty gap before the
+      // presence avatars, comments and Share (a spacer once took half).
+      const title = await rect('.doc-bar .doc-title')
+      const next = await rect('.doc-bar > .presence')
+      if (next.left - title.right > 12) throw new Error(`${kind}: the title is ${Math.round(title.right - title.left)} px wide with ${Math.round(next.left - title.right)} px empty beside it`)
       const menus = await page.$$eval('.mb-btn', (bs) => bs.map((x) => { const r = x.getBoundingClientRect(); return { label: x.textContent, left: r.left, right: r.right } }))
       for (const { label, ...r } of menus) {
         onScreen(r, `${kind}: the ${label} button`)
@@ -75,7 +81,7 @@ const W = 390
         onScreen(await rect('.mb-drop'), `${kind}: the ${label} menu`)
         await page.keyboard.press('Escape')
       }
-      ok(`${kind}: menus below the title, all on screen`)
+      ok(`${kind}: title ${Math.round(title.right - title.left)} px, menus below it, all on screen`)
     }
     await page.click('.rail a[href="/calendar"]')
     await page.waitForSelector('.cal-bar h1')

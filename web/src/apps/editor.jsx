@@ -810,8 +810,11 @@ export default function EditorView({ id }) {
     else if (e.code === 'KeyH' && e.shiftKey && e.altKey) canEdit && take(openHistory)
     else if (e.code === 'KeyH' && (e.shiftKey || !navigator.platform.includes('Mac'))) take(() => setFind({ replace: true }))
     else if (e.code === 'KeyC' && e.shiftKey) take(() => setDialog('count'))
-    // Cmd+K links selected text (or edits the link at the caret); with only
-    // a caret it is left to search, so the suite's search key works here too.
+    // Link and clear formatting act on the editor's selection, so only while
+    // typing in the page: from the title or a panel the selection is stale.
+    // Cmd+K links selected text (or edits the link at the caret); anywhere
+    // else, and with only a caret, it is left to search.
+    else if (!editor.view.dom.contains(e.target)) return
     else if (e.code === 'KeyK' && editable && (!editor.state.selection.empty || editor.isActive('link'))) take(actions.link)
     else if (e.code === 'Backslash' && editable) take(clearFormatting)
   }

@@ -277,6 +277,16 @@ async function menu(page, ...path) {
     await A.click('.modal >> text=Apply')
     await A.waitForSelector(live + ' a[href="https://example.org"]')
     ok('Cmd+K opens only the Link dialog')
+    // From the title, with text still selected in the page, Cmd+K is search.
+    await selectText(A, 'Visit us')
+    await A.click('.doc-title')
+    await A.keyboard.press(mod + '+k')
+    await A.waitForSelector('.search-panel')
+    await A.waitForTimeout(300)
+    if (await A.$('.modal input[placeholder="https://"]')) throw new Error('Cmd+K in the title opened the Link dialog')
+    await A.keyboard.press('Escape')
+    await A.waitForSelector('.search-panel', { state: 'detached' })
+    ok('Cmd+K in the title opens search, not the Link dialog')
 
     // Markdown in: a table, a checklist with one item ticked, a link; the
     // title is the document's heading. Markdown out: the same, as plain GFM.
