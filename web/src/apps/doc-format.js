@@ -257,7 +257,50 @@ export function exportCopy(html, { page, title = 'Untitled', target = 'word' } =
   }
   for (const img of doc.querySelectorAll('img')) {
     const w = img.style.width
-    if (w) img.setAttribute('width', w)
+    if (target === 'html') {
+      if (w) img.setAttribute('width', w)
+      continue
+    }
+    // pandoc reads a size from the width attribute; anything else on a
+    // picture makes Markdown fall back to raw HTML (and Markdown has no size).
+    const keep = { src: img.getAttribute('src'), alt: img.getAttribute('alt') || '' }
+    for (const a of [...img.attributes]) img.removeAttribute(a.name)
+    img.setAttribute('src', keep.src)
+    img.setAttribute('alt', keep.alt)
+    if (w && target !== 'markdown') img.setAttribute('width', w)
+  }
+  if (target !== 'html') {
+    // Plain links, so Markdown writes [text](url) rather than HTML.
+    for (const a of doc.querySelectorAll('a[target], a[rel]')) {
+      a.removeAttribute('target')
+      a.removeAttribute('rel')
+    }
+    // A table's heading row: pandoc only knows one inside <thead>.
+    for (const table of doc.querySelectorAll('table')) {
+      const first = table.querySelector('tr')
+      if (!first || first.parentElement.tagName === 'THEAD' || [...first.children].some((c) => c.tagName !== 'TH')) continue
+      const thead = doc.createElement('thead')
+      first.parentElement.before(thead)
+      thead.append(first)
+    }
+    // Checklists in the form pandoc reads as one: a ballot box (☒ or ☐)
+    // starting the item. Word files keep it as a checkbox, Markdown as [x].
+    for (const ul of doc.querySelectorAll('ul[data-type="taskList"]')) {
+      ul.removeAttribute('data-type')
+      for (const li of ul.children) {
+        const box = li.getAttribute('data-checked') === 'true' ? '☒ ' : '☐ '
+        li.querySelector(':scope > label')?.remove()
+        const body = li.querySelector(':scope > div')
+        if (body) body.replaceWith(...body.childNodes)
+        for (const a of [...li.attributes]) li.removeAttribute(a.name)
+        let p = li.firstElementChild
+        if (!p || p.tagName !== 'P') {
+          p = doc.createElement('p')
+          li.prepend(p)
+        }
+        p.prepend(box)
+      }
+    }
   }
   let head = `<meta charset="utf-8"><title>${title.replace(/[<&]/g, '')}</title>`
   if (page) head += pageMeta(page) + (target === 'html' ? `<style>${printCSS(page, title).replace(/</g, '\\3c ')}</style>` : '')
@@ -297,8 +340,28 @@ export function importCopy(html) {
       } else el.replaceWith(...el.childNodes)
       continue
     }
+    // A paragraph style is a <div> around its paragraphs; any other element
+    // (a table, a figure) only carries the name and stays what it is.
+    if (el.tagName !== 'DIV') {
+      el.removeAttribute('data-custom-style')
+      continue
+    }
     for (const p of el.querySelectorAll('p')) applyBlock(p, f)
     el.replaceWith(...el.childNodes)
+  }
+  // Markdown checklists: pandoc's task list becomes the editor's.
+  for (const ul of doc.querySelectorAll('ul.task-list')) {
+    ul.removeAttribute('class')
+    ul.setAttribute('data-type', 'taskList')
+    for (const li of ul.children) {
+      const box = li.querySelector('input[type="checkbox"]')
+      if (!box) continue
+      li.setAttribute('data-type', 'taskItem')
+      li.setAttribute('data-checked', String(box.hasAttribute('checked')))
+      const label = box.closest('label')
+      if (label) label.replaceWith(...label.childNodes)
+      box.remove()
+    }
   }
   for (const h of doc.querySelectorAll('h1[id*="-OS_"], h2[id*="-OS_"], h3[id*="-OS_"], h4[id*="-OS_"], h5[id*="-OS_"], h6[id*="-OS_"]')) {
     applyBlock(h, parseStyleName(h.id.slice(h.id.indexOf('-OS_') + 1)))
