@@ -9,6 +9,7 @@ import { kvGet, kvSet } from './idb.js'
 import { newId, debounce, bytes } from './util.js'
 import { docPath, renameDoc, shareDoc, trashDoc, deleteDoc, moveDoc } from './docs.js'
 import { groupQuery } from './mail.js'
+import { holdPdf, isPdf, pdfKey } from './pdf.js'
 
 export const nodes = signal([]) // every folder and file this person can reach
 export const filesLoaded = signal(false) // the device copy or the server's answer is in
@@ -289,6 +290,9 @@ function pump() {
 }
 
 function send(file, node) {
+  // A PDF opens from the bytes on this device, drawn while it uploads. One
+  // the server recognises only by its content (no extension) is taken then.
+  const pdf = isPdf(file) ? holdPdf(file) : null
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest()
     const q = new URLSearchParams({ id: node.id, name: node.name, parent: node.parent })
@@ -301,6 +305,7 @@ function send(file, node) {
       const { [node.id]: _, ...rest } = uploads.value
       uploads.value = rest
       if (error) {
+        pdf?.as(null)
         removeNode(node.id)
         toast(`${node.name}: ${error}`, 'error')
       }
@@ -312,6 +317,8 @@ function send(file, node) {
         body = JSON.parse(xhr.responseText)
       } catch {}
       if (xhr.status !== 200) return done(body.error || 'The upload failed.')
+      if (isPdf(body)) (pdf || holdPdf(file)).as(pdfKey(contentUrl(body), body.updated))
+      else pdf?.as(null)
       upsertNode(body)
       if (storage.value) storage.value = { ...storage.value, usage: storage.value.usage + body.size }
       done()

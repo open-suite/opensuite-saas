@@ -118,16 +118,57 @@ export function pdfBytes(key, url, priority = 'high') {
     if (!res.ok) throw new ApiError(res.status, res.status === 404 ? 'That file is no longer available.' : "That file couldn't be opened.")
     const bytes = new Uint8Array(await res.arrayBuffer())
     keep(key, bytes)
-    // Written to the device once the page is drawn: copying the bytes into
-    // IndexedDB is main-thread work the first page should not wait behind.
-    idle(() => kvSet('pdf:' + key, bytes).then(() => {
-      onDisk?.add(key)
-      return touchIndex(key, bytes.byteLength)
-    }))
+    store(key, bytes)
     return bytes
   })().finally(() => inflight.delete(key))
   inflight.set(key, p)
   return p
+}
+
+// store writes a PDF to the device once the page is drawn: copying the bytes
+// into IndexedDB is main-thread work the first page should not wait behind.
+function store(key, bytes) {
+  idle(() => kvSet('pdf:' + key, bytes).then(() => {
+    onDisk?.add(key)
+    return touchIndex(key, bytes.byteLength)
+  }))
+}
+
+// holdPdf takes a PDF this device is uploading: its bytes are already here, so
+// the viewer parses it and draws its first page while it uploads, under a key
+// of its own. as(key) files it under the key the file has once the server
+// has it (pdfKey of its content URL), so a click the moment the upload ends
+// shows the page at once; as(null) lets it go (the upload failed).
+let held = 0
+export function holdPdf(file) {
+  const local = 'local:' + ++held
+  let key = local
+  let bytes = null
+  if (file.size <= PREFETCH_MAX) {
+    file.arrayBuffer().then((b) => {
+      bytes = new Uint8Array(b)
+      if (!key) return
+      keep(key, bytes)
+      if (key !== local) store(key, bytes)
+      loadViewer().then((m) => key && mem.get(key) === bytes && m.preopen(key, bytes))
+    }, () => {})
+  }
+  return {
+    as(to) {
+      const from = key
+      key = to
+      if (!bytes) return // still being read: filed under `to` when it is
+      if (mem.get(from) === bytes) {
+        mem.delete(from)
+        memSize -= bytes.byteLength
+      }
+      viewer.value?.rename(from, to)
+      if (to) {
+        keep(to, bytes)
+        store(to, bytes)
+      }
+    },
+  }
 }
 
 // prefetchPdf fetches a PDF that is likely to be opened next and has the

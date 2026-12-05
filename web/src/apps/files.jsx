@@ -93,24 +93,52 @@ export function warmFile(i, src = contentUrl(i), how) {
   if (i.type !== 'file' || i.uploading) return
   if (isPdf(i)) prefetchPdf(pdfKey(src, i.updated), src, i.size, how)
   else if (fileType(i) === 'image' && i.size < PICTURE_MAX) warmPicture(src)
+  else if (shownConverted(i) && how?.convert !== false) {
+    prepare(i, src).catch(() => {})
+    keepFrameProcess()
+  }
+}
+
+// The browser runs sandboxed frames in a process of their own and ends it a
+// few seconds after the last one closes; starting it again costs about
+// 150 ms, which a converted document's first frame would show as a blank
+// page. One empty sandboxed frame, made when such a file is about to be
+// opened, keeps that process for the session.
+const FRAME_SANDBOX = 'allow-popups allow-popups-to-escape-sandbox'
+let frameProcess = null
+function keepFrameProcess() {
+  if (frameProcess) return
+  frameProcess = document.createElement('iframe')
+  frameProcess.setAttribute('sandbox', FRAME_SANDBOX)
+  frameProcess.setAttribute('aria-hidden', 'true')
+  frameProcess.tabIndex = -1
+  frameProcess.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden'
+  frameProcess.srcdoc = framed('')
+  document.body.append(frameProcess)
 }
 
 // warmList fetches what a folder on screen holds while the browser is idle,
-// so a first click is as quick as a hover-and-click: pictures, and PDFs with
-// the first two drawn ahead.
+// so a first click is as quick as a hover-and-click: pictures, PDFs with the
+// first two drawn ahead, and the first two Word or OpenDocument files
+// converted (each conversion is a server run, and they are rate limited).
 const listed = new Set() // src already asked for
 export function warmList(list, srcOf = contentUrl) {
   idle(() => {
     let drawn = 0
+    let converted = 0
     for (const i of list.slice(0, 40)) {
       if (i.type !== 'file' || i.uploading) continue
       const src = srcOf(i)
       if (listed.has(src)) continue
       listed.add(src)
-      warmFile(i, src, { draw: isPdf(i) && drawn++ < 2, priority: 'low' })
+      warmFile(i, src, { draw: isPdf(i) && drawn++ < 2, priority: 'low', convert: shownConverted(i) && converted++ < 2 })
     }
   })
 }
+
+// A Word or OpenDocument file shows as the document it converts to, which
+// needs the signed-in converter (not on a public link).
+const shownConverted = (i) => fileType(i) === 'document' && !!user.value && ['docx', 'odt'].includes(extOf(i.name))
 
 // What "Open as …" needs is made ready while the file's preview shows, so the
 // click opens the new document, spreadsheet or presentation at once: the
@@ -118,6 +146,8 @@ export function warmList(list, srcOf = contentUrl) {
 // (which is also its preview, ConvertedView).
 const converts = new Set(['docx', 'odt', 'md', 'markdown'])
 const prepared = new Map() // src -> Promise<{ file, html }>, oldest first
+// Conversions that are done, so a preview shows one in its first frame.
+const preparedNow = (src) => prepared.get(src)?.done
 function prepare(item, src) {
   let p = prepared.get(src)
   if (!p) {
@@ -125,7 +155,7 @@ function prepare(item, src) {
       const file = await fetchFile(item, src)
       const e = item.name.split('.').pop().toLowerCase()
       const html = converts.has(e) ? await (await convert(e === 'markdown' ? 'md' : e, 'html', file)).text() : null
-      return { file, html }
+      return (p.done = { file, html })
     })()
     p.catch(() => prepared.delete(src))
     prepared.set(src, p)
@@ -832,9 +862,6 @@ function ImageView({ src, name }) {
   )
 }
 
-// PreviewBody shows one file. src is where its content comes from, so the
-// same view serves the drive, a public link and a mail attachment.
-// turnPages: the left and right arrows are free to turn a PDF's pages.
 // A page of HTML in its own script-less frame (rendered Markdown, a
 // converted document); data: pictures only.
 const framed = (body) => `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><style>${frameCss()}</style></head><body>${body}</body></html>`
@@ -854,13 +881,13 @@ const typeName = (item) => typeNames[extOf(item.name)] || (extOf(item.name) ? ex
 // turnPages: the left and right arrows are free to turn a PDF's pages.
 export function PreviewBody({ item, src, download, turnPages = false }) {
   const type = fileType(item)
-  const [text, setText] = useState(null)
-  const [failed, setFailed] = useState(false)
   const textual = type === 'text' || type === 'markdown'
-  // A Word or OpenDocument file shows as the document it converts to, which
-  // needs the signed-in converter (not on a public link).
-  const converted = type === 'document' && !!user.value && ['docx', 'odt'].includes(extOf(item.name))
+  const converted = shownConverted(item)
+  // A conversion made ahead (warmFile) is in the first frame.
+  const [text, setText] = useState(() => (converted ? preparedNow(src)?.html ?? null : null))
+  const [failed, setFailed] = useState(false)
   useEffect(() => {
+    if (converted && preparedNow(src)) return setText(preparedNow(src).html)
     setText(null)
     setFailed(false)
     if (textual) fetchText(src).then(setText, () => setFailed(true))
@@ -873,7 +900,7 @@ export function PreviewBody({ item, src, download, turnPages = false }) {
   if ((textual || converted) && !failed) {
     if (text === null) return <div class="preview-stage" />
     if (converted || type === 'markdown') {
-      return <iframe class="preview-frame" title={item.name} sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc={framed(converted ? text : markdownToHtml(text))} />
+      return <iframe class="preview-frame" title={item.name} sandbox={FRAME_SANDBOX} srcdoc={framed(converted ? text : markdownToHtml(text))} />
     }
     const cut = item.size > text.length * 4 && item.size > 1 << 20
     return <div class="preview-scroll"><pre class="preview-text">{text}{cut ? '\n\n… the rest of this file is not shown. Download it to see everything.' : ''}</pre></div>
