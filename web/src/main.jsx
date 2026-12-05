@@ -1,13 +1,14 @@
 import './lib/px.js'
 import { render } from 'preact'
-import { useEffect } from 'preact/hooks'
+import { useEffect, useRef } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { Home as HomeIcon, Mail as MailIcon, MessageSquare, Video, FolderOpen, Settings, LogOut, User, CalendarDays, Users } from 'lucide-preact'
 import './style.css'
-import { boot, user, isAdmin, unread, confirmed, warmPhotos } from './lib/store.js'
+import { boot, user, isAdmin, unread, confirmed, warmPhotos, clearErrors } from './lib/store.js'
 import { path, parts, navigate } from './lib/router.js'
 import { refreshBoot } from './lib/api.js'
-import { signOut } from './lib/session.js'
+import { signOut, sessionEnded } from './lib/session.js'
+import { loadAdmin } from './lib/admin.js'
 import { cx, idle } from './lib/util.js'
 import { startChat } from './lib/matrix.js'
 import { startMail } from './lib/mail.js'
@@ -101,6 +102,14 @@ function App() {
   const b = boot.value
   const u = user.value
 
+  // The server ended this session (the sign-in screen is showing): stop the
+  // live connections and clear the device.
+  const was = useRef(u?.id)
+  useEffect(() => {
+    if (was.current && !u) sessionEnded()
+    was.current = u?.id
+  }, [u?.id])
+
   useEffect(() => {
     if (!u) return
     startChat()
@@ -112,6 +121,7 @@ function App() {
       Object.keys(heavy).forEach(load)
       loadConnect()
       warmPdf()
+      if (isAdmin.value) loadAdmin()
     })
   }, [u?.id, b?.chat?.ready, b?.mail?.ready])
   useEffect(() => { if (u) idle(warmPhotos) }, [u?.id, b?.people])
@@ -127,8 +137,9 @@ function App() {
 
   if (!u) {
     // Nothing known yet about this visitor: wait for the server rather than
-    // flash a sign-in form at someone who is signed in.
-    if (!confirmed.value) return <div class="page" />
+    // flash a sign-in form at someone who is signed in. A device that
+    // signed out remembers that, and shows the form at once.
+    if (!confirmed.value && !b) return <div class="page" />
     return <>{p[0] === 'signup' ? <Signup /> : <Login />}<Toasts /></>
   }
   if (u.mustChange) return <><SetPassword /><Toasts /></>
@@ -172,6 +183,8 @@ function App() {
 }
 
 render(<App />, document.getElementById('app'))
+// An error message belongs to the view it was raised in.
+path.subscribe(clearErrors)
 // Time from navigation start to a usable screen, for the performance checks.
 requestAnimationFrame(() => performance.mark('os:painted'))
 
