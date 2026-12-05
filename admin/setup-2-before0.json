@@ -1,0 +1,180 @@
+{
+ "base": "https://office.demo.opensuite.online",
+ "orgId": "chgshfkzxk",
+ "orgName": "Lotus Kitchen QA",
+ "mailDomain": "lotus-kitchen-qa.opensuite.online",
+ "signInNote": "Sign in with the full address (e.g. owner@lotus-kitchen-qa.opensuite.online); a bare username resolves to @demo.opensuite.online and fails.",
+ "plan": "team (set by operator ada)",
+ "people": [
+  {
+   "login": "owner",
+   "name": "Olivia Lotus",
+   "email": "owner@lotus-kitchen-qa.opensuite.online",
+   "password": "G-bNoPdo3NskOA8u-Lk7",
+   "role": "owner"
+  },
+  {
+   "login": "manager.anna",
+   "name": "Anna Marsh",
+   "email": "manager.anna@lotus-kitchen-qa.opensuite.online",
+   "password": "Iwrcp9ES5oo1Aalw-Lk7",
+   "role": "administrator"
+  },
+  {
+   "login": "chef.ben",
+   "name": "Ben Okafor",
+   "email": "chef.ben@lotus-kitchen-qa.opensuite.online",
+   "password": "iaamM1Ez95q_6lGN-Lk7",
+   "role": "member"
+  },
+  {
+   "login": "waiter.cara",
+   "name": "Cara Lindqvist",
+   "email": "waiter.cara@lotus-kitchen-qa.opensuite.online",
+   "password": "rxJTfZRBFgWaL1l--Lk7",
+   "role": "member"
+  },
+  {
+   "login": "waiter.dev",
+   "name": "Dev Patel",
+   "email": "waiter.dev@lotus-kitchen-qa.opensuite.online",
+   "password": "3HlY35oJDBKc7dyv-Lk7",
+   "role": "member"
+  },
+  {
+   "login": "accounts.eve",
+   "name": "Eve Nakamura",
+   "email": "accounts.eve@lotus-kitchen-qa.opensuite.online",
+   "password": "0PUlpV6y4CwChkt3-Lk7",
+   "role": "member"
+  },
+  {
+   "login": "bookings.fay",
+   "name": "Fay Dubois",
+   "email": "bookings.fay@lotus-kitchen-qa.opensuite.online",
+   "password": "2k-Lvn-bqXjYtJ-P-Lk7",
+   "role": "member"
+  },
+  {
+   "login": "marketing.gus",
+   "name": "Gus Romero",
+   "email": "marketing.gus@lotus-kitchen-qa.opensuite.online",
+   "password": "0BBMWRU5VFYCmuJS-Lk7",
+   "role": "member"
+  },
+  {
+   "login": "staff.hana",
+   "name": "Hana Kowalski",
+   "email": "staff.hana@lotus-kitchen-qa.opensuite.online",
+   "password": "T3QmtLOXpzwVbIaX-Lk7",
+   "role": "member"
+  },
+  {
+   "login": "staff.ivan",
+   "name": "Ivan Petrov",
+   "email": "staff.ivan@lotus-kitchen-qa.opensuite.online",
+   "password": "mysRCw_VGq7-I0p9-Lk7",
+   "role": "member"
+  },
+  {
+   "login": "staff.jo",
+   "name": "Jo Mbeki",
+   "email": "staff.jo@lotus-kitchen-qa.opensuite.online",
+   "password": "1DrpCqB4KxI6uYem-Lk7",
+   "role": "member"
+  }
+ ],
+ "groups": [
+  {
+   "id": "9zxsdzxt5pfm",
+   "address": "bookings@lotus-kitchen-qa.opensuite.online",
+   "posting": "anyone",
+   "members": [
+    {
+     "login": "bookings.fay",
+     "role": "user"
+    },
+    {
+     "login": "manager.anna",
+     "role": "admin"
+    },
+    {
+     "login": "waiter.cara",
+     "role": "viewer"
+    }
+   ]
+  },
+  {
+   "id": "7x8furk46nc6",
+   "address": "invoices@lotus-kitchen-qa.opensuite.online",
+   "posting": "anyone",
+   "members": [
+    {
+     "login": "accounts.eve",
+     "role": "user"
+    },
+    {
+     "login": "owner",
+     "role": "admin"
+    }
+   ]
+  },
+  {
+   "id": "a668tfkstugp",
+   "address": "reports@lotus-kitchen-qa.opensuite.online",
+   "posting": "anyone",
+   "members": [
+    {
+     "login": "manager.anna",
+     "role": "user"
+    },
+    {
+     "login": "accounts.eve",
+     "role": "viewer"
+    },
+    {
+     "login": "chef.ben",
+     "role": "viewer"
+    }
+   ]
+  }
+ ],
+ "seeded": [
+  "mail: Welcome to Open Suite at Lotus Kitchen (owner -> manager.anna, chef.ben, waiter.cara, waiter.dev, accounts.eve, bookings.fay, marketing.gus, staff.hana, staff.ivan, staff.jo)",
+  "mail: Fresh Greens invoice INV-20931 (chef.ben -> invoices@, Invoice-FreshGreens-INV-20931.pdf)",
+  "mail: Stock count week 49 (chef.ben -> manager.anna, Stock-count-week-49.xlsx)",
+  "mail: Odyssey Daily Sales Report - Central - 2026-12-04 (manager.anna -> reports@, DailySalesReport_20261204)",
+  "mail: Odyssey Sales Summary - all sites - 2026-12-04 (accounts.eve -> reports@, SalesSummary_20261204)",
+  "mail: Christmas campaign visuals (marketing.gus -> owner, manager.anna, loom-planner.png + loom-logo.png)",
+  "mail: Fact sheet for the landlord meeting (owner -> manager.anna, loom-fact-sheet.pdf)",
+  "mail: Winter menu draft (marketing.gus -> manager.anna, Winter-menu-draft.docx)",
+  "mail: Booking request: Saturday 12 Dec, 14 people (waiter.cara -> bookings@)",
+  "mail: Shift swap request Friday (staff.hana -> manager.anna)",
+  "mail: Allergen question - chicken satay (staff.ivan -> chef.ben)",
+  "mail: Private dining enquiry - company dinner in January (staff.jo -> bookings@)",
+  "mail: Tips distribution November (waiter.dev -> owner)",
+  "mail: VAT return due 31 December (accounts.eve -> owner)",
+  "mail: Please pay Fresh Greens by Friday (owner -> invoices@)",
+  "reply: manager.anna on \"Winter menu draft\"",
+  "reply: marketing.gus on \"Winter menu draft\"",
+  "reply: bookings.fay as bookings@ on \"Booking request: Saturday 12 Dec\"",
+  "reply: manager.anna on \"Shift swap request Friday\"",
+  "files: owner's Files has a Suppliers folder (1 invoice PDF) and 4 top-level files (pdf, png, xlsx, docx)",
+  "document: \"Opening procedures\" (owner)",
+  "spreadsheet: \"Weekly sales by site\" with formulas (owner)",
+  "calendar: owner's \"Monthly managers meeting\" 2026-12-10 10:00 with anna, ben, eve invited and a meet link",
+  "reply: chef.ben on \"chicken satay\""
+ ],
+ "ids": {
+  "document": "wcftzbwc3rsdd4",
+  "spreadsheet": "p78gqr2x68eccz",
+  "event": "b"
+ },
+ "setupProblems": [
+  "Mail search: GET /api/v1/mail/messages?q=<text> (JMAP text filter) finds nothing when the query contains \" - \", e.g. the exact subject \"Allergen question - chicken satay\" or \"question - chicken\"; \"chicken satay\" finds it. Check the in-app mail search with a hyphenated subject.",
+  "Sign-in: an organisation on its own domain cannot use the bare username (\"owner\" -> owner@demo.opensuite.online, 401 \"That address and password don't match.\"); the full address is required, with no hint on the sign-in form.",
+  "Extensionless attachments: the PDF sent as \"DailySalesReport_20261204\" (application/octet-stream) arrives renamed \"DailySalesReport_20261204.pdf\" (application/pdf, sniffed); the CSV \"SalesSummary_20261204\" stays application/octet-stream with no extension, so it is not recognised as CSV. Check preview / save-to-Files / open-in-Sheets for it.",
+  "API: the `group` parameter on mail operations needs the full address; \"reports\" alone gives 404 \"No such group, or you are not one of its members.\" although the description says id or address (minor).",
+  "Every new person has must-change-password set; all 10 were signed in once via the API and given their final password (the first-sign-in UI flow was not exercised here)."
+ ]
+}

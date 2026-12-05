@@ -1,0 +1,5 @@
+[
+ "t05-chat-meet-b console: Connecting to 'blob:https://office.demo.opensuite.online/c9afe396-9715-42ff-b4a3-ed633aa003e7' violates the following Content Security Policy directive: \"connect-src 'self' wss://office.demo.opensuite.online\". The action has been blocked.",
+ "t05-chat-meet-b console: Fetch API cannot load blob:https://office.demo.opensuite.online/c9afe396-9715-42ff-b4a3-ed633aa003e7. Refused to connect because it violates the document's Content Security Policy.",
+ "t05-chat-meet-b error: Failed to fetch"
+]

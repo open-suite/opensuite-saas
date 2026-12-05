@@ -1,0 +1,28 @@
+[
+ {
+  "label": "sign in as owner@lotus-kitchen-qa.opensuite.online",
+  "at": 0.01,
+  "ms": 2186,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-probe-2/shots/01-sign-in-as-owner-lotus-kitchen-qa-opensuite-online.png"
+ },
+ {
+  "label": "Admin from Home: plan line (timed)",
+  "at": 20.58,
+  "latency": 124,
+  "ms": 124,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-probe-2/shots/02-Admin-from-Home-plan-line-timed-.png"
+ },
+ {
+  "label": "Import mail body (timed)",
+  "at": 21.284,
+  "latency": 550,
+  "ms": 550,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-probe-2/shots/03-Import-mail-body-timed-.png"
+ },
+ {
+  "label": "Home > Admin > Domains straight away",
+  "at": 23.76,
+  "ms": 309,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-probe-2/shots/04-Home-Admin-Domains-straight-away.png"
+ }
+]

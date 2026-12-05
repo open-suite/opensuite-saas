@@ -1,0 +1,8 @@
+[
+ "verify-admin-session-kim 400 https://office.demo.opensuite.online/api/account/password",
+ "verify-admin-session-kim console: Failed to load resource: the server responded with a status of 400 ()",
+ "verify-admin-session-kim 401 https://office.demo.opensuite.online/api/files",
+ "verify-admin-session-kim console: Failed to load resource: the server responded with a status of 401 ()",
+ "verify-admin-session-kim 401 https://office.demo.opensuite.online/api/files/events",
+ "verify-admin-session-kim console: Failed to load resource: the server responded with a status of 401 ()"
+]

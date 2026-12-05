@@ -1,0 +1,162 @@
+[
+ {
+  "label": "sign in as chef.ben@lotus-kitchen-qa.opensuite.online",
+  "at": 0.016,
+  "ms": 2211,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-calendar-probe-ben/shots/01-sign-in-as-chef-ben-lotus-kitchen-qa-opensuite-onl.png"
+ },
+ {
+  "label": "Ben opens Mail",
+  "at": 2.298,
+  "ms": 5920,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-calendar-probe-ben/shots/02-Ben-opens-Mail.png"
+ },
+ {
+  "label": "open the first Tasting invitation #1 (timed)",
+  "at": 11.554,
+  "latency": 3826,
+  "ms": 3826,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-calendar-probe-ben/shots/03-open-the-first-Tasting-invitation-1-timed-.png",
+  "inpage": 1495,
+  "longtasks": [
+   [
+    12415,
+    1701
+   ],
+   [
+    14308,
+    727
+   ],
+   [
+    15055,
+    65
+   ],
+   [
+    15121,
+    55
+   ],
+   [
+    15176,
+    162
+   ],
+   [
+    15347,
+    57
+   ]
+  ]
+ },
+ {
+  "label": "t04.14 Open calendar #1 (timed)",
+  "at": 17.114,
+  "latency": 1744,
+  "ms": 1745,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-calendar-probe-ben/shots/04-t04-14-Open-calendar-1-timed-.png",
+  "inpage": 534,
+  "longtasks": [
+   [
+    17259,
+    227
+   ],
+   [
+    17517,
+    245
+   ],
+   [
+    17763,
+    67
+   ],
+   [
+    18204,
+    232
+   ]
+  ]
+ },
+ {
+  "label": "back to Mail",
+  "at": 20.937,
+  "ms": 1928,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-calendar-probe-ben/shots/05-back-to-Mail.png"
+ },
+ {
+  "label": "open the first Tasting invitation #2 (timed)",
+  "at": 23.004,
+  "latency": 157,
+  "ms": 158,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-calendar-probe-ben/shots/06-open-the-first-Tasting-invitation-2-timed-.png",
+  "inpage": 61,
+  "longtasks": [
+   [
+    23007,
+    65
+   ]
+  ]
+ },
+ {
+  "label": "t04.14 Open calendar #2 (timed)",
+  "at": 24.54,
+  "latency": 146,
+  "ms": 146,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-calendar-probe-ben/shots/07-t04-14-Open-calendar-2-timed-.png",
+  "inpage": 101,
+  "longtasks": [
+   [
+    24532,
+    69
+   ]
+  ]
+ },
+ {
+  "label": "back to Mail",
+  "at": 26.277,
+  "ms": 1676,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-calendar-probe-ben/shots/08-back-to-Mail.png"
+ },
+ {
+  "label": "open the first Tasting invitation #3 (timed)",
+  "at": 28.191,
+  "latency": 664,
+  "ms": 664,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-calendar-probe-ben/shots/09-open-the-first-Tasting-invitation-3-timed-.png",
+  "inpage": 219,
+  "longtasks": [
+   [
+    28531,
+    234
+   ]
+  ]
+ },
+ {
+  "label": "t04.14 Open calendar #3 (timed)",
+  "at": 30.4,
+  "latency": 637,
+  "ms": 638,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-calendar-probe-ben/shots/10-t04-14-Open-calendar-3-timed-.png",
+  "inpage": 106,
+  "longtasks": [
+   [
+    30861,
+    51
+   ]
+  ]
+ },
+ {
+  "label": "back to Mail",
+  "at": 32.629,
+  "ms": 1935,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-calendar-probe-ben/shots/11-back-to-Mail.png"
+ },
+ {
+  "label": "plain switch Mail to Calendar (timed)",
+  "at": 34.679,
+  "latency": 142,
+  "ms": 142,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-calendar-probe-ben/shots/12-plain-switch-Mail-to-Calendar-timed-.png",
+  "inpage": 60,
+  "longtasks": [
+   [
+    34692,
+    65
+   ]
+  ]
+ }
+]

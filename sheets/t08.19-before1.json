@@ -1,0 +1,274 @@
+[
+ {
+  "label": "sign in as ada@qa-sheets.qa-sheets.dev.test",
+  "at": 0.02,
+  "ms": 1454,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/01-sign-in-as-ada-qa-sheets-qa-sheets-dev-test.png"
+ },
+ {
+  "label": "first edit after opening (Enter commits a typed 7) (in-page)",
+  "at": 10.554,
+  "latency": 203,
+  "ms": 211,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/02-first-edit-after-opening-Enter-commits-a-typed-7-i.png"
+ },
+ {
+  "label": "first fill down after opening (Cmd+D) (in-page)",
+  "at": 11.06,
+  "latency": -1,
+  "ms": 8009,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/03-first-fill-down-after-opening-Cmd-D-in-page-.png"
+ },
+ {
+  "label": "undo the fill (in-page)",
+  "at": 19.191,
+  "latency": 21,
+  "ms": 92,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/04-undo-the-fill-in-page-.png"
+ },
+ {
+  "label": "paste a 3x4 block (in-page)",
+  "at": 19.604,
+  "latency": 77,
+  "ms": 96,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/05-paste-a-3x4-block-in-page-.png"
+ },
+ {
+  "label": "undo the paste (in-page)",
+  "at": 19.761,
+  "latency": 32,
+  "ms": 35,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/06-undo-the-paste-in-page-.png"
+ },
+ {
+  "label": "first Format menu (in-page)",
+  "at": 19.999,
+  "latency": 27,
+  "ms": 170,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/07-first-Format-menu-in-page-.png"
+ },
+ {
+  "label": "first Share dialog (in-page)",
+  "at": 20.642,
+  "latency": 22,
+  "ms": 57,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/08-first-Share-dialog-in-page-.png"
+ },
+ {
+  "label": "first Download .xlsx (in-page)",
+  "at": 21.554,
+  "latency": 491,
+  "ms": 529,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/09-first-Download-xlsx-in-page-.png"
+ },
+ {
+  "label": "back arrow to Files list (in-page)",
+  "at": 22.743,
+  "latency": 302,
+  "ms": 363,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/10-back-arrow-to-Files-list-in-page-.png"
+ },
+ {
+  "label": "reopen sheet from Files until chart drawn (in-page)",
+  "at": 24.005,
+  "latency": 85,
+  "ms": 171,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/11-reopen-sheet-from-Files-until-chart-drawn-in-page-.png"
+ },
+ {
+  "label": "switch sheet tab (in-page)",
+  "at": 25.057,
+  "latency": 96,
+  "ms": 130,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/12-switch-sheet-tab-in-page-.png"
+ },
+ {
+  "label": "switch sheet tab (in-page)",
+  "at": 25.792,
+  "latency": 47,
+  "ms": 106,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/13-switch-sheet-tab-in-page-.png"
+ },
+ {
+  "label": "open Format menu (in-page)",
+  "at": 26.474,
+  "latency": 12,
+  "ms": 34,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/14-open-Format-menu-in-page-.png"
+ },
+ {
+  "label": "back arrow to Files list (in-page)",
+  "at": 26.988,
+  "latency": 57,
+  "ms": 96,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/15-back-arrow-to-Files-list-in-page-.png"
+ },
+ {
+  "label": "reopen sheet from Files until chart drawn (in-page)",
+  "at": 27.941,
+  "latency": 93,
+  "ms": 153,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/16-reopen-sheet-from-Files-until-chart-drawn-in-page-.png"
+ },
+ {
+  "label": "switch sheet tab (in-page)",
+  "at": 28.961,
+  "latency": 34,
+  "ms": 78,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/17-switch-sheet-tab-in-page-.png"
+ },
+ {
+  "label": "switch sheet tab (in-page)",
+  "at": 29.61,
+  "latency": 40,
+  "ms": 111,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/18-switch-sheet-tab-in-page-.png"
+ },
+ {
+  "label": "open Format menu (in-page)",
+  "at": 30.278,
+  "latency": 14,
+  "ms": 41,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/19-open-Format-menu-in-page-.png"
+ },
+ {
+  "label": "back arrow to Files list (in-page)",
+  "at": 30.8,
+  "latency": 51,
+  "ms": 76,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/20-back-arrow-to-Files-list-in-page-.png"
+ },
+ {
+  "label": "reopen sheet from Files until chart drawn (in-page)",
+  "at": 31.771,
+  "latency": 101,
+  "ms": 164,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/21-reopen-sheet-from-Files-until-chart-drawn-in-page-.png"
+ },
+ {
+  "label": "switch sheet tab (in-page)",
+  "at": 32.812,
+  "latency": 26,
+  "ms": 53,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/22-switch-sheet-tab-in-page-.png"
+ },
+ {
+  "label": "switch sheet tab (in-page)",
+  "at": 33.429,
+  "latency": 51,
+  "ms": 79,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/23-switch-sheet-tab-in-page-.png"
+ },
+ {
+  "label": "open Format menu (in-page)",
+  "at": 34.273,
+  "latency": 22,
+  "ms": 54,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/24-open-Format-menu-in-page-.png"
+ },
+ {
+  "label": "back arrow to Files list (in-page)",
+  "at": 34.845,
+  "latency": 52,
+  "ms": 156,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/25-back-arrow-to-Files-list-in-page-.png"
+ },
+ {
+  "label": "reopen sheet from Files until chart drawn (in-page)",
+  "at": 35.856,
+  "latency": 52,
+  "ms": 76,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/26-reopen-sheet-from-Files-until-chart-drawn-in-page-.png"
+ },
+ {
+  "label": "switch sheet tab (in-page)",
+  "at": 36.806,
+  "latency": 24,
+  "ms": 82,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/27-switch-sheet-tab-in-page-.png"
+ },
+ {
+  "label": "switch sheet tab (in-page)",
+  "at": 37.47,
+  "latency": 46,
+  "ms": 74,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/28-switch-sheet-tab-in-page-.png"
+ },
+ {
+  "label": "open Format menu (in-page)",
+  "at": 38.132,
+  "latency": 39,
+  "ms": 104,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/29-open-Format-menu-in-page-.png"
+ },
+ {
+  "label": "back arrow to Files list (in-page)",
+  "at": 38.714,
+  "latency": 40,
+  "ms": 81,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/30-back-arrow-to-Files-list-in-page-.png"
+ },
+ {
+  "label": "reopen sheet from Files until chart drawn (in-page)",
+  "at": 39.648,
+  "latency": 96,
+  "ms": 221,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/31-reopen-sheet-from-Files-until-chart-drawn-in-page-.png"
+ },
+ {
+  "label": "switch sheet tab (in-page)",
+  "at": 40.786,
+  "latency": 119,
+  "ms": 187,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/32-switch-sheet-tab-in-page-.png"
+ },
+ {
+  "label": "switch sheet tab (in-page)",
+  "at": 41.572,
+  "latency": 41,
+  "ms": 149,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/33-switch-sheet-tab-in-page-.png"
+ },
+ {
+  "label": "open Format menu (in-page)",
+  "at": 42.303,
+  "latency": 13,
+  "ms": 55,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/34-open-Format-menu-in-page-.png"
+ },
+ {
+  "label": "back arrow to Files list (in-page)",
+  "at": 42.827,
+  "latency": 51,
+  "ms": 143,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/35-back-arrow-to-Files-list-in-page-.png"
+ },
+ {
+  "label": "reopen sheet from Files until chart drawn (in-page)",
+  "at": 43.848,
+  "latency": 111,
+  "ms": 195,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/36-reopen-sheet-from-Files-until-chart-drawn-in-page-.png"
+ },
+ {
+  "label": "switch sheet tab (in-page)",
+  "at": 44.935,
+  "latency": 20,
+  "ms": 145,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/37-switch-sheet-tab-in-page-.png"
+ },
+ {
+  "label": "switch sheet tab (in-page)",
+  "at": 45.649,
+  "latency": 80,
+  "ms": 145,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/38-switch-sheet-tab-in-page-.png"
+ },
+ {
+  "label": "open Format menu (in-page)",
+  "at": 46.374,
+  "latency": 20,
+  "ms": 81,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/fix-sheets-speed-before3/shots/39-open-Format-menu-in-page-.png"
+ }
+]

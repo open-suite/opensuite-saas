@@ -1,0 +1,119 @@
+[
+ {
+  "label": "sign in as waiter.dev@lotus-kitchen-qa.opensuite.online",
+  "at": 0.006,
+  "ms": 2786,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/01-sign-in-as-waiter-dev-lotus-kitchen-qa-opensuite-o.png"
+ },
+ {
+  "label": "round 1: load the sheet (timed)",
+  "at": 3.072,
+  "latency": 1898,
+  "ms": 1898,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/02-round-1-load-the-sheet-timed-.png"
+ },
+ {
+  "label": "t08.11: first edit after opening (Enter commits 7 in H22) (timed)",
+  "at": 13.415,
+  "latency": 2184,
+  "ms": 2184,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/03-t08-11-first-edit-after-opening-Enter-commits-7-in.png",
+  "inpage": 496
+ },
+ {
+  "label": "t08.11: first paste of E3:F5 at E14 (timed)",
+  "at": 17.597,
+  "latency": 10030,
+  "ms": 10031,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/04-t08-11-first-paste-of-E3-F5-at-E14-timed-.png",
+  "inpage": -1,
+  "error": " condition not met in page"
+ },
+ {
+  "label": "t08.11: Cmd+Z undo the paste (timed)",
+  "at": 28.495,
+  "latency": 254,
+  "ms": 254,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/05-t08-11-Cmd-Z-undo-the-paste-timed-.png",
+  "inpage": 57
+ },
+ {
+  "label": "t08.6: Cmd+D fill H22 down to H26 (timed)",
+  "at": 30.079,
+  "latency": 275,
+  "ms": 275,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/06-t08-6-Cmd-D-fill-H22-down-to-H26-timed-.png",
+  "inpage": 57
+ },
+ {
+  "label": "t08.6: Cmd+Z undo the fill (timed)",
+  "at": 30.915,
+  "latency": 98,
+  "ms": 98,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/07-t08-6-Cmd-Z-undo-the-fill-timed-.png",
+  "inpage": 74
+ },
+ {
+  "label": "t08.19: first Download .xlsx after load (timed)",
+  "at": 32.691,
+  "latency": 118,
+  "ms": 118,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/08-t08-19-first-Download-xlsx-after-load-timed-.png",
+  "inpage": 36
+ },
+ {
+  "label": "round 2: load the sheet (timed)",
+  "at": 34.534,
+  "latency": 185,
+  "ms": 185,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/09-round-2-load-the-sheet-timed-.png"
+ },
+ {
+  "label": "t08.11: first edit after opening (Enter commits 7 in H22) (timed)",
+  "at": 38.913,
+  "latency": 82,
+  "ms": 82,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/10-t08-11-first-edit-after-opening-Enter-commits-7-in.png",
+  "inpage": 37
+ },
+ {
+  "label": "t08.11: first paste of E3:F5 at E14 (timed)",
+  "at": 40.85,
+  "latency": 194,
+  "ms": 194,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/11-t08-11-first-paste-of-E3-F5-at-E14-timed-.png",
+  "inpage": 107
+ },
+ {
+  "label": "t08.11: Cmd+Z undo the paste (timed)",
+  "at": 41.624,
+  "latency": 39,
+  "ms": 39,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/12-t08-11-Cmd-Z-undo-the-paste-timed-.png",
+  "inpage": 21
+ },
+ {
+  "label": "t08.6: Cmd+D fill H22 down to H26 (timed)",
+  "at": 42.921,
+  "latency": 110,
+  "ms": 109,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/13-t08-6-Cmd-D-fill-H22-down-to-H26-timed-.png",
+  "inpage": 22
+ },
+ {
+  "label": "t08.6: Cmd+Z undo the fill (timed)",
+  "at": 43.613,
+  "latency": 193,
+  "ms": 193,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/14-t08-6-Cmd-Z-undo-the-fill-timed-.png",
+  "inpage": 136
+ },
+ {
+  "label": "t08.19: first Download .xlsx after load (timed)",
+  "at": 46.085,
+  "latency": 125,
+  "ms": 125,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-cold/shots/15-t08-19-first-Download-xlsx-after-load-timed-.png",
+  "inpage": 36
+ }
+]

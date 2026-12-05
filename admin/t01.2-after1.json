@@ -1,0 +1,107 @@
+[
+ {
+  "label": "sign in as owner@lotus-kitchen-qa.opensuite.online",
+  "at": 0.336,
+  "ms": 2181,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-admin/shots/01-sign-in-as-owner-lotus-kitchen-qa-opensuite-online.png"
+ },
+ {
+  "label": "Admin > People",
+  "at": 2.585,
+  "ms": 91,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-admin/shots/02-Admin-People.png"
+ },
+ {
+  "label": "in page: Make administrator",
+  "at": 3.688,
+  "note": {
+   "first": true,
+   "ms": 5
+  },
+  "ms": 7,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-admin/shots/03-in-page-Make-administrator.png"
+ },
+ {
+  "label": "in page: Make member",
+  "at": 4.805,
+  "note": {
+   "first": true,
+   "ms": 36
+  },
+  "ms": 42,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-admin/shots/04-in-page-Make-member.png"
+ },
+ {
+  "label": "in page: Make administrator",
+  "at": 5.994,
+  "note": {
+   "first": true,
+   "ms": 5
+  },
+  "ms": 7,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-admin/shots/05-in-page-Make-administrator.png"
+ },
+ {
+  "label": "in page: Make member",
+  "at": 7.118,
+  "note": {
+   "first": true,
+   "ms": 19
+  },
+  "ms": 25,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-admin/shots/06-in-page-Make-member.png"
+ },
+ {
+  "label": "Suspend (timed in page)",
+  "at": 7.827,
+  "note": {
+   "first": true,
+   "ms": 13
+  },
+  "ms": 492,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-admin/shots/07-Suspend-timed-in-page-.png"
+ },
+ {
+  "label": "badges now",
+  "at": 9.195,
+  "note": "ARadmin: Kim Renamed admin-kim@lotus-kitchen-qa.opensuite.onlineSuspended                  3:22 PM",
+  "ms": 11,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-admin/shots/08-badges-now.png"
+ },
+ {
+  "label": "Reactivate",
+  "at": 9.293,
+  "note": [
+   "Reactivate"
+  ],
+  "ms": 1740,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-admin/shots/09-Reactivate.png"
+ },
+ {
+  "label": "reset Kim's password",
+  "at": 11.134,
+  "ms": 1135,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-admin/shots/10-reset-Kim-s-password.png"
+ },
+ {
+  "label": "Remove Kim: open confirm",
+  "at": 18.419,
+  "note": "Remove admin: Kim Renamed?Their mailbox and chat account are deleted. Their documents and meeting rooms stay with the organisation and become yours.CancelRemove",
+  "ms": 221,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-admin/shots/11-Remove-Kim-open-confirm.png"
+ },
+ {
+  "label": "confirm Remove (timed)",
+  "at": 19.217,
+  "latency": 118,
+  "ms": 118,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-admin/shots/12-confirm-Remove-timed-.png"
+ },
+ {
+  "label": "server: Kim gone",
+  "at": 19.405,
+  "note": false,
+  "ms": 2768,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-admin/shots/13-server-Kim-gone.png"
+ }
+]

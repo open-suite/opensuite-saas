@@ -1,0 +1,45 @@
+[
+ {
+  "label": "Kim signs in with the temporary password",
+  "at": 12.014,
+  "ms": 2102,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-kim/shots/01-Kim-signs-in-with-the-temporary-password.png"
+ },
+ {
+  "label": "Continue with the temporary password again (timed)",
+  "at": 14.692,
+  "latency": 814,
+  "ms": 814,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-kim/shots/02-Continue-with-the-temporary-password-again-timed-.png"
+ },
+ {
+  "label": "Continue with a new password (timed)",
+  "at": 16.081,
+  "latency": 872,
+  "ms": 872,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-kim/shots/03-Continue-with-a-new-password-timed-.png"
+ },
+ {
+  "label": "server times",
+  "at": 17.032,
+  "note": [
+   [
+    "POST",
+    "/api/login",
+    265
+   ],
+   [
+    "POST",
+    "/api/account/password",
+    324
+   ],
+   [
+    "POST",
+    "/api/account/password",
+    328
+   ]
+  ],
+  "ms": 0,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-cleanup-kim/shots/04-server-times.png"
+ }
+]

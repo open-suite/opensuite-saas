@@ -1,0 +1,909 @@
+[
+ {
+  "label": "sign in as staff.ivan@lotus-kitchen-qa.opensuite.online",
+  "at": 0.097,
+  "ms": 4244,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-title/shots/01-sign-in-as-staff-ivan-lotus-kitchen-qa-opensuite-o.png"
+ },
+ {
+  "label": "tap Home (timed)",
+  "at": 5.913,
+  "latency": 0,
+  "ms": 73,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-title/shots/02-tap-Home-timed-.png"
+ },
+ {
+  "label": "open phone: verify doc from Recent (timed)",
+  "at": 7.098,
+  "latency": 79,
+  "ms": 141,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-title/shots/03-open-phone-verify-doc-from-Recent-timed-.png"
+ },
+ {
+  "label": "phone: verify doc bar layout",
+  "at": 9.322,
+  "note": {
+   "rows": [
+    [
+     "button.icon-btn",
+     10,
+     42,
+     7,
+     39,
+     "0 0 auto",
+     ""
+    ],
+    [
+     " svg.lucide.lucide-arrow-left",
+     17,
+     35,
+     14,
+     32,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     21,
+     26,
+     18,
+     28,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     21,
+     31,
+     23,
+     23,
+     "0 1 auto",
+     ""
+    ],
+    [
+     " div.doc-head-top",
+     52,
+     135,
+     8,
+     38,
+     "1 1 0px",
+     ""
+    ],
+    [
+     "  input.doc-title",
+     52,
+     135,
+     8,
+     38,
+     "0 1 420px",
+     "phone: verify doc"
+    ],
+    [
+     " div.menubar",
+     10,
+     380,
+     42,
+     66,
+     "0 1 100%",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     10,
+     44,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     10,
+     44,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     44,
+     80,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     44,
+     80,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     80,
+     122,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     80,
+     122,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     122,
+     170,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     122,
+     170,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     170,
+     226,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     170,
+     226,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     226,
+     271,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     226,
+     271,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     271,
+     312,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     271,
+     312,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "span.grow",
+     145,
+     228,
+     23,
+     23,
+     "1 1 0%",
+     ""
+    ],
+    [
+     "span.rv-count",
+     248,
+     280,
+     7,
+     39,
+     "0 1 auto",
+     ""
+    ],
+    [
+     " button.icon-btn",
+     248,
+     280,
+     7,
+     39,
+     "0 0 auto",
+     ""
+    ],
+    [
+     "  svg.lucide.lucide-message-square",
+     255,
+     273,
+     14,
+     32,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   path.",
+     257,
+     272,
+     16,
+     30,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "button.btn.btn-primary",
+     290,
+     380,
+     6,
+     40,
+     "0 1 auto",
+     ""
+    ],
+    [
+     " svg.lucide.lucide-users",
+     304,
+     320,
+     15,
+     31,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     306,
+     315,
+     25,
+     29,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     315,
+     317,
+     17,
+     22,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     317,
+     319,
+     25,
+     29,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  circle.",
+     308,
+     313,
+     17,
+     22,
+     "0 1 auto",
+     ""
+    ]
+   ],
+   "titleValue": "phone: verify doc",
+   "titleScroll": 150,
+   "titleClient": 81
+  },
+  "ms": 222,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-title/shots/04-phone-verify-doc-bar-layout.png"
+ },
+ {
+  "label": "tap Home (timed)",
+  "at": 10.565,
+  "latency": 3084,
+  "ms": 3286,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-title/shots/05-tap-Home-timed-.png"
+ },
+ {
+  "label": "open phone: verify sheet from Recent (timed)",
+  "at": 15.748,
+  "latency": 2288,
+  "ms": 2580,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-title/shots/06-open-phone-verify-sheet-from-Recent-timed-.png"
+ },
+ {
+  "label": "phone: verify sheet bar layout",
+  "at": 21.006,
+  "note": {
+   "rows": [
+    [
+     "button.icon-btn",
+     10,
+     42,
+     7,
+     39,
+     "0 0 auto",
+     ""
+    ],
+    [
+     " svg.lucide.lucide-arrow-left",
+     17,
+     35,
+     14,
+     32,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     21,
+     26,
+     18,
+     28,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     21,
+     31,
+     23,
+     23,
+     "0 1 auto",
+     ""
+    ],
+    [
+     " div.doc-head-top",
+     52,
+     156,
+     8,
+     38,
+     "1 1 0px",
+     ""
+    ],
+    [
+     "  input.doc-title",
+     52,
+     156,
+     8,
+     38,
+     "0 1 420px",
+     "phone: verify sheet"
+    ],
+    [
+     " div.menubar",
+     10,
+     380,
+     42,
+     66,
+     "0 1 100%",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     10,
+     44,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     10,
+     44,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     44,
+     80,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     44,
+     80,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     80,
+     122,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     80,
+     122,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     122,
+     170,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     122,
+     170,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     170,
+     226,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     170,
+     226,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     226,
+     267,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     226,
+     267,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     267,
+     313,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     267,
+     313,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     313,
+     353,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     313,
+     353,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "span.grow",
+     166,
+     270,
+     23,
+     23,
+     "1 1 0%",
+     ""
+    ],
+    [
+     "button.btn.btn-primary",
+     290,
+     380,
+     6,
+     40,
+     "0 1 auto",
+     ""
+    ],
+    [
+     " svg.lucide.lucide-users",
+     304,
+     320,
+     15,
+     31,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     306,
+     315,
+     25,
+     29,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     315,
+     317,
+     17,
+     22,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     317,
+     319,
+     25,
+     29,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  circle.",
+     308,
+     313,
+     17,
+     22,
+     "0 1 auto",
+     ""
+    ]
+   ],
+   "titleValue": "phone: verify sheet",
+   "titleScroll": 164,
+   "titleClient": 102
+  },
+  "ms": 2789,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-title/shots/07-phone-verify-sheet-bar-layout.png"
+ },
+ {
+  "label": "rotate: 844 x 390 landscape check of the sheet bar",
+  "at": 26.177,
+  "ms": 1758,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-title/shots/08-rotate-844-x-390-landscape-check-of-the-sheet-bar.png"
+ },
+ {
+  "label": "sheet bar at 600 px",
+  "at": 28.398,
+  "note": {
+   "rows": [
+    [
+     "button.icon-btn",
+     10,
+     42,
+     7,
+     39,
+     "0 0 auto",
+     ""
+    ],
+    [
+     " svg.lucide.lucide-arrow-left",
+     17,
+     35,
+     14,
+     32,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     21,
+     26,
+     18,
+     28,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     21,
+     31,
+     23,
+     23,
+     "0 1 auto",
+     ""
+    ],
+    [
+     " div.doc-head-top",
+     52,
+     261,
+     8,
+     38,
+     "1 1 0px",
+     ""
+    ],
+    [
+     "  input.doc-title",
+     52,
+     261,
+     8,
+     38,
+     "0 1 420px",
+     "phone: verify sheet"
+    ],
+    [
+     " div.menubar",
+     10,
+     590,
+     42,
+     66,
+     "0 1 100%",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     10,
+     44,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     10,
+     44,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     44,
+     80,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     44,
+     80,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     80,
+     122,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     80,
+     122,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     122,
+     170,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     122,
+     170,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     170,
+     226,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     170,
+     226,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     226,
+     267,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     226,
+     267,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     267,
+     313,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     267,
+     313,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  span.mb-top",
+     313,
+     353,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "   button.mb-btn",
+     313,
+     353,
+     42,
+     66,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "span.grow",
+     271,
+     480,
+     23,
+     23,
+     "1 1 0%",
+     ""
+    ],
+    [
+     "button.btn.btn-primary",
+     500,
+     590,
+     6,
+     40,
+     "0 1 auto",
+     ""
+    ],
+    [
+     " svg.lucide.lucide-users",
+     514,
+     530,
+     15,
+     31,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     516,
+     525,
+     25,
+     29,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     525,
+     527,
+     17,
+     22,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  path.",
+     527,
+     529,
+     25,
+     29,
+     "0 1 auto",
+     ""
+    ],
+    [
+     "  circle.",
+     518,
+     523,
+     17,
+     22,
+     "0 1 auto",
+     ""
+    ]
+   ],
+   "titleValue": "phone: verify sheet",
+   "titleScroll": 207,
+   "titleClient": 207
+  },
+  "ms": 330,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-title/shots/09-sheet-bar-at-600-px.png"
+ }
+]

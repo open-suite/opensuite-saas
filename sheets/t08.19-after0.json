@@ -1,0 +1,231 @@
+[
+ {
+  "label": "sign in as accounts.eve@lotus-kitchen-qa.opensuite.online",
+  "at": 0.007,
+  "ms": 2141,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/01-sign-in-as-accounts-eve-lotus-kitchen-qa-opensuite.png"
+ },
+ {
+  "label": "open the QA workbook (timed)",
+  "at": 2.225,
+  "latency": 672,
+  "ms": 672,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/02-open-the-QA-workbook-timed-.png"
+ },
+ {
+  "label": "t08.19: first Format menu (timed)",
+  "at": 7.323,
+  "latency": 183,
+  "ms": 183,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/03-t08-19-first-Format-menu-timed-.png",
+  "inpage": 79
+ },
+ {
+  "label": "t08.19: first Share dialog (timed)",
+  "at": 8.646,
+  "latency": 102,
+  "ms": 102,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/04-t08-19-first-Share-dialog-timed-.png",
+  "inpage": 40
+ },
+ {
+  "label": "t08.19: first Download .xlsx (timed)",
+  "at": 10.469,
+  "latency": 145,
+  "ms": 145,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/05-t08-19-first-Download-xlsx-timed-.png",
+  "inpage": 45
+ },
+ {
+  "label": "t08.9: switch sheet tab (timed)",
+  "at": 12.211,
+  "latency": 144,
+  "ms": 144,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/06-t08-9-switch-sheet-tab-timed-.png",
+  "inpage": 69
+ },
+ {
+  "label": "t08.9: switch sheet tab (timed)",
+  "at": 13.068,
+  "latency": 150,
+  "ms": 150,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/07-t08-9-switch-sheet-tab-timed-.png",
+  "inpage": 24
+ },
+ {
+  "label": "t08.9: switch sheet tab (timed)",
+  "at": 13.803,
+  "latency": 77,
+  "ms": 77,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/08-t08-9-switch-sheet-tab-timed-.png",
+  "inpage": 17
+ },
+ {
+  "label": "t08.9: switch sheet tab (timed)",
+  "at": 14.466,
+  "latency": 82,
+  "ms": 83,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/09-t08-9-switch-sheet-tab-timed-.png",
+  "inpage": 44
+ },
+ {
+  "label": "t08.9: switch sheet tab (timed)",
+  "at": 15.116,
+  "latency": 239,
+  "ms": 239,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/10-t08-9-switch-sheet-tab-timed-.png",
+  "inpage": 61
+ },
+ {
+  "label": "t08.9: switch sheet tab (timed)",
+  "at": 15.954,
+  "latency": 81,
+  "ms": 81,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/11-t08-9-switch-sheet-tab-timed-.png",
+  "inpage": 22
+ },
+ {
+  "label": "t08.9: switch sheet tab (timed)",
+  "at": 16.61,
+  "latency": 61,
+  "ms": 61,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/12-t08-9-switch-sheet-tab-timed-.png",
+  "inpage": 24
+ },
+ {
+  "label": "t08.9: switch sheet tab (timed)",
+  "at": 17.284,
+  "latency": 97,
+  "ms": 97,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/13-t08-9-switch-sheet-tab-timed-.png",
+  "inpage": 23
+ },
+ {
+  "label": "t08.9: switch sheet tab (timed)",
+  "at": 17.959,
+  "latency": 125,
+  "ms": 125,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/14-t08-9-switch-sheet-tab-timed-.png",
+  "inpage": 20
+ },
+ {
+  "label": "t08.9: switch sheet tab (timed)",
+  "at": 18.653,
+  "latency": 69,
+  "ms": 69,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/15-t08-9-switch-sheet-tab-timed-.png",
+  "inpage": 20
+ },
+ {
+  "label": "t08.9: switch sheet tab (timed)",
+  "at": 19.299,
+  "latency": 308,
+  "ms": 309,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/16-t08-9-switch-sheet-tab-timed-.png",
+  "inpage": 66
+ },
+ {
+  "label": "t08.9: switch sheet tab (timed)",
+  "at": 20.231,
+  "latency": 140,
+  "ms": 140,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/17-t08-9-switch-sheet-tab-timed-.png",
+  "inpage": 73
+ },
+ {
+  "label": "back arrow to Files (timed)",
+  "at": 20.958,
+  "latency": 156,
+  "ms": 156,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/18-back-arrow-to-Files-timed-.png",
+  "inpage": 68
+ },
+ {
+  "label": "t08.2 (regression check): reopen from Files until chart drawn (timed)",
+  "at": 22.007,
+  "latency": 204,
+  "ms": 204,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/19-t08-2-regression-check-reopen-from-Files-until-cha.png",
+  "inpage": 78
+ },
+ {
+  "label": "open Format menu (timed)",
+  "at": 23.088,
+  "latency": 91,
+  "ms": 91,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/20-open-Format-menu-timed-.png",
+  "inpage": 20
+ },
+ {
+  "label": "back arrow to Files (timed)",
+  "at": 23.813,
+  "latency": 144,
+  "ms": 144,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/21-back-arrow-to-Files-timed-.png",
+  "inpage": 61
+ },
+ {
+  "label": "t08.2 (regression check): reopen from Files until chart drawn (timed)",
+  "at": 24.831,
+  "latency": 176,
+  "ms": 175,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/22-t08-2-regression-check-reopen-from-Files-until-cha.png",
+  "inpage": 79
+ },
+ {
+  "label": "open Format menu (timed)",
+  "at": 25.876,
+  "latency": 122,
+  "ms": 122,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/23-open-Format-menu-timed-.png",
+  "inpage": 30
+ },
+ {
+  "label": "back arrow to Files (timed)",
+  "at": 26.579,
+  "latency": 125,
+  "ms": 124,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/24-back-arrow-to-Files-timed-.png",
+  "inpage": 41
+ },
+ {
+  "label": "t08.2 (regression check): reopen from Files until chart drawn (timed)",
+  "at": 27.563,
+  "latency": 231,
+  "ms": 232,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/25-t08-2-regression-check-reopen-from-Files-until-cha.png",
+  "inpage": 170
+ },
+ {
+  "label": "open Format menu (timed)",
+  "at": 28.668,
+  "latency": 133,
+  "ms": 134,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/26-open-Format-menu-timed-.png",
+  "inpage": 22
+ },
+ {
+  "label": "back arrow to Files (timed)",
+  "at": 29.371,
+  "latency": 101,
+  "ms": 101,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/27-back-arrow-to-Files-timed-.png",
+  "inpage": 28
+ },
+ {
+  "label": "t08.2 (regression check): reopen from Files until chart drawn (timed)",
+  "at": 30.34,
+  "latency": 167,
+  "ms": 168,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/28-t08-2-regression-check-reopen-from-Files-until-cha.png",
+  "inpage": 72
+ },
+ {
+  "label": "open Format menu (timed)",
+  "at": 31.377,
+  "latency": 128,
+  "ms": 128,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-sheets-speed2/shots/29-open-Format-menu-timed-.png",
+  "inpage": 11
+ }
+]

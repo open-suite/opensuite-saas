@@ -1,0 +1,49 @@
+[
+ {
+  "label": "sign in as owner@lotus-kitchen-qa.opensuite.online",
+  "at": 31.504,
+  "ms": 2217,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-admin/shots/01-sign-in-as-owner-lotus-kitchen-qa-opensuite-online.png"
+ },
+ {
+  "label": "reset Kim's password",
+  "at": 33.811,
+  "ms": 2069,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-admin/shots/02-reset-Kim-s-password.png"
+ },
+ {
+  "label": "Sign out from the account menu (timed)",
+  "at": 65.356,
+  "latency": 52,
+  "ms": 52,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-admin/shots/03-Sign-out-from-the-account-menu-timed-.png"
+ },
+ {
+  "label": "after the reload",
+  "at": 65.482,
+  "note": "https://office.demo.opensuite.online/ |  Open SuiteSign inAddressPasswordSign inNew here? Create an organisation",
+  "ms": 1522,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-admin/shots/04-after-the-reload.png"
+ },
+ {
+  "label": "sign in as bare \"owner\" (timed)",
+  "at": 67.073,
+  "latency": 555,
+  "ms": 555,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-admin/shots/05-sign-in-as-bare-owner-timed-.png"
+ },
+ {
+  "label": "result",
+  "at": 68.056,
+  "note": "signed in as owner@lotus-kitchen-qa.opensuite.online",
+  "ms": 437,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-admin/shots/06-result.png"
+ },
+ {
+  "label": "Sign out from the Account page (timed)",
+  "at": 72.631,
+  "latency": 72,
+  "ms": 72,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-admin/shots/07-Sign-out-from-the-Account-page-timed-.png"
+ }
+]

@@ -1,0 +1,83 @@
+[
+ {
+  "label": "sign in as staff.ivan@lotus-kitchen-qa.opensuite.online",
+  "at": 0.06,
+  "ms": 2606,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-tapmail/shots/01-sign-in-as-staff-ivan-lotus-kitchen-qa-opensuite-o.png"
+ },
+ {
+  "label": "tap Mail 1.5 s after sign-in (timed)",
+  "at": 4.22,
+  "latency": 8,
+  "ms": 13,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-tapmail/shots/02-tap-Mail-1-5-s-after-sign-in-timed-.png"
+ },
+ {
+  "label": "requests since the tap",
+  "at": 4.272,
+  "note": [
+   {
+    "t": 4174,
+    "url": "/api/mail/jmap"
+   }
+  ],
+  "ms": 0,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-tapmail/shots/03-requests-since-the-tap.png"
+ },
+ {
+  "label": "tap Home 1 (timed)",
+  "at": 5.116,
+  "latency": 10,
+  "ms": 2211,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-tapmail/shots/04-tap-Home-1-timed-.png"
+ },
+ {
+  "label": "tap Mail warm 1 (timed)",
+  "at": 11.598,
+  "latency": 137,
+  "ms": 332,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-tapmail/shots/05-tap-Mail-warm-1-timed-.png"
+ },
+ {
+  "label": "tap Home 2 (timed)",
+  "at": 15.114,
+  "latency": 2188,
+  "ms": 10387,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-tapmail/shots/06-tap-Home-2-timed-.png"
+ },
+ {
+  "label": "tap Mail warm 2 (timed)",
+  "at": 41.574,
+  "latency": 494,
+  "ms": 2100,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-tapmail/shots/07-tap-Mail-warm-2-timed-.png"
+ },
+ {
+  "label": "tap Home 3 (timed)",
+  "at": 45.32,
+  "latency": 791,
+  "ms": 1184,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-tapmail/shots/08-tap-Home-3-timed-.png"
+ },
+ {
+  "label": "tap Mail warm 3 (timed)",
+  "at": 48.181,
+  "latency": 2889,
+  "ms": 3647,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-tapmail/shots/09-tap-Mail-warm-3-timed-.png"
+ },
+ {
+  "label": "tap Home 4 (timed)",
+  "at": 52.934,
+  "latency": 390,
+  "ms": 811,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-tapmail/shots/10-tap-Home-4-timed-.png"
+ },
+ {
+  "label": "tap Mail warm 4 (timed)",
+  "at": 56.554,
+  "latency": 2616,
+  "ms": 3484,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-phone-tapmail/shots/11-tap-Mail-warm-4-timed-.png"
+ }
+]

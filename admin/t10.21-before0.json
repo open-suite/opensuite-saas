@@ -1,0 +1,259 @@
+[
+ {
+  "label": "sign in as Ivan",
+  "at": 0.004,
+  "ms": 2233,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/01-sign-in-as-Ivan.png"
+ },
+ {
+  "label": "open the account menu (avatar)",
+  "at": 3.797,
+  "ms": 542,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/02-open-the-account-menu-avatar-.png"
+ },
+ {
+  "label": "Your account (timed)",
+  "at": 4.444,
+  "latency": 11,
+  "ms": 13,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/03-Your-account-timed-.png"
+ },
+ {
+  "label": "account page sections",
+  "at": 5.537,
+  "note": "Profile, Password, Import mail, API tokens",
+  "ms": 71,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/04-account-page-sections.png"
+ },
+ {
+  "label": "change name to \"Ivan Petrov (FOH)\"",
+  "at": 5.705,
+  "note": "{\"toasts\":[\"Name updated\"],\"h1\":\"Ivan Petrov (FOH)\",\"railAvatar\":\"I(\"}",
+  "ms": 1370,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/05-change-name-to-Ivan-Petrov-FOH-.png"
+ },
+ {
+  "label": "name: whitespace only (edge)",
+  "at": 7.138,
+  "note": "{\"saveDisabled\":false,\"toasts\":[\"Name updated\",\"Enter a name.\"],\"h1\":\"Ivan Petrov (FOH)\"}",
+  "ms": 1254,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/06-name-whitespace-only-edge-.png"
+ },
+ {
+  "label": "restore name \"Ivan Petrov\"",
+  "at": 8.471,
+  "note": "{\"h1\":\"Ivan Petrov\"}",
+  "ms": 1462,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/07-restore-name-Ivan-Petrov-.png"
+ },
+ {
+  "label": "Add a picture (PNG)",
+  "at": 10.044,
+  "latency": 724,
+  "note": "{\"toasts\":[\"Enter a name.\",\"Name updated\",\"Picture updated\"],\"railImg\":false,\"pageImg\":false}",
+  "ms": 1655,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/08-Add-a-picture-PNG-.png"
+ },
+ {
+  "label": "picture shows everywhere? (chat list avatar)",
+  "at": 11.815,
+  "note": "{\"rail\":true}",
+  "ms": 1862,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/09-picture-shows-everywhere-chat-list-avatar-.png"
+ },
+ {
+  "label": "back to account",
+  "at": 13.77,
+  "ms": 991,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/10-back-to-account.png"
+ },
+ {
+  "label": "upload a non-image as picture (edge: a .vcf)",
+  "at": 14.853,
+  "note": "{\"toasts\":[\"The source image could not be decoded.\"]}",
+  "ms": 1588,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/11-upload-a-non-image-as-picture-edge-a-vcf-.png"
+ },
+ {
+  "label": "Remove the picture",
+  "at": 16.574,
+  "note": "{\"rail\":false,\"toasts\":[\"The source image could not be decoded.\"]}",
+  "ms": 1304,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/12-Remove-the-picture.png"
+ },
+ {
+  "label": "password: wrong current password",
+  "at": 17.955,
+  "note": "Your current password is not correct.",
+  "ms": 1324,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/13-password-wrong-current-password.png"
+ },
+ {
+  "label": "password: too short new password (9 chars)",
+  "at": 19.394,
+  "note": "{\"valid\":false,\"msg\":\"Please lengthen this text to 10 characters or more (you are currently using 9 characters).\",\"formError\":\"Your current password is not correct.\"}",
+  "ms": 1199,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/14-password-too-short-new-password-9-chars-.png"
+ },
+ {
+  "label": "password: change to a temporary new password",
+  "at": 20.818,
+  "latency": 371,
+  "note": "{\"toasts\":[\"Password changed. Other devices were signed out.\"],\"err\":\"\",\"stillSignedIn\":true}",
+  "ms": 491,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/15-password-change-to-a-temporary-new-password.png"
+ },
+ {
+  "label": "API tokens: New token",
+  "at": 22.37,
+  "ms": 673,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/16-API-tokens-New-token.png"
+ },
+ {
+  "label": "create: name \"Rota export script\", read only, 30 days",
+  "at": 23.116,
+  "ms": 386,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/17-create-name-Rota-export-script-read-only-30-days.png"
+ },
+ {
+  "label": "Create token (timed)",
+  "at": 23.86,
+  "latency": 498,
+  "ms": 523,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/18-Create-token-timed-.png"
+ },
+ {
+  "label": "token shown once (length only, not printed)",
+  "at": 24.729,
+  "note": "{\"length\":46}",
+  "ms": 120,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/19-token-shown-once-length-only-not-printed-.png"
+ },
+ {
+  "label": "use the token: GET /api/v1/me (read) and a write attempt",
+  "at": 25.042,
+  "note": "{\"me\":200,\"email\":\"staff.ivan@lotus-kitchen-qa.opensuite.online\",\"writeWithReadOnly\":403}",
+  "ms": 1054,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/20-use-the-token-GET-api-v1-me-read-and-a-write-attem.png"
+ },
+ {
+  "label": "Done",
+  "at": 26.197,
+  "ms": 974,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/21-Done.png"
+ },
+ {
+  "label": "token row",
+  "at": 27.244,
+  "note": "n Suite as you. API documentation |  | Connect Claude or ChatGPT | Copy | Add this address as a connector in the app, then allow it here when asked. | Rota export script | Read only | Created Dec 5, 2026 · Never used · Expires Jan 4, 2027 · os_OOr3A…",
+  "ms": 13,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/22-token-row.png"
+ },
+ {
+  "label": "revoke it",
+  "at": 27.318,
+  "note": "{\"afterRevoke\":401,\"listed\":false}",
+  "ms": 2276,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/23-revoke-it.png"
+ },
+ {
+  "label": "return visit: reload / while signed in",
+  "at": 29.766,
+  "latency": 200,
+  "note": "{\"railMs\":200,\"contentMs\":216,\"nav\":{\"ttfb\":26,\"dcl\":77}}",
+  "ms": 217,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/24-return-visit-reload-while-signed-in.png"
+ },
+ {
+  "label": "after reload: open Mail (timed)",
+  "at": 31.048,
+  "latency": 21,
+  "ms": 35,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/25-after-reload-open-Mail-timed-.png"
+ },
+ {
+  "label": "account menu > Sign out",
+  "at": 31.739,
+  "latency": 854,
+  "ms": 1314,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/26-account-menu-Sign-out.png"
+ },
+ {
+  "label": "sign-in form: what does it ask for?",
+  "at": 33.908,
+  "note": "Open Suite | Sign in | Address | Password | Sign in | New here? Create an organisation",
+  "ms": 4,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/27-sign-in-form-what-does-it-ask-for-.png"
+ },
+ {
+  "label": "sign in with the OLD password (must fail)",
+  "at": 33.956,
+  "note": "{\"error\":\"That address and password don't match.\",\"ms\":304}",
+  "ms": 335,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/28-sign-in-with-the-OLD-password-must-fail-.png"
+ },
+ {
+  "label": "clear form",
+  "at": 35.196,
+  "ms": 845,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/29-clear-form.png"
+ },
+ {
+  "label": "sign in with the new password (first visit after sign-out)",
+  "at": 36.092,
+  "latency": 326,
+  "note": "{\"rail\":326,\"home\":326}",
+  "ms": 392,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/30-sign-in-with-the-new-password-first-visit-after-si.png"
+ },
+ {
+  "label": "first Mail open after sign-in (timed)",
+  "at": 38.601,
+  "latency": 10,
+  "ms": 13,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/31-first-Mail-open-after-sign-in-timed-.png"
+ },
+ {
+  "label": "first Calendar open after sign-in (timed)",
+  "at": 39.303,
+  "latency": 59,
+  "ms": 62,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/32-first-Calendar-open-after-sign-in-timed-.png"
+ },
+ {
+  "label": "first Files open after sign-in (timed)",
+  "at": 40.107,
+  "latency": 27,
+  "ms": 40,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/33-first-Files-open-after-sign-in-timed-.png"
+ },
+ {
+  "label": "change the password back to the original",
+  "at": 40.858,
+  "note": "{\"restored\":true}",
+  "ms": 693,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/34-change-the-password-back-to-the-original.png"
+ },
+ {
+  "label": "Sign out button at the bottom of Account",
+  "at": 41.675,
+  "latency": 927,
+  "ms": 927,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/35-Sign-out-button-at-the-bottom-of-Account.png"
+ },
+ {
+  "label": "sign in again (original password, returning user)",
+  "at": 43.495,
+  "latency": 318,
+  "note": "{\"rail\":318,\"home\":318}",
+  "ms": 357,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/36-sign-in-again-original-password-returning-user-.png"
+ },
+ {
+  "label": "Mail after the second sign-in (timed)",
+  "at": 45.749,
+  "latency": 19,
+  "ms": 29,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t10-phone-account-5/shots/37-Mail-after-the-second-sign-in-timed-.png"
+ }
+]

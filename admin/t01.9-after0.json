@@ -1,0 +1,102 @@
+[
+ {
+  "label": "sign-in form: placeholder",
+  "at": 0.44,
+  "note": "you@your-organisation.opensuite.online",
+  "ms": 1768,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-kim/shots/01-sign-in-form-placeholder.png"
+ },
+ {
+  "label": "Kim signs in with the full address and the temporary password",
+  "at": 2.761,
+  "ms": 361,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-kim/shots/02-Kim-signs-in-with-the-full-address-and-the-tempora.png"
+ },
+ {
+  "label": "Choose your password: a way out is offered",
+  "at": 3.676,
+  "note": " Open SuiteChoose your passwordWelcome, admin:. Replace the temporary password you were given.New passwordAt least 10 characters.ContinueNot admin-kim@lotus-kitchen-qa.opensuite.online? Sign out",
+  "ms": 5,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-kim/shots/03-Choose-your-password-a-way-out-is-offered.png"
+ },
+ {
+  "label": "reuse the temporary password (timed)",
+  "at": 4.245,
+  "latency": 5130,
+  "ms": 5130,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-kim/shots/04-reuse-the-temporary-password-timed-.png"
+ },
+ {
+  "label": "message",
+  "at": 13.696,
+  "note": "Choose a password different from the temporary one.",
+  "ms": 119,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-kim/shots/05-message.png"
+ },
+ {
+  "label": "choose a new one (timed)",
+  "at": 14.692,
+  "latency": 4326,
+  "ms": 4326,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-kim/shots/06-choose-a-new-one-timed-.png"
+ },
+ {
+  "label": "Kim opens Calendar, then waits (chat and mail running)",
+  "at": 20.655,
+  "ms": 6872,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-kim/shots/07-Kim-opens-Calendar-then-waits-chat-and-mail-runnin.png"
+ },
+ {
+  "label": "Kim's tab: next request finds the session ended",
+  "at": 36.382,
+  "note": " Open SuiteSign inYou were signed out. This happens when your password is changed or reset, or an administrator suspends your account. Sign in again to carry on.AddressPasswordSign inNew here? Create an organisation",
+  "ms": 3811,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-kim/shots/08-Kim-s-tab-next-request-finds-the-session-ended.png"
+ },
+ {
+  "label": "address filled in, focus",
+  "at": 40.257,
+  "note": {
+   "value": "admin-kim@lotus-kitchen-qa.opensuite.online",
+   "focus": "password"
+  },
+  "ms": 6,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-kim/shots/09-address-filled-in-focus.png"
+ },
+ {
+  "label": "20 s later: no more failing requests",
+  "at": 40.321,
+  "note": {
+   "atSignIn": [
+    "verify-admin-session-kim 401 https://office.demo.opensuite.online/api/files",
+    "verify-admin-session-kim console: Failed to load resource: the server responded with a status of 401 ()",
+    "verify-admin-session-kim 401 https://office.demo.opensuite.online/api/files/events",
+    "verify-admin-session-kim console: Failed to load resource: the server responded with a status of 401 ()"
+   ],
+   "after20s": []
+  },
+  "ms": 20005,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-kim/shots/10-20-s-later-no-more-failing-requests.png"
+ },
+ {
+  "label": "Kim signs in with the bare name \"admin-kim\" (timed)",
+  "at": 60.41,
+  "latency": 587,
+  "ms": 588,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-kim/shots/11-Kim-signs-in-with-the-bare-name-admin-kim-timed-.png"
+ },
+ {
+  "label": "result",
+  "at": 61.743,
+  "note": " Open SuiteChoose your passwordWelcome, admin:. Replace the temporary password you were given.New passwordAt least 10 characters.ContinueNot admin-kim@lotus-kitchen-qa.opensuite.online? Sign out",
+  "ms": 11,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-kim/shots/12-result.png"
+ },
+ {
+  "label": "Kim chooses a password again (timed)",
+  "at": 62.066,
+  "latency": 2354,
+  "ms": 2354,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/verify-admin-session-kim/shots/13-Kim-chooses-a-password-again-timed-.png"
+ }
+]

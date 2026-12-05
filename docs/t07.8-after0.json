@@ -1,0 +1,97 @@
+[
+ {
+  "bench": 28,
+  "firstFrame": 19,
+  "text": 732,
+  "all": 1040,
+  "statuses": [
+   "Saved"
+  ],
+  "placeholder": false,
+  "wordsSeen": [
+   0,
+   91
+  ],
+  "longTasks": [
+   63
+  ]
+ },
+ {
+  "bench": 155,
+  "firstFrame": 154,
+  "text": 154,
+  "all": 396,
+  "statuses": [
+   "Saved"
+  ],
+  "placeholder": false,
+  "wordsSeen": [
+   91
+  ],
+  "longTasks": [
+   229,
+   211,
+   86,
+   54,
+   51
+  ]
+ },
+ {
+  "bench": 1340,
+  "firstFrame": 1031,
+  "text": 1031,
+  "all": 1031,
+  "statuses": [
+   "Saved"
+  ],
+  "placeholder": false,
+  "wordsSeen": [
+   91
+  ],
+  "longTasks": [
+   2049,
+   629,
+   52,
+   141,
+   120,
+   60,
+   83,
+   78
+  ]
+ },
+ {
+  "bench": 187,
+  "firstFrame": 156,
+  "text": 156,
+  "all": 156,
+  "statuses": [
+   "Saved"
+  ],
+  "placeholder": false,
+  "wordsSeen": [
+   91
+  ],
+  "longTasks": [
+   288,
+   68,
+   79
+  ]
+ },
+ {
+  "bench": 534,
+  "firstFrame": 677,
+  "text": 677,
+  "all": 677,
+  "statuses": [
+   "Saved"
+  ],
+  "placeholder": false,
+  "wordsSeen": [
+   91
+  ],
+  "longTasks": [
+   1186,
+   152
+  ]
+ }
+]

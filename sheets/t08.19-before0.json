@@ -1,0 +1,199 @@
+[
+ {
+  "label": "sign in as accounts.eve@lotus-kitchen-qa.opensuite.online",
+  "at": 0.002,
+  "ms": 2164,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/01-sign-in-as-accounts-eve-lotus-kitchen-qa-opensuite.png"
+ },
+ {
+  "label": "open the sheet by URL (timed)",
+  "at": 3.239,
+  "latency": 460,
+  "ms": 460,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/02-open-the-sheet-by-URL-timed-.png"
+ },
+ {
+  "label": "open the File menu (timed)",
+  "at": 5.242,
+  "latency": 47,
+  "ms": 47,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/03-open-the-File-menu-timed-.png"
+ },
+ {
+  "label": "hover File > Download (timed)",
+  "at": 6.089,
+  "latency": 37,
+  "ms": 37,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/04-hover-File-Download-timed-.png"
+ },
+ {
+  "label": "open the Edit menu (timed)",
+  "at": 6.915,
+  "error": "page.waitForSelector: Timeout 10000ms exceeded.",
+  "ms": 10136,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/05-open-the-Edit-menu-timed-.png"
+ },
+ {
+  "label": "open the View menu (timed)",
+  "at": 18.595,
+  "latency": 187,
+  "ms": 187,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/06-open-the-View-menu-timed-.png"
+ },
+ {
+  "label": "hover View > Freeze (timed)",
+  "at": 19.652,
+  "latency": 169,
+  "ms": 169,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/07-hover-View-Freeze-timed-.png"
+ },
+ {
+  "label": "open the Insert menu (timed)",
+  "at": 20.678,
+  "error": "page.waitForSelector: Timeout 10000ms exceeded.",
+  "ms": 10067,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/08-open-the-Insert-menu-timed-.png"
+ },
+ {
+  "label": "open the Format menu (timed)",
+  "at": 31.993,
+  "latency": 152,
+  "ms": 152,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/09-open-the-Format-menu-timed-.png"
+ },
+ {
+  "label": "hover Format > Number (timed)",
+  "at": 32.948,
+  "latency": 149,
+  "ms": 148,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/10-hover-Format-Number-timed-.png"
+ },
+ {
+  "label": "hover Format > Text (timed)",
+  "at": 33.582,
+  "latency": 200,
+  "ms": 200,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/11-hover-Format-Text-timed-.png"
+ },
+ {
+  "label": "hover Format > Font (timed)",
+  "at": 34.27,
+  "latency": 83,
+  "ms": 83,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/12-hover-Format-Font-timed-.png"
+ },
+ {
+  "label": "hover Format > Font size (timed)",
+  "at": 34.842,
+  "latency": 72,
+  "ms": 71,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/13-hover-Format-Font-size-timed-.png"
+ },
+ {
+  "label": "hover Format > Alignment (timed)",
+  "at": 35.399,
+  "latency": 126,
+  "ms": 126,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/14-hover-Format-Alignment-timed-.png"
+ },
+ {
+  "label": "hover Format > Wrapping (timed)",
+  "at": 36.028,
+  "latency": 91,
+  "ms": 91,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/15-hover-Format-Wrapping-timed-.png"
+ },
+ {
+  "label": "hover Format > Borders (timed)",
+  "at": 36.588,
+  "latency": 81,
+  "ms": 82,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/16-hover-Format-Borders-timed-.png"
+ },
+ {
+  "label": "hover Format > Merge cells (timed)",
+  "at": 37.151,
+  "latency": 80,
+  "ms": 79,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/17-hover-Format-Merge-cells-timed-.png"
+ },
+ {
+  "label": "open the Data menu (timed)",
+  "at": 38.02,
+  "error": "page.waitForSelector: Timeout 10000ms exceeded.",
+  "ms": 10028,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/18-open-the-Data-menu-timed-.png"
+ },
+ {
+  "label": "open the Tools menu (timed)",
+  "at": 49.171,
+  "latency": 44,
+  "ms": 43,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/19-open-the-Tools-menu-timed-.png"
+ },
+ {
+  "label": "open the Help menu (timed)",
+  "at": 50.311,
+  "latency": 40,
+  "ms": 40,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/20-open-the-Help-menu-timed-.png"
+ },
+ {
+  "label": "Help menu contents",
+  "at": 51.45,
+  "ms": 833,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/21-Help-menu-contents.png"
+ },
+ {
+  "label": "File menu then ArrowRight x3 walks the menu bar",
+  "at": 52.376,
+  "ms": 1052,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/22-File-menu-then-ArrowRight-x3-walks-the-menu-bar.png"
+ },
+ {
+  "label": "File > Download > Microsoft Excel (.xlsx) (timed)",
+  "at": 54.124,
+  "latency": 866,
+  "ms": 865,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/23-File-Download-Microsoft-Excel-xlsx-timed-.png"
+ },
+ {
+  "label": "File > Download > CSV (this sheet)",
+  "at": 55.742,
+  "ms": 431,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/24-File-Download-CSV-this-sheet-.png"
+ },
+ {
+  "label": "go to Files (timed)",
+  "at": 56.893,
+  "latency": 252,
+  "ms": 252,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/25-go-to-Files-timed-.png"
+ },
+ {
+  "label": "Files > New > Import Word, Excel or Markdown: our own export",
+  "at": 58.628,
+  "latency": 1232,
+  "ms": 2067,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/26-Files-New-Import-Word-Excel-or-Markdown-our-own-ex.png"
+ },
+ {
+  "label": "imported copy: Summary tab",
+  "at": 62.433,
+  "ms": 1183,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/27-imported-copy-Summary-tab.png"
+ },
+ {
+  "label": "back to Files",
+  "at": 63.678,
+  "ms": 88,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/28-back-to-Files.png"
+ },
+ {
+  "label": "Files > New > Import Word, Excel or Markdown: Stock-count-week-49.xlsx",
+  "at": 64.444,
+  "error": "page.waitForURL: Timeout 20000ms exceeded.",
+  "ms": 20857,
+  "shot": "/private/tmp/claude-501/-Users-g-git-ritza-open-suite/ce74240b-2ae3-4eea-bb97-cbb9774de76b/scratchpad/qa/runs/t08-sheets-4/shots/29-Files-New-Import-Word-Excel-or-Markdown-Stock-coun.png"
+ }
+]
