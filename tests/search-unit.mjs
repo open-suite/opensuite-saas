@@ -48,7 +48,7 @@ function setup(remoteHits) {
   const gate = new Promise((r) => (release = r))
   const hit = (id) => ({ id, title: id, href: '/' + id })
   addProvider({ id: 'a', label: 'A', order: 1, local: (q) => (q.text.includes('a') ? [hit('a1')] : []) })
-  addProvider({ id: 'b', label: 'B', order: 2, local: () => [hit('b1')], remote: () => gate.then(() => remoteHits.map((h) => ({ ...hit(h), snippet: 'from server' }))) })
+  addProvider({ id: 'b', label: 'B', order: 2, local: () => [hit('b1')], remote: (q) => gate.then(() => (q.text.includes('a') ? remoteHits : []).map((h) => ({ ...hit(h), snippet: 'from server' }))) })
   addProvider({ id: 'c', label: 'C', order: 3, local: () => [hit('c1'), hit('c2')] })
   return release
 }
@@ -101,6 +101,44 @@ test('typing again drops what the previous text was waiting for', async () => {
   assert.equal(s.view.value.text, 'x')
   s.set('')
   assert.equal(shown(s), '')
+})
+
+test('server hits stay listed while they still match the longer text', async () => {
+  providers.length = 0
+  addProvider({ id: 'd', label: 'D', order: 1, local: () => [], remote: async () => [{ id: 'deck', title: 'Winter menu', snippet: 'no \x02she\x03llfish today', marked: true, href: '/d' }] })
+  const s = new Session({ perGroup: 3 })
+  s.set('she', { now: true })
+  await tick(20)
+  assert.equal(shown(s), 'd:deck')
+  s.set('shel')
+  assert.equal(shown(s), 'd:deck', 'still there before the server answers again')
+  const h = s.view.value.groups[0].hits[0]
+  assert.equal(h.marked, false, 'highlighted for the new text, not the old marks')
+  assert.equal(h.snippet, 'no shellfish today')
+  s.set('shex')
+  assert.equal(shown(s), 'd:', 'dropped once it no longer matches what it shows')
+  s.set('')
+  s.set('shel')
+  assert.equal(shown(s), 'd:', 'a new search starts clean')
+  s.close()
+})
+
+test('an answer for earlier text shows the hits that match what is typed now', async () => {
+  providers.length = 0
+  let release
+  const gate = new Promise((r) => (release = r))
+  addProvider({ id: 'd', label: 'D', order: 1, local: () => [], remote: () => gate.then(() => [
+    { id: 'menu', title: 'Party menu', snippet: '\x02crispy\x03 sesame tofu', marked: true, href: '/m' },
+    { id: 'other', title: 'Other', snippet: '\x02crispy\x03 duck', marked: true, href: '/o' },
+  ]) })
+  const s = new Session({ perGroup: 3 })
+  s.set('crispy', { now: true })
+  await tick(5) // asked; the answer is on its way
+  s.set('crispy sesame')
+  release()
+  await tick(5)
+  assert.equal(shown(s), 'd:menu', 'shown before the question for the whole text is answered')
+  s.close()
 })
 
 test('a group is capped and reports how many there are', async () => {

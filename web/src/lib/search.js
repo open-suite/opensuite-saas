@@ -160,15 +160,21 @@ export function pieces(text, q, marked) {
 
 // --- a search in progress -------------------------------------------------------
 
-const REMOTE_DELAY = 110 // ms of quiet before asking a server
+const REMOTE_GAP = 150 // ms between two questions to the servers while typing
 
 // A Session turns keystrokes into a list. set(text) fills the list at once
-// from local sources and schedules the remote ones. What it guarantees:
+// from local sources and asks the remote ones at most every REMOTE_GAP, so
+// answers for the start of a word arrive while the rest is being typed.
+// What it guarantees:
 //   - rows never reorder within a group; remote hits are appended, or fill in
 //     the snippet of a row that is already there;
 //   - nothing is inserted above the row someone is on. Results for an earlier
 //     group wait (see anchor) until the selection moves up to it or the text
-//     changes. Rows below may be added freely: that never moves the cursor.
+//     changes. Rows below may be added freely: that never moves the cursor;
+//   - a server's hits for earlier text (also ones that arrive after more was
+//     typed) are listed while they still match the new text on what they
+//     show (title, snippet, sub), so typing on never empties a group while
+//     the server is asked again.
 export class Session {
   constructor({ perGroup = 6, only = null, remoteLimit = 12 } = {}) {
     this.perGroup = perGroup
@@ -176,9 +182,12 @@ export class Session {
     this.remoteLimit = remoteLimit
     this.view = signal({ text: '', q: parse(''), groups: [], busy: false })
     this.seq = 0
+    this.floor = 0 // answers to questions up to this seq belong to a cleared search
+    this.asked = 0
     this.anchorAt = -1
     this.held = new Map()
     this.waiting = 0
+    this.got = new Map() // provider id -> [seq, its latest remote hits, highlighting cleared]
   }
 
   sources() {
@@ -188,12 +197,12 @@ export class Session {
   set(text, { now = false } = {}) {
     this.seq++
     clearTimeout(this.timer)
-    this.abort?.abort()
     this.held.clear()
     this.waiting = 0
     this.anchorAt = -1
     const q = parse(text)
     if (!q.terms.length) {
+      this.stop()
       this.view.value = { text, q, groups: [], busy: false }
       return
     }
@@ -205,29 +214,49 @@ export class Session {
       } catch (e) {
         console.warn('search: ' + p.id, e)
       }
-      groups.push({ id: p.id, label: p.label, icon: p.icon, hits: hits.slice(0, this.perGroup), total: hits.length })
+      let g = { id: p.id, label: p.label, icon: p.icon, hits: hits.slice(0, this.perGroup), total: hits.length }
+      const kept = this.still(p.id, q)
+      if (kept.length) g = this.fill(g, kept)
+      groups.push(g)
     }
     const remote = this.sources().some((p) => p.remote)
     this.view.value = { text, q, groups, busy: remote }
-    if (remote) this.timer = setTimeout(() => this.ask(q), now ? 0 : REMOTE_DELAY)
+    if (remote) this.timer = setTimeout(() => this.ask(q), now ? 0 : Math.max(0, this.asked + REMOTE_GAP - Date.now()))
+  }
+
+  // still lists the provider's latest server hits that match q on what they show.
+  still(id, q) {
+    return (this.got.get(id)?.[1] || []).filter((h) => score(q, h.title, h.snippet, h.sub) > 0)
   }
 
   ask(q) {
     const seq = this.seq
-    this.abort = new AbortController()
+    this.asked = Date.now()
+    this.abort ||= new AbortController()
     const ctx = { limit: this.remoteLimit, signal: this.abort.signal }
     for (const p of this.sources()) {
       if (!p.remote) continue
       this.waiting++
       Promise.resolve()
         .then(() => p.remote(q, ctx))
-        .then((hits) => seq === this.seq && this.offer(p.id, hits || []))
+        .then((hits) => this.answer(p.id, seq, hits || []))
         .catch(() => {})
         .finally(() => {
           if (seq !== this.seq) return
           if (--this.waiting === 0) this.view.value = { ...this.view.value, busy: false }
         })
     }
+  }
+
+  // answer takes a server's hits for the text of question seq. They are kept
+  // with the server's marks taken out, so a snippet is highlighted for
+  // whatever is typed later. An answer to earlier text shows the hits that
+  // still match; an answer older than one already in is dropped.
+  answer(id, seq, hits) {
+    if (seq <= this.floor || seq < (this.got.get(id)?.[0] || 0)) return
+    this.got.set(id, [seq, hits.map((h) => (h.marked ? { ...h, snippet: h.snippet.replace(/\x02|\x03/g, ''), marked: false } : h))])
+    const show = seq === this.seq ? hits : this.still(id, this.view.value.q)
+    if (show.length) this.offer(id, show)
   }
 
   // offer takes remote hits for one group: merged now, or held while the
@@ -247,7 +276,13 @@ export class Session {
 
   merge(at, hits) {
     const v = this.view.value
-    const g = v.groups[at]
+    const groups = [...v.groups]
+    groups[at] = this.fill(v.groups[at], hits)
+    this.view.value = { ...v, groups }
+  }
+
+  // fill returns group g with remote hits appended or filling in snippets.
+  fill(g, hits) {
     const index = new Map(g.hits.map((h, i) => [h.id, i]))
     const next = [...g.hits]
     let total = g.total
@@ -261,9 +296,7 @@ export class Session {
         if (next.length < this.perGroup) next.push(h)
       }
     }
-    const groups = [...v.groups]
-    groups[at] = { ...g, hits: next, total }
-    this.view.value = { ...v, groups }
+    return { ...g, hits: next, total }
   }
 
   // anchor tells the session which group holds the row under the cursor or
@@ -281,9 +314,18 @@ export class Session {
     }
   }
 
+  // stop forgets the search: questions in flight are cancelled and their
+  // answers, and the hits kept from earlier ones, are dropped.
+  stop() {
+    this.abort?.abort()
+    this.abort = null
+    this.floor = this.seq
+    this.got.clear()
+  }
+
   close() {
     this.seq++
     clearTimeout(this.timer)
-    this.abort?.abort()
+    this.stop()
   }
 }
