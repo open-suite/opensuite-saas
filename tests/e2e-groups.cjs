@@ -137,6 +137,24 @@ if (!state.colleague?.changed) throw new Error('run tests/e2e.cjs first: it adds
     if (!from.includes(group.email) || !from.includes(name)) throw new Error('the answer is not from the group: ' + from)
     ok('the colleague got the answer from ' + group.email)
 
+    // The group is deleted while the colleague's device still lists it, and
+    // Mail is opened again from the bare shell (as the service worker serves
+    // it on https): the group's mailbox is never asked for (a 404 before).
+    await B.waitForTimeout(1500) // the device copy is written
+    await A.evaluate((id) => fetch('/api/v1/groups/' + id, { method: 'DELETE' }), groupId)
+    groupId = ''
+    const shell = await (await B.request.get(BASE + '/?shell')).text()
+    await B.route(BASE + '/mail', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: shell }))
+    const asked = []
+    B.on('request', (r) => r.url().includes('group=' + group.id) && asked.push(r.url()))
+    await B.goto(BASE + '/mail')
+    await B.waitForSelector('.mail-side .folder')
+    await B.waitForFunction((n) => !document.querySelector(`.mail-side button[title^="${n} "]`), name, { timeout: 10000 })
+    await B.waitForTimeout(2000)
+    await B.unroute(BASE + '/mail')
+    if (asked.length) throw new Error('the deleted group was asked for: ' + asked.join(', '))
+    ok('a deleted group drops out on reload without being asked for')
+
     if (problems.length) throw new Error('problems during the run:\n' + problems.join('\n'))
     console.log('all good')
   } catch (e) {

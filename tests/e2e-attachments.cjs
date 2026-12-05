@@ -53,6 +53,7 @@ const check = (ok, what) => {
   const problems = []
   let page
   let email = null
+  let reply = null
   let saved = []
   try {
     page = await b.open()
@@ -127,7 +128,7 @@ const check = (ok, what) => {
     check(await page.$eval('.attc:nth-child(1) .attc-actions', (a) => getComputedStyle(a).opacity === '0'), 'the other cards keep them hidden')
     await page.hover('.attc:nth-child(4)')
     await page.click('.attc:nth-child(4) [aria-label="Save to Files"]')
-    await page.waitForFunction((r) => document.body.textContent.includes(`Saved "notes-${r}.txt" to Files`), run)
+    await page.waitForFunction((r) => document.body.textContent.includes(`Saved "notes-${r}.txt" to My files`), run)
     check(true, 'Save to Files on a card saves it')
     saved = await page.evaluate((r) => fetch("/api/files").then((res) => res.json()).then((l) => l.nodes.filter((n) => n.name === `notes-${r}.txt`).map((n) => n.id)), run)
 
@@ -186,7 +187,7 @@ const check = (ok, what) => {
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('ArrowRight')
     await page.waitForFunction(() => document.querySelector('.pdf-overlay .preview-count')?.textContent.trim() === '3 of 4')
-    check(!!(await page.$('.pdf-overlay .preview-stage .btn-primary[download]')), 'the Word file, stepped to, offers its download')
+    check(!!(await page.$('.pdf-overlay .preview-float a[download]')), 'the Word file, stepped to, offers its download')
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('.pdf-overlay'))
     check(true, 'Esc closes the viewer')
@@ -199,6 +200,26 @@ const check = (ok, what) => {
     check(phone[0].y === phone[1].y && phone[2].y > phone[0].y, 'phone: two cards a row')
     check(await page.$eval('.attc:nth-child(1) .attc-actions', (a) => matchMedia('(hover: none)').matches ? getComputedStyle(a).opacity === '1' : true), 'phone: the actions show without hover where there is none')
     if (shots) await shoot('attachments-phone-light.png')
+    await page.setViewportSize({ width: 1440, height: 900 })
+
+    // Someone answers without the files: Forward still carries them (it
+    // carries the conversation's files, not only the last message's).
+    reply = await page.evaluate(async ({ id, subject }) => {
+      const jmap = (calls) => fetch('/api/mail/jmap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ methodCalls: calls }) }).then((r) => r.json()).then((r) => r.methodResponses)
+      const [[, got]] = await jmap([['Email/get', { ids: [id], properties: ['messageId', 'mailboxIds', 'from'] }, '0']])
+      const m = got.list[0]
+      const [[, set]] = await jmap([['Email/set', { create: { r: {
+        mailboxIds: m.mailboxIds, keywords: {}, from: m.from, to: m.from, subject: 'Re: ' + subject, inReplyTo: m.messageId, references: m.messageId,
+        receivedAt: new Date().toISOString(), bodyValues: { t: { value: 'Thanks, all received.' } }, textBody: [{ partId: 't', type: 'text/plain' }],
+      } } }, '0']])
+      return set.created.r.id
+    }, { id: email, subject })
+    await page.waitForFunction(() => document.querySelectorAll('.read-scroll .msg').length === 2, null, { timeout: 15000 })
+    await page.click('.read-bar [aria-label="Forward"]')
+    await page.waitForSelector('.compose')
+    const chips = await page.$$eval('.compose .att .ellipsis', (x) => x.map((e) => e.textContent))
+    check(chips.length === 4 && FILES.every((f) => chips.includes(f.name)), `Forward after a reply without files carries the conversation's four (${chips.length})`)
+    await page.click('.compose [aria-label="Discard"]')
 
     check(problems.length === 0, 'no errors in the page' + (problems.length ? ': ' + problems.join('; ') : ''))
   } catch (e) {
@@ -206,7 +227,7 @@ const check = (ok, what) => {
     process.exitCode = 1
   } finally {
     if (page && email) {
-      await page.evaluate((id) => fetch('/api/mail/jmap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ methodCalls: [['Email/set', { destroy: [id] }, '0']] }) }), email).catch(() => {})
+      await page.evaluate((id) => fetch('/api/mail/jmap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ methodCalls: [['Email/set', { destroy: id }, '0']] }) }), [email, reply].filter(Boolean)).catch(() => {})
     }
     if (page && saved.length) await page.evaluate((ids) => Promise.all(ids.map((id) => fetch('/api/files/' + id, { method: 'DELETE' }))), saved).catch(() => {})
     await b.close()

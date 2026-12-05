@@ -152,7 +152,16 @@ quick reconnect are not offline.
   from (`box.saveDraft`): 2 s after a change, at once on close, and when
   another message or another screen takes its place. A message cannot be
   edited, so each save is a new one that replaces the last; `send` replaces
-  the draft in its own request. Nothing is kept only on the device.
+  the draft in its own request. Nothing is kept only on the device. A save
+  shows in Drafts at once under a local id (`showLocal`/`settle`, shared
+  with `send`); opening that row before the server answers continues the
+  save (`box.pending`). Forward carries the files of the whole
+  conversation, each once.
+- A group's mailbox starts only once `/api/boot` has confirmed the person
+  is still in the group (`box.start` reads `myGroups`): a reload from the
+  service worker's shell paints from the device's old boot object.
+- `prewarm` in `apps/mail.jsx` draws the mail screen off the page at idle;
+  the first Enter on a mail search result was 100 to 500 ms without it.
 - Archive, Delete and Move act on the messages of the conversation that are
   in the folder on screen (`here` in `apps/mail.jsx`), so a reply stays in
   Sent; in a search or Starred, on all but those in Sent and Drafts.
@@ -169,7 +178,9 @@ quick reconnect are not offline.
   write to them elsewhere. User input reaches FTS5 only through `ftsQuery`.
   A new source is one `addProvider` call; `local` must be synchronous and
   read memory only, anything async goes in `remote`. Rows never reorder and
-  late results never push the selected row.
+  late results never push the selected row. While the text only grows, a
+  server's earlier hits stay listed ("loose") until it answers the new
+  text, since they may match on words they do not show (`Session.still`).
 - **Files** (`server/files.go`, `lib/files.js`, `apps/files.jsx`). Uploaded
   content is untrusted and only ever served through `serveFile`: text of
   every kind as `text/plain`, unknown types as attachments, `nosniff`, and

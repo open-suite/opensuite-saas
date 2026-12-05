@@ -23,7 +23,7 @@ import { Drive, FilePicker, AttachmentPreview } from './apps/files.jsx'
 import { warmPdf } from './lib/pdf.js'
 import { PublicLink } from './apps/public.jsx'
 import { startFiles } from './lib/files.js'
-import { Mail } from './apps/mail.jsx'
+import { Mail, prewarm as prewarmMail } from './apps/mail.jsx'
 import { Chat, lastChat } from './apps/chat.jsx'
 import { MeetHome } from './apps/meet.jsx'
 import { Admin } from './apps/admin.jsx'
@@ -114,7 +114,7 @@ function App() {
   useEffect(() => {
     if (!u) return
     startChat()
-    startMail()
+    startMail().then(() => idle(prewarmMail))
     startFiles()
     startCalendar()
     startContacts()

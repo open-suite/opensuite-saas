@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { render } from 'preact'
 import { computed } from '@preact/signals'
 import {
   Inbox, Send, FileEdit, Archive, Trash2, ShieldAlert, Folder, PenSquare, Search, Reply, ReplyAll, Forward, Star,
@@ -11,8 +12,8 @@ import { Attachments } from './attachments.jsx'
 import './mail.css'
 import './groups.css'
 import { toast, boot, user, peopleById } from '../lib/store.js'
-import { query, navigate } from '../lib/router.js'
-import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled, STARRED, notCalendar } from '../lib/mail.js'
+import { query, navigate, path } from '../lib/router.js'
+import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled, STARRED, notCalendar, isLocal } from '../lib/mail.js'
 import { mayManage } from '../lib/groups.js'
 import { cx, when, whenFull, bytes, escapeHtml } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu, Modal } from '../ui.jsx'
@@ -310,24 +311,38 @@ function Compose({ init, onClose, onFail }) {
   const from = senders().find((b) => (b.group?.id || '') === (f.from || '')) || own
   // Carried-over attachments are used as they are in their own mailbox.
   const [files, setFiles] = useState(() => (init.box === from ? (init.attachments || []).map((a) => ({ ...a, source: { mail: a, box: init.box } })) : []))
-  const draft = useRef({ id: init.draftId || null, box: init.draftId ? init.box : null, chain: Promise.resolve(), dirty: false, timer: 0, over: false, html: init.html || '', text: '' })
+  // d.id is the saved copy in d.box; d.shown the copy on screen (a local id
+  // while its save is on the way, then the saved one's).
+  const draft = useRef({ id: init.draftId || null, box: init.draftId ? init.box : null, shown: init.draftId || init.shownId ? [init.box, init.draftId || init.shownId] : null, chain: Promise.resolve(), dirty: false, timer: 0, over: false, html: init.html || '', text: '' })
   const now = useRef()
   now.current = { f, files, from }
+  // unshow takes this message's copy off the screen at once.
+  const unshow = () => {
+    const d = draft.current
+    if (d.shown) d.shown[0].hide(d.shown[1])
+    d.shown = null
+  }
 
-  // keep saves the message as it is now, after any save still on its way,
-  // replacing the copy saved before.
+  // keep saves the message as it is now. Its row in Drafts is there at once,
+  // in place of the copy saved before; the server's save follows any still
+  // on its way and replaces that copy.
   const keep = () => {
     const d = draft.current
     clearTimeout(d.timer)
     if (!d.dirty) return d.chain
     d.dirty = false
     const { f, files, from } = now.current
-    const m = { to: loose(f.to), cc: loose(f.cc), bcc: loose(f.bcc), subject: f.subject, html: d.html, text: d.text, attachments: files.filter((a) => !a.uploading), inReplyTo: f.inReplyTo, references: f.references }
-    d.chain = d.chain.then(async () => {
-      const id = await from.saveDraft(m, d.box === from ? d.id : null)
+    const m = { to: loose(f.to), cc: loose(f.cc), bcc: loose(f.bcc), subject: f.subject, html: d.html, text: d.text, attachments: files.filter((a) => !a.uploading), inReplyTo: f.inReplyTo, references: f.references, threadId: f.threadId }
+    const had = !!d.shown
+    unshow()
+    const before = d.chain
+    const { local, saved } = from.saveDraft(m, { replaces: before.then(() => (d.box === from ? d.id : null)), fresh: !had })
+    d.shown = [from, local]
+    d.chain = before.then(() => saved).then((id) => {
       if (d.id && d.box !== from) d.box.dropDraft(d.id).catch(() => {})
       d.id = id
       d.box = from
+      if (d.shown?.[1] === local) d.shown = [from, id]
     }).catch((e) => toast(e.message, 'error'))
     return d.chain
   }
@@ -343,7 +358,7 @@ function Compose({ init, onClose, onFail }) {
   useLayoutEffect(() => {
     if (init.saving) {
       const d = draft.current
-      d.chain = init.saving.then((id) => id && Object.assign(d, { id, box: init.box })).catch(() => {})
+      d.chain = init.saving.then((id) => id && Object.assign(d, { id, box: init.box, shown: !d.shown || d.shown[1] === init.shownId ? [init.box, id] : d.shown })).catch(() => {})
     }
     body.current.innerHTML = init.html || ''
     draft.current.text = body.current.innerText
@@ -373,6 +388,7 @@ function Compose({ init, onClose, onFail }) {
     const d = draft.current
     clearTimeout(d.timer)
     d.over = true
+    unshow()
     d.chain.then(() => d.id && d.box.dropDraft(d.id)).catch(() => {})
     onClose()
   }
@@ -429,6 +445,7 @@ function Compose({ init, onClose, onFail }) {
     // A save still on its way lands first, so the copy it makes is the one
     // the sent message replaces (box.send waits for it, not the screen).
     const old = d.chain.then(() => (d.box === from ? d.id : null))
+    unshow()
     onClose()
     from.send({ to, cc, bcc, subject: f.subject, html: `<div>${html}</div>`, text, attachments: files, inReplyTo: f.inReplyTo, references: f.references, answers, threadId: f.threadId, replaces: old })
       .then(() => {
@@ -440,7 +457,7 @@ function Compose({ init, onClose, onFail }) {
         // The text is kept in Drafts, should Mail have been left meanwhile:
         // the copy the server stored, else a new save over the old draft.
         const kept = files.filter((a) => !a.uploading)
-        const saving = e.draft ? null : old.then((was) => from.saveDraft({ to: loose(f.to), cc: loose(f.cc), bcc: loose(f.bcc), subject: f.subject, html, text, attachments: kept, inReplyTo: f.inReplyTo, references: f.references }, was)).catch(() => null)
+        const saving = e.draft ? null : old.then((was) => from.saveDraft({ to: loose(f.to), cc: loose(f.cc), bcc: loose(f.bcc), subject: f.subject, html, text, attachments: kept, inReplyTo: f.inReplyTo, references: f.references, threadId: f.threadId }, { replaces: was }).saved).catch(() => null)
         onFail({ ...f, html, box: from, attachments: kept, draftId: e.draft || null, saving })
       })
   }
@@ -526,13 +543,19 @@ const shownFiles = (email) => (email.attachments || []).filter((a) => !(a.cid &&
 // draftFor starts a reply or a forward. A reply to a group's mail is sent as
 // the group; a forward from a group someone only views goes from their own
 // address. A reply to a message this mailbox sent goes to its recipients,
-// and the person is never one of the people a reply goes to.
-function draftFor(mode, email, box) {
+// and the person is never one of the people a reply goes to. A forward
+// quotes the last message and carries the files of the whole conversation
+// (thread), each once (the copy in Sent and the one received are one file):
+// the last message is often a reply without them.
+function draftFor(mode, email, box, thread = [email]) {
   const from = box.maySend() ? box.group?.id || '' : ''
   const mine = (a) => [box.address(), own.address()].some((m) => m && a.email?.toLowerCase() === m.toLowerCase())
   const re = (p, s = '') => (new RegExp('^' + p + ':', 'i').test(s) ? s : `${p}: ${s}`)
   const refs = [...(email.references || []), ...(email.messageId || [])]
-  if (mode === 'forward') return { ...blank(from), subject: re('Fwd', email.subject), html: quote(email), attachments: shownFiles(email), box }
+  if (mode === 'forward') {
+    const files = [...new Map(thread.flatMap(shownFiles).map((a) => [a.name + '|' + a.size + '|' + a.type, a])).values()]
+    return { ...blank(from), subject: re('Fwd', email.subject), html: quote(email), attachments: files, box }
+  }
   const sentByMe = (email.from || []).some(mine)
   const to = (sentByMe ? email.to || [] : email.replyTo?.length ? email.replyTo : email.from || []).filter((a) => !mine(a))
   const all = mode === 'all' ? [...(sentByMe ? [] : email.to || []), ...(email.cc || [])].filter((a) => !mine(a) && !to.find((r) => r.email === a.email)) : []
@@ -545,13 +568,16 @@ function resumeOf(d, box, thread) {
   const tp = d.textBody?.[0]
   const html = (part && d.bodyValues?.[part.partId]?.value) || escapeHtml((tp && d.bodyValues?.[tp.partId]?.value) || '').replace(/\n/g, '<br>')
   const answered = d.inReplyTo?.length && thread.find((e) => e.id !== d.id && e.messageId?.[0] === d.inReplyTo[0])
+  // A draft whose save is still on its way is continued from that save.
+  const local = isLocal(d.id)
   return {
     ...blank(box.group?.id || ''),
     to: addrList(d.to), cc: addrList(d.cc), bcc: addrList(d.bcc), subject: d.subject || '',
     html: inert(html),
     inReplyTo: d.inReplyTo, references: d.references, answers: answered?.id,
-    attachments: d.attachments || [], box, draftId: d.id,
-    threadId: d.threadId,
+    attachments: d.attachments || [], box,
+    ...(local ? { shownId: d.id, saving: box.pending(d.id) } : { draftId: d.id }),
+    threadId: isLocal(d.threadId) ? undefined : d.threadId,
   }
 }
 
@@ -868,7 +894,7 @@ export function Mail() {
               <IconButton icon={ArrowLeft} label="Back to list" class="only-narrow" onClick={() => setOpenId(null)} />
               {writer && <IconButton icon={Reply} label="Reply (r)" onClick={() => startCompose(draftFor('reply', last, box))} />}
               {writer && <IconButton icon={ReplyAll} label="Reply all" onClick={() => startCompose(draftFor('all', last, box))} />}
-              <IconButton icon={Forward} label="Forward" onClick={() => startCompose(draftFor('forward', last, box))} />
+              <IconButton icon={Forward} label="Forward" onClick={() => startCompose(draftFor('forward', last, box, said))} />
               {writer && <span class="sep" style={{ width: 1, height: 20, background: 'var(--line)', margin: '0 6px' }} />}
               {writer && <IconButton icon={Archive} label="Archive (e)" onClick={() => fileAway('archive', 'Archive')} />}
               {writer && <IconButton icon={Trash2} label={folder?.role === 'trash' ? 'Delete for ever' : 'Delete (#)'} onClick={remove} />}
@@ -896,7 +922,7 @@ export function Mail() {
               })}
               <div class="row" style={{ marginTop: 6 }}>
                 {writer && <Button icon={Reply} onClick={() => startCompose(draftFor('reply', last, box))}>{group ? 'Reply as ' + group.name : 'Reply'}</Button>}
-                <Button icon={Forward} onClick={() => startCompose(draftFor('forward', last, box))}>Forward</Button>
+                <Button icon={Forward} onClick={() => startCompose(draftFor('forward', last, box, said))}>Forward</Button>
               </div>
             </div>
           </>
@@ -916,4 +942,23 @@ export function Mail() {
       )}
     </div>
   )
+}
+
+// prewarm draws the mail screen and a message once, off the page and out
+// of sight, while the browser is idle, so the first real open (Mail from
+// Home, a search result) runs on compiled code and warm style caches: cold,
+// Enter on a mail result took 260 to 840 ms to the body on the demo, warm
+// about 50. Effects never run (the copy is gone before the next frame); the
+// layout effects that do find no conversation open, and the message is one
+// without files, so nothing is fetched or marked.
+export function prewarm() {
+  if (path.value.startsWith('/mail')) return
+  const off = document.createElement('div')
+  off.style.cssText = 'position:fixed;left:-20000px;top:0;width:1200px;height:800px;visibility:hidden;contain:strict'
+  document.body.append(off)
+  const e = Object.values(own.emails.value).find((x) => x.bodyValues && !x.hasAttachment && !isLocal(x.id))
+  render(<><Mail />{e && <Message email={e} open group={null} />}</>, off)
+  off.offsetHeight // style and layout now, not at the first real open
+  render(null, off)
+  off.remove()
 }
