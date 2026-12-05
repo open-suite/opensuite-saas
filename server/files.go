@@ -794,7 +794,8 @@ func (s *Server) handlePublicInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	root, at := s.publicNode(r.PathValue("token"), r.URL.Query().Get("at"))
 	if root == nil {
-		fail(w, 404, "This link is not available. It may have been switched off.")
+		// The page's title already says the link isn't available; this is why.
+		fail(w, 404, "It may have been switched off by the person who shared it.")
 		return
 	}
 	var orgName string
