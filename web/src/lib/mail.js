@@ -46,8 +46,10 @@ export const settled = (d) => !d || d.recipients.every((r) => r.state !== 'sendi
 // Recent undelivered messages the person has already been told about.
 const toldKey = () => 'os:undelivered:' + (boot.value?.mail?.address || '')
 
-// The groups whose mail this person can open, with their role in each.
-export const myGroups = computed(() => (boot.value?.groups || []).filter((g) => g.role))
+// The groups whose mail this person can open, with their role in each. A
+// role shown before the server has it (lib/groups.js) does not count yet:
+// the group's mailbox would refuse the person until then.
+export const myGroups = computed(() => (boot.value?.groups || []).filter((g) => g.role && !g.pending))
 
 // groupQuery is what every mail request adds to work in a group's mailbox.
 export const groupQuery = (group, sep = '?') => (group ? sep + 'group=' + encodeURIComponent(group.id) : '')

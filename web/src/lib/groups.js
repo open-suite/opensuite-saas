@@ -84,7 +84,9 @@ function withMember(g, id, role) {
   const name = (m) => peopleById.value[m.id]?.name || ''
   const members = g.members.filter((m) => m.id !== id)
   if (role) members.push({ id, role })
-  const mine = id === user.value?.id ? { role: role || undefined } : {}
+  // A role of one's own shown before the server has it is marked pending:
+  // the group's mailbox opens only once the server says so (lib/mail.js).
+  const mine = id === user.value?.id ? { role: role || undefined, pending: true } : {}
   return { ...g, ...mine, members: members.sort((a, b) => byName(name(a), name(b))) }
 }
 
