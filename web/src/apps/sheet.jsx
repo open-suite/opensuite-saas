@@ -11,7 +11,7 @@ import { post, refreshBoot } from '../lib/api.js'
 import { renameDoc, trashDoc } from '../lib/docs.js'
 import { toCsv } from '../lib/csv.js'
 import { cx, debounce, download } from '../lib/util.js'
-import { Avatar, Button, Empty, IconButton, Menu, Modal, Popover, Swatches, inkColors, markColors, keepFocus } from '../ui.jsx'
+import { Avatar, Button, Empty, IconButton, Menu, Popover, Swatches, inkColors, markColors, keepFocus } from '../ui.jsx'
 import { MenuBar } from '../menubar.jsx'
 import { ShareDialog } from './docs.jsx'
 import { Sheet, colName, prewarmSheets } from './sheet-core.js'
@@ -22,7 +22,7 @@ import { setFilter, removeFilter, dataBlock, pivotOn } from './sheet-meta.js'
 import { FilterMenu, ListMenu, SortDialog, ViewBar, newView, ValidationPanel, CondPanel, PivotCreate, PivotPanel, FindDialog, SizeDialog } from './sheet-panels.jsx'
 import { ChartLayer, ChartPanel, insertChart, readCharts, removeChart } from './charts.jsx'
 
-export { xlsxToSnapshot, csvToSnapshot } from './sheet-core.js'
+export { xlsxToSnapshot, csvToSnapshot, keepImported } from './sheet-core.js'
 
 export const prewarm = () => prewarmSheets(docs.value.filter((d) => d.kind === 'sheet' && !d.trashed).slice(0, 8).map((d) => d.id))
 
@@ -150,6 +150,8 @@ export default function SheetView({ id }) {
   const cellInput = useRef()
   const barInput = useRef()
   const titleInput = useRef()
+  const tabInput = useRef()
+  const tabDone = useRef(false)
   const ctl = useRef(null)
   // `tick` changes whenever the sheet does; see the same note in editor.jsx.
   const [tick, bump] = useState(0)
@@ -223,6 +225,14 @@ export default function SheetView({ id }) {
 
   const rename = useRef(debounce((d, title) => renameDoc(d, title), 500)).current
 
+  // A sheet's name is edited in its tab.
+  useLayoutEffect(() => {
+    if (renaming?.i === undefined) return
+    tabDone.current = false
+    tabInput.current?.focus()
+    tabInput.current?.select()
+  }, [renaming?.i])
+
   if (!doc) {
     return (
       <div class="page">
@@ -250,6 +260,7 @@ export default function SheetView({ id }) {
     try {
       const { exportXlsx: toXlsx } = await import('./sheet-xlsx.js')
       download(new Blob([await toXlsx(live.model)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${doc.title || 'Untitled'}.xlsx`)
+      if (readCharts(live).length) toast("Charts aren't included in Excel downloads.")
     } catch (e) {
       console.warn(e)
       toast("This spreadsheet couldn't be exported.", 'error')
@@ -269,6 +280,17 @@ export default function SheetView({ id }) {
     live.useSheet(index())
     live.act((m) => m.deleteSheet(i))
     live.useSheet(index())
+  }
+  // keep: Enter or leaving the field keeps the name; Escape drops it. Runs
+  // once per edit, since moving focus away blurs the field again.
+  const renameSheet = (keep) => {
+    const r = renaming
+    if (!r || tabDone.current) return
+    tabDone.current = true
+    setRenaming(null)
+    const name = r.name.trim()
+    if (keep && name && name !== live.sheets[r.i]?.name) live.act((m) => m.renameSheet(r.i, name))
+    focusGrid()
   }
 
   const canEdit = doc.role === 'owner' || doc.role === 'edit'
@@ -397,14 +419,24 @@ export default function SheetView({ id }) {
             {live && floating?.kind === 'list' && live.canEdit && <ListMenu s={live} rect={floating.rect} onClose={() => { setFloating(null); focusGrid() }} />}
           </div>
           <div class="sheet-tabs">
-            {sheets.map((sh, i) => sh.state === 'visible' && (
-              <Menu key={sh.sheet_id} align="up" trigger={
-                <button class={cx('sheet-tab', live.sheet === i && 'on')} onClick={(e) => { if (live.sheet !== i) { e.stopPropagation(); live.useSheet(i) } }}>{sh.name}</button>
+            {sheets.map((sh, i) => sh.state === 'visible' && (renaming?.i === i ? (
+              <input key={sh.sheet_id} class="sheet-tab sheet-tab-name" aria-label="Sheet name" ref={tabInput} value={renaming.name}
+                size={Math.max(4, renaming.name.length)}
+                onInput={(e) => setRenaming({ i, name: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') { e.preventDefault(); renameSheet(true) }
+                  else if (e.key === 'Escape') { e.preventDefault(); renameSheet(false) }
+                }}
+                onBlur={() => renameSheet(true)} />
+            ) : (
+              <Menu key={sh.sheet_id} align="up" fixed trigger={
+                <button class={cx('sheet-tab', live.sheet === i && 'on')} onClick={(e) => { if (live.sheet !== i) { e.stopPropagation(); live.useSheet(i) } }}
+                  onDblClick={() => live.canEdit && setRenaming({ i, name: sh.name })}>{sh.name}</button>
               } items={[
                 { label: 'Rename', icon: Pencil, onSelect: () => setRenaming({ i, name: sh.name }) },
                 { label: 'Delete sheet', icon: Trash2, danger: true, disabled: shown.length < 2, onSelect: () => dropSheet(i) },
               ]} />
-            ))}
+            )))}
             {live?.canEdit && <IconButton icon={Plus} label="Add sheet" onClick={addSheet} />}
           </div>
           {past && <PastGrid id={id} me={me} title={doc.title} state={past.state} />}
@@ -416,11 +448,6 @@ export default function SheetView({ id }) {
       {live && (dialog === 'find' || dialog === 'replace') && <FindDialog s={live} replace={dialog === 'replace'} onClose={() => { setDialog(null); focusGrid() }} />}
       {live && dialog === 'pivot' && <PivotCreate s={live} onClose={() => setDialog(null)} onMade={(made) => { live.useSheet(made.sheet); setPanel('pivot') }} />}
       {live && (dialog === 'colsize' || dialog === 'rowsize') && <SizeDialog s={live} kind={dialog === 'colsize' ? 'col' : 'row'} onClose={() => { setDialog(null); focusGrid() }} />}
-      {renaming && (
-        <Modal title="Rename sheet" onClose={() => setRenaming(null)} footer={<><Button onClick={() => setRenaming(null)}>Cancel</Button><Button kind="primary" onClick={() => { live.act((m) => m.renameSheet(renaming.i, renaming.name.trim())); setRenaming(null) }}>Rename</Button></>}>
-          <input class="input" autofocus value={renaming.name} onInput={(e) => setRenaming({ ...renaming, name: e.target.value })} onFocus={(e) => e.target.select()} />
-        </Modal>
-      )}
     </div>
   )
 }

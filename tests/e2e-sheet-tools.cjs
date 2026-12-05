@@ -3,8 +3,10 @@
 // search, freezing, sorting (one Undo), a shared filter, a filter view only
 // its opener sees, data validation, checkboxes, conditional formatting,
 // fonts and wrapping, a pivot table that follows its data, find and replace,
-// and an Excel download that keeps the filter and validation. Fails on any
-// console error or failed request.
+// an Excel download that keeps the filter and validation, and typing a
+// table (the sheet tab's menu, Enter after Tab, paste into a taller
+// selection, fill down, £ amounts). Fails on any console error or failed
+// request.
 //
 //   OS_BASE=... OS_E2E_USER=ada OS_E2E_PASS=... node tests/e2e-sheet-tools.cjs
 //
@@ -225,6 +227,56 @@ async function selectRange(page, a, b) {
     for (const part of ['<autoFilter ', '<dataValidation ', '<pane ', 'hidden="1"']) if (!xml.includes(part)) throw new Error('the Excel file lacks ' + part)
     if (Object.keys(zip.files).some((f) => /sheet[4-9]\.xml$/.test(f))) throw new Error('hidden helper sheets went into the Excel file')
     ok('Excel: the download keeps frozen rows, the filter and its hidden rows, and the validation')
+
+    // Typing a table on a new sheet: its tab's menu, Enter after Tab, a
+    // pasted row filling a taller selection, fill down, and a pound amount.
+    await A.click('[aria-label="Add sheet"]')
+    await A.click('.sheet-tab.on')
+    await A.waitForSelector('.menu-fixed .menu-item:has-text("Rename")')
+    const covered = await A.evaluate(() => {
+      const b = [...document.querySelectorAll('.menu-fixed .menu-item')].find((e) => e.textContent.includes('Rename')).getBoundingClientRect()
+      return !document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest('.menu-fixed')
+    })
+    if (covered) throw new Error('the sheet tab menu is hidden')
+    await A.click('.menu-fixed .menu-item:has-text("Rename")')
+    await A.waitForSelector('.sheet-tab-name:focus')
+    await A.keyboard.type('Tips')
+    await A.keyboard.press('Enter')
+    await until(B, () => window.__sheet.sheets.some((sh) => sh.name === 'Tips'))
+    const tips = await A.evaluate(() => window.__sheet.sheet)
+    await A.click('.grid-scroll', { position: cell(1, 1) })
+    for (const [text, key] of [['Name', 'Tab'], ['Tips', 'Enter'], ['Ivan', 'Tab'], ['42', 'Enter'], ['Jo', 'Tab'], ['38', 'Enter'], ['Kim', 'Tab'], ['51', 'Enter']]) {
+      await A.keyboard.type(text)
+      await A.keyboard.press(key)
+    }
+    if ((await A.textContent('.formula-bar .ref')) !== 'A5') throw new Error('Enter after Tab did not go back to column A: ' + (await A.textContent('.formula-bar .ref')))
+    await A.click('.grid-scroll', { position: cell(3, 2) })
+    await A.keyboard.type('=B2*2')
+    await A.keyboard.press('Enter')
+    await A.click('.grid-scroll', { position: cell(3, 2) })
+    await A.keyboard.press(`${mod}+c`)
+    await selectRange(A, [3, 3], [3, 4])
+    await A.keyboard.press(`${mod}+v`)
+    await until(A, (s) => window.__sheet.model.getCellContent(s, 4, 3) === '=B4*2', tips)
+    await A.keyboard.press(`${mod}+z`)
+    await until(A, (s) => window.__sheet.model.getCellContent(s, 3, 3) === '' && window.__sheet.model.getCellContent(s, 4, 3) === '', tips)
+    await selectRange(A, [3, 2], [3, 4])
+    await A.keyboard.press(`${mod}+d`)
+    await until(B, (s) => window.__sheet.model.getCellContent(s, 4, 3) === '=B4*2' && window.__sheet.model.getFormattedCellValue(s, 4, 3) === '102', tips)
+    await A.click('.grid-scroll', { position: cell(2, 6) })
+    await A.keyboard.press('F2')
+    await A.waitForSelector('.cell-editor:focus')
+    await A.keyboard.insertText('£12.50')
+    await A.keyboard.press('Enter')
+    await until(B, (s) => window.__sheet.model.getCellContent(s, 6, 2) === '12.5' && window.__sheet.model.getFormattedCellValue(s, 6, 2) === '£12.50', tips)
+    ok('typing a table: the tab menu renames, Enter goes back to the first column, a row pastes into a taller selection (one Undo), fill down, £ amounts')
+
+    // With one menu open, clicking another opens it.
+    await A.click('.mb-btn:text-is("File")')
+    await A.click('.mb-btn:text-is("Edit")')
+    await A.waitForSelector('.menubar .mb-drop .mb-label:text-is("Fill down")', { timeout: 3000 })
+    await A.keyboard.press('Escape')
+    ok('menus: clicking another menu while one is open shows it')
 
     if (problems.length) throw new Error('problems during the run:\n' + problems.join('\n'))
     console.log('all good')

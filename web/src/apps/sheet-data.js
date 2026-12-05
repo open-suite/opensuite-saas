@@ -62,13 +62,20 @@ export function addSheet(m, name) {
 
 // extent is where a sheet's data ends. The engine lists rows one column at a
 // time, so rows are found in the columns the search text reads (sheetText),
-// and each is then followed to its last cell.
+// and each is then followed to its last cell. Cleared cells stay listed as
+// rows with data, so a row counts only if it has a cell that is not empty.
 export function extent(m, s) {
   const rows = new Set()
   for (let c = 1; c <= 60; c++) for (const r of m.getRowsWithData(s, c)) rows.add(r)
+  let last = 0
   let cols = 0
-  for (const r of rows) cols = Math.max(cols, m.getLastNonEmptyInRowBeforeColumn(s, r, 16385) ?? 0)
-  return { rows: rows.size ? Math.max(...rows) : 0, cols }
+  for (const r of rows) {
+    const c = m.getLastNonEmptyInRowBeforeColumn(s, r, 16385) ?? 0
+    if (!c) continue
+    last = Math.max(last, r)
+    cols = Math.max(cols, c)
+  }
+  return { rows: last, cols }
 }
 
 // values is a block of cells as shown, row by row.

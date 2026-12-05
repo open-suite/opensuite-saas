@@ -165,16 +165,10 @@ function parseArea(m, sheet, text) {
 
 const fromCfOp = Object.fromEntries(Object.entries(cfOps).map(([k, v]) => [v, k]))
 
-// importFilters reads filters and data validation from an Excel file into a
-// workbook just made from it (Model.fromXlsx).
-export async function importExtras(m, bytes) {
+// importExtras reads filters and data validation from an Excel file (its
+// opened zip) into a workbook just made from it (Model.fromXlsx).
+async function importExtras(m, zip) {
   adoptEngineCf(m)
-  let zip
-  try {
-    zip = await JSZip.loadAsync(bytes)
-  } catch {
-    return
-  }
   const files = await sheetFiles(zip)
   const props = m.getWorksheetsProperties()
   for (const [name, path] of files) {
@@ -240,17 +234,34 @@ export async function importExtras(m, bytes) {
   }
 }
 
+// The styles part is optional in a workbook (Excel opens files without one,
+// and some exporters write them so) but the engine will not read a file
+// that lacks it, so such a file is given the plain one the engine writes.
+const PLAIN_STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="12"/><name val="Inter"/><family val="2"/><scheme val="minor"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf borderId="0" fillId="0" fontId="0" numFmtId="0"/></cellStyleXfs><cellXfs count="1"><xf xfId="0" borderId="0" fillId="0" fontId="0" numFmtId="0"/></cellXfs><cellStyles count="1"><cellStyle xfId="0" name="normal" builtinId="0"/></cellStyles><dxfs count="0"/></styleSheet>'
+
 // importXlsx converts an Excel file to the engine's own format, with its
-// filters and data validation.
+// filters and data validation. A file it cannot read fails with a plain
+// message, never the engine's own.
 export async function importXlsx(bytes, name, tz) {
   let m
+  let zip
   try {
-    m = Model.fromXlsx(bytes, name, 'en', tz || 'UTC', 'en')
-  } catch {
-    m = Model.fromXlsx(bytes, name, 'en', 'UTC', 'en')
+    zip = await JSZip.loadAsync(bytes)
+    if (!zip.file('xl/styles.xml')) {
+      zip.file('xl/styles.xml', PLAIN_STYLES)
+      bytes = await zip.generateAsync({ type: 'uint8array' })
+    }
+    try {
+      m = Model.fromXlsx(bytes, name, 'en', tz || 'UTC', 'en')
+    } catch {
+      m = Model.fromXlsx(bytes, name, 'en', 'UTC', 'en')
+    }
+  } catch (e) {
+    console.warn('xlsx import:', e)
+    throw new Error("This spreadsheet couldn't be opened. It may be damaged or not an Excel file.")
   }
   try {
-    await importExtras(m, bytes)
+    await importExtras(m, zip)
     return m.toBytes()
   } finally {
     m.free()

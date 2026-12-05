@@ -42,6 +42,7 @@ export async function importBlob(file, folder = '', html = null) {
         ? await sheet.csvToSnapshot(await file.text(), title)
         : await sheet.xlsxToSnapshot(new Uint8Array(await file.arrayBuffer()), title)
       const { doc } = createDoc('sheet', { title, folder, snapshot: await toBase64(new Blob([snap])) })
+      sheet.keepImported(doc.id, snap)
       navigate(docPath(doc))
     } else {
       html ??= await (await convert(ext === 'markdown' ? 'md' : ext, 'html', file)).text()

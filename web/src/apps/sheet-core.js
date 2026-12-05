@@ -12,8 +12,9 @@ import { DocSocket, fetchState } from '../lib/sync.js'
 import { whenCreated } from '../lib/docs.js'
 import { kvGet, kvSet, kvDel } from '../lib/idb.js'
 import { csvSnapshot } from '../lib/csv.js'
-import { colorFor, debounce } from '../lib/util.js'
+import { colorFor, debounce, idle } from '../lib/util.js'
 import { blank, applyDiff, loadModel, colName, sheetText, timezone } from './sheet-data.js'
+import { typedCurrency } from './sheet-format.js'
 import { readMeta, refreshPivots, hiddenRows, filterOf, validationAt, listItems, valid, describeRule, clipped, setWrapping as wrapMode, cfFor, cfLook, cellValue } from './sheet-meta.js'
 
 export { colName }
@@ -48,17 +49,25 @@ function keepWarm(id, copy) {
   if (warm.size > 16) warm.delete(warm.keys().next().value)
 }
 
+// keepImported holds a workbook just made from a file as the new sheet's
+// copy, so it opens with its contents instead of waiting for the server to
+// send back what this device has just sent it.
+export function keepImported(id, bytes) {
+  keepWarm(id, { seq: 0, bytes })
+}
+
 async function deviceCopy(id) {
   const [copy, pending] = await Promise.all([kvGet('sheet:' + id), kvGet(PENDING + id)])
   return pending?.length ? { seq: 0, bytes: null, ...copy, pending } : copy
 }
 
 // prewarmSheets runs while idle: device copies are read into memory, and a
-// spreadsheet this device has never held is fetched and stored first.
+// spreadsheet this device has never held is fetched and stored first. The
+// engine rehearses its edits before (they need no network) and an Excel
+// round trip after.
 export async function prewarmSheets(ids) {
-  // Build and discard one workbook so the first real one runs on warm code.
   await engine()
-  blank().free()
+  await rehearse()
   for (const id of ids) {
     if (warm.has(id)) continue
     try {
@@ -75,6 +84,51 @@ export async function prewarmSheets(ids) {
       }
       if (!warm.has(id)) keepWarm(id, copy)
     } catch {}
+  }
+  await rehearseXlsx()
+}
+
+// rehearse runs the everyday edits once on a throwaway workbook. The browser
+// compiles the engine's code the first time it runs, so without this the
+// first edit, fill, paste or Undo after opening a sheet waited 150-670 ms
+// for it. One step per idle moment, so the rehearsal never holds up a click.
+async function rehearse() {
+  const m = blank()
+  const a = { sheet: 0, row: 1, column: 1, width: 2, height: 1 }
+  const steps = [
+    () => { m.setUserInput(0, 1, 1, '1'); m.setUserInput(0, 1, 2, '=A1*2'); m.updateRangeStyle(a, 'font.b', 'true') },
+    () => { m.autoFillRows(a, 4); m.autoFillColumns({ ...a, width: 1, height: 4 }, 3) },
+    () => { m.setSelectedCell(1, 1); m.setSelectedRange(1, 1, 2, 2); const c = m.copyToClipboard(); m.setSelectedCell(6, 1); m.pasteFromClipboard(0, c.range, c.data, false) },
+    () => { m.setSelectedCell(9, 1); m.pasteCsvText({ ...a, row: 9 }, 'x,2\ny,3'); m.rangeClearContents(0, 9, 1, 9, 2) },
+    () => { m.undo(); m.redo() },
+    () => { const other = blank(); applyDiff(other, m.flushSendQueue()); other.toBytes(); other.free() },
+  ]
+  try {
+    for (const step of steps) {
+      await new Promise((go) => idle(go))
+      step()
+    }
+  } catch (e) {
+    console.warn('sheet: rehearsal', e)
+  } finally {
+    m.free()
+  }
+}
+
+// rehearseXlsx does an Excel round trip of an empty workbook, which loads the
+// reader and writer (and their zip library) and compiles the engine's own
+// Excel code; the first import otherwise took 830-900 ms, the first
+// download up to 490.
+async function rehearseXlsx() {
+  const { exportXlsx, importXlsx } = await import('./sheet-xlsx.js')
+  await new Promise((go) => idle(go))
+  const m = blank()
+  try {
+    await importXlsx(await exportXlsx(m), 'Workbook', timezone)
+  } catch (e) {
+    console.warn('sheet: rehearsal', e)
+  } finally {
+    m.free()
   }
 }
 
@@ -113,6 +167,20 @@ function wrapLines(ctx, text, width) {
   return out
 }
 
+// fitNumber rounds a number shown in the General format to the decimals the
+// column has room for, as Excel does (95.571428571 shows as 95.57142857 in
+// a default-width column).
+function fitNumber(ctx, text, room) {
+  const m = /^-?\d+\.(\d+)$/.exec(text)
+  if (!m) return text
+  let out = text
+  for (let n = m[1].length - 1; n >= 0; n--) {
+    out = String(Number(Number(text).toFixed(n)))
+    if (ctx.measureText(out).width <= room) break
+  }
+  return out
+}
+
 // Uploaded workbooks and .csv files are converted to the engine's own format.
 export async function xlsxToSnapshot(bytes, name) {
   await engine()
@@ -141,10 +209,12 @@ export class Sheet {
     this.rev = 0 // goes up whenever the workbook's content may have changed
     this.sel = { row: 1, col: 1, r1: 1, c1: 1, r2: 1, c2: 1 }
     this.draft = null // text being typed, or null when not editing
+    this.tabFrom = null // the column a run of Tabs started in (moveOn)
     this.base = null // snapshot bytes the log builds on
     this.log = [] // confirmed diffs, server order
     this.mine = [] // our diffs not yet confirmed, send order
-    this.cells = new Map()
+    this.cells = new Map() // cell looks on the open sheet (cell())
+    this.kept = new Map() // sheet -> { rev, cells } of the sheets left (useSheet)
     this.peers = new Map()
     this.offline = false
     this.canEdit = true
@@ -157,6 +227,7 @@ export class Sheet {
     this.redos = []
     this.view = null // id of the filter view open on this screen only
     this.painter = null // styles picked up by Paint format, until used
+    this.filling = null // { r2, c2 } the fill handle is being dragged to
     this.cf = { rules: [], stats: new Map() } // conditional formatting on the open sheet
     this.sheetRules = []
     this.confirmed = { seq: 0, bytes: null } // the device copy's confirmed half
@@ -562,20 +633,35 @@ export class Sheet {
       bold: !!f.b, italic: !!f.i, under: !!f.u, strike: !!f.strike,
       px: Math.round((f.sz || 12) * 1.0834),
       family: fontCss(f.name, f.scheme),
-      color: f.color ? m.resolveColor(f.color) : '',
-      fill: look?.fill || (st.fill?.color ? m.resolveColor(st.fill.color) : ''),
+      color: f.color ? this.color(f.color) : '',
+      fill: look?.fill || (st.fill?.color ? this.color(st.fill.color) : ''),
       align: align === 'center' || align === 'right' ? align : 'left',
       valign: st.alignment?.vertical || 'bottom',
       wrap: !!st.alignment?.wrap_text,
       clip: this.hasClips && clipped(m, this.sheet, row, col, this, this.rev),
       border: st.border && (st.border.left || st.border.right || st.border.top || st.border.bottom) ? st.border : null,
       error: type === 16,
+      general: type === 1 && (!st.num_fmt || st.num_fmt === 'general'),
       check: rule?.type === 'checkbox' ? /^true$/i.test(text) : null,
       list: rule && (rule.type === 'list' || rule.type === 'range'),
       invalid: rule && text && !this.ruleOk(rule, text),
     }
     this.cells.set(key, c)
     return c
+  }
+
+  // color is a workbook colour as CSS. A sheet's cells share a handful, and
+  // asking the engine once per cell cost more than drawing the cell. A
+  // colour may name the workbook's theme, so the answers last one revision.
+  color(c) {
+    if (this.colorsRev !== this.rev) {
+      this.colors = new Map()
+      this.colorsRev = this.rev
+    }
+    const key = JSON.stringify(c)
+    let css = this.colors.get(key)
+    if (css === undefined) this.colors.set(key, (css = this.model.resolveColor(c)))
+    return css
   }
 
   ruleOk(rule, text) {
@@ -937,11 +1023,40 @@ export class Sheet {
       ctx.strokeRect(px0, py0, X(pb.c2) - px0, Y(pb.r2) - py0)
       ctx.setLineDash([])
     }
+    if (this.filling) {
+      const fx0 = this.colLeft(c1)
+      const fy0 = this.rowTop(r1)
+      ctx.setLineDash([4, 3])
+      ctx.strokeStyle = T.accent
+      ctx.lineWidth = 1.5
+      ctx.strokeRect(fx0, fy0, X(this.filling.c2) - fx0, Y(this.filling.r2) - fy0)
+      ctx.setLineDash([])
+    }
     const a = this.rect(row, col)
     ctx.strokeStyle = T.accent
     ctx.lineWidth = 2
     ctx.strokeRect(a.x, a.y, a.w - 1, a.h - 1)
+    // The fill handle, at the selection's bottom-right corner.
+    const hc = this.handle()
+    if (hc) {
+      ctx.fillStyle = T.bg
+      ctx.fillRect(hc.x - 4, hc.y - 4, 8, 8)
+      ctx.fillStyle = T.accent
+      ctx.fillRect(hc.x - 3, hc.y - 3, 6, 6)
+    }
     ctx.restore()
+  }
+
+  // Where the fill handle is on screen, or null when there is none.
+  handle() {
+    const { r2, c2 } = this.sel
+    if (!this.canEdit || r2 >= MAXR || c2 >= MAXC || r2 > this.R || c2 > this.C) return null
+    return { x: Math.round(this.colLeft(c2 + 1)) - 1, y: Math.round(this.rowTop(r2 + 1)) - 1 }
+  }
+
+  onHandle(h) {
+    const hc = !h.head && this.handle()
+    return !!hc && Math.abs(h.x - hc.x) <= 5 && Math.abs(h.y - hc.y) <= 5
   }
 
   paintText(ctx, cell, b, r, c, g, cb) {
@@ -951,6 +1066,11 @@ export class Sheet {
     const lh = Math.round(cell.px * 1.3)
     let lines = [cell.text]
     if (cell.wrap) lines = wrapLines(ctx, cell.text, Math.max(10, b.w - 10))
+    else if (cell.general) {
+      const room = b.w - 10
+      if (cell.fit?.room !== room) cell.fit = { room, text: ctx.measureText(cell.text).width > room ? fitNumber(ctx, cell.text, room) : cell.text }
+      lines = [cell.fit.text]
+    }
     const widths = lines.map((l) => ctx.measureText(l).width)
     const tw = Math.max(...widths)
     // Long text runs over empty neighbours to its right, unless it wraps or
@@ -1052,7 +1172,7 @@ export class Sheet {
   strokeBorder(ctx, border, b) {
     const side = (item, x0, y0, x1, y1) => {
       if (!item) return
-      ctx.strokeStyle = (item.color && this.model.resolveColor(item.color)) || this.theme.ink
+      ctx.strokeStyle = (item.color && this.color(item.color)) || this.theme.ink
       ctx.lineWidth = item.style === 'thick' ? 3 : item.style === 'medium' ? 2 : 1
       ctx.beginPath()
       ctx.moveTo(x0, y0)
@@ -1080,6 +1200,7 @@ export class Sheet {
   }
 
   select(row, col, extend = false) {
+    this.tabFrom = null
     row = Math.max(1, Math.min(MAXR, row))
     col = Math.max(1, Math.min(MAXC, col))
     if (extend) {
@@ -1129,14 +1250,27 @@ export class Sheet {
     }
     this.draft = null
     if (text !== this.content()) {
+      const money = typedCurrency(text)
       this.act((m) => {
-        m.setUserInput(this.sheet, this.sel.row, this.sel.col, text)
+        m.setUserInput(this.sheet, this.sel.row, this.sel.col, money ? money.value : text)
+        if (money) m.updateRangeStyle({ sheet: this.sheet, row: this.sel.row, column: this.sel.col, width: 1, height: 1 }, 'num_fmt', money.format)
         if (this.cell(this.sel.row, this.sel.col).wrap) this.fitRowsIn(m, this.sel.row, this.sel.row, true)
       })
     }
-    if (dRow || dCol) this.select(this.sel.row + dRow, this.sel.col + dCol)
+    if (dRow || dCol) this.moveOn(this.sel.row + dRow, dCol)
     else this.onChange()
     this.wrap?.focus()
+  }
+
+  // moveOn goes on after Enter (to row) or Tab (dCol across). As in Excel,
+  // Enter after a run of Tabs goes back to the column the run started in,
+  // so a table can be typed row by row.
+  moveOn(row, dCol) {
+    const from = this.tabFrom ?? this.sel.col
+    if (dCol) {
+      this.select(row, this.sel.col + dCol)
+      this.tabFrom = from
+    } else this.select(row, from)
   }
 
   cancel() {
@@ -1378,10 +1512,61 @@ export class Sheet {
     if (!this.model || !this.canEdit) return
     this.pushSelection()
     const clip = this.clip
-    if (clip && clip.csv === text) {
-      this.act((m) => m.pasteFromClipboard(clip.sheet, clip.range, clip.data, clip.cut))
-      if (clip.cut) this.clip = null
-    } else if (text) this.act((m) => m.pasteCsvText(this.area(), text))
+    if (clip && clip.csv === text) this.pasteClip(clip)
+    else if (text) this.act((m) => m.pasteCsvText(this.area(), text))
+  }
+
+  // pasteClip pastes our own copy, which keeps formulas and formatting. As in
+  // Excel, a selection that is a whole number of copies of the block is
+  // filled with it (one copied row into ten selected rows), as one action.
+  pasteClip(clip) {
+    const [a, b, c, d] = clip.range
+    const h = c - a + 1
+    const w = d - b + 1
+    const { r1, c1, r2, c2 } = this.sel
+    const ny = (r2 - r1 + 1) % h === 0 ? (r2 - r1 + 1) / h : 1
+    const nx = (c2 - c1 + 1) % w === 0 ? (c2 - c1 + 1) / w : 1
+    const tile = !clip.cut && ny * nx > 1 && ny * nx <= 10000 && r2 < MAXR && c2 < MAXC
+    this.act((m) => {
+      for (let y = 0; y < (tile ? ny : 1); y++) {
+        for (let x = 0; x < (tile ? nx : 1); x++) {
+          m.setSelectedCell(r1 + y * h, c1 + x * w)
+          m.pasteFromClipboard(clip.sheet, clip.range, clip.data, clip.cut)
+        }
+      }
+    })
+    this.pushSelection()
+    if (clip.cut) this.clip = null
+  }
+
+  // fill copies the selection's first row down through it (Fill down), or
+  // its first column across (Fill right), formulas moving with each cell. A
+  // single row or column takes the one above or to the left, as in Excel.
+  fill(down) {
+    let { r1, c1, r2, c2 } = this.styledArea()
+    if (down ? r1 === r2 && r1 === 1 : c1 === c2 && c1 === 1) return
+    if (down) {
+      if (r1 === r2) r1--
+      this.act((m) => m.autoFillRows({ sheet: this.sheet, row: r1, column: c1, width: c2 - c1 + 1, height: 1 }, r2))
+    } else {
+      if (c1 === c2) c1--
+      this.act((m) => m.autoFillColumns({ sheet: this.sheet, row: r1, column: c1, width: 1, height: r2 - r1 + 1 }, c2))
+    }
+  }
+
+  // fillTo is what dragging the fill handle does: the selection is carried
+  // on to the given row (down) or column (right), continuing a series where
+  // it has one (1, 2 gives 3, 4, …), and the selection grows to cover it.
+  fillTo(row, col) {
+    const { r1, c1, r2, c2 } = this.sel
+    const area = { sheet: this.sheet, row: r1, column: c1, width: c2 - c1 + 1, height: r2 - r1 + 1 }
+    if (row > r2) this.act((m) => m.autoFillRows(area, row))
+    else if (col > c2) this.act((m) => m.autoFillColumns(area, col))
+    else return
+    this.sel = { ...this.sel, r2: Math.max(r2, row), c2: Math.max(c2, col) }
+    this.pushSelection()
+    this.draw()
+    this.onChange()
   }
 
   undo() {
@@ -1406,12 +1591,16 @@ export class Sheet {
 
   useSheet(i) {
     if (this.draft !== null) this.commit()
+    // Each sheet's cell looks are kept while the workbook stays the same, so
+    // going back to a sheet draws it from memory.
+    this.kept.set(this.sheet, { rev: this.rev, cells: this.cells })
     this.sheet = i
     this.sheetId = this.sheets[i]?.sheet_id ?? null
     this.model.setSelectedSheet(i)
     this.R = 0
     this.C = 0
-    this.cells.clear()
+    const kept = this.kept.get(i)
+    this.cells = kept?.rev === this.rev ? kept.cells : new Map()
     this.measure()
     this.scroll.scrollLeft = 0
     this.scroll.scrollTop = 0
@@ -1495,6 +1684,12 @@ export class Sheet {
     if (this.draft !== null) this.commit()
     e.preventDefault()
     this.wrap.focus()
+    this.tabFrom = null
+    if (this.onHandle(h)) {
+      this.drag = { fill: true }
+      this.scroll.setPointerCapture(e.pointerId)
+      return
+    }
     const w = this.widget(h)
     if (w) {
       this.select(h.row, h.col)
@@ -1530,10 +1725,20 @@ export class Sheet {
     const d = this.drag
     if (!d) {
       const edge = this.edge(h)
-      this.scroll.style.cursor = edge ? (edge.col ? 'col-resize' : 'row-resize') : h.head ? 'default' : this.widget(h) ? 'pointer' : this.painter ? 'copy' : 'cell'
+      this.scroll.style.cursor = edge ? (edge.col ? 'col-resize' : 'row-resize') : h.head ? 'default' : this.onHandle(h) ? 'crosshair' : this.widget(h) ? 'pointer' : this.painter ? 'copy' : 'cell'
       return
     }
-    if (d.resize) {
+    if (d.fill) {
+      // Down or across, whichever way the pointer has gone further.
+      const { r2, c2 } = this.sel
+      const down = h.row - r2
+      const right = h.col - c2
+      const to = down > 0 && down >= right ? { r2: h.row, c2 } : right > 0 ? { r2, c2: h.col } : null
+      if (to?.r2 !== this.filling?.r2 || to?.c2 !== this.filling?.c2) {
+        this.filling = to
+        this.draw()
+      }
+    } else if (d.resize) {
       this.guide = d.resize.col ? { x: Math.max(this.colLeft(d.resize.col) + 12, h.x) } : { y: Math.max(this.rowTop(d.resize.row) + 8, h.y) }
       this.draw()
     } else if (d.cells) {
@@ -1556,7 +1761,12 @@ export class Sheet {
     try {
       this.scroll.releasePointerCapture(e.pointerId)
     } catch {}
-    if (d.resize && this.guide) {
+    if (d.fill) {
+      const to = this.filling
+      this.filling = null
+      if (to) this.fillTo(to.r2, to.c2)
+      else this.draw()
+    } else if (d.resize && this.guide) {
       const g = this.guide
       this.guide = null
       if (d.resize.col) {
@@ -1647,6 +1857,8 @@ export class Sheet {
       else if (key === 'r' && e.shiftKey) { e.preventDefault(); this.setStyle('alignment.horizontal', 'right') }
       else if (k === '\\') { e.preventDefault(); this.clearFormatting() }
       else if (key === 'a') { e.preventDefault(); this.selectAll() }
+      else if (key === 'd' && !e.shiftKey) { e.preventDefault(); if (this.canEdit) this.fill(true) }
+      else if (key === 'r' && !e.shiftKey) { e.preventDefault(); if (this.canEdit) this.fill(false) }
       else if (k.startsWith('Arrow')) {
         e.preventDefault()
         try {
@@ -1665,8 +1877,8 @@ export class Sheet {
       case 'PageDown': return move(Math.max(1, Math.floor((this.scroll.clientHeight - HH) / 25) - 1), 0)
       case 'PageUp': return move(-Math.max(1, Math.floor((this.scroll.clientHeight - HH) / 25) - 1), 0)
       case 'Home': e.preventDefault(); return this.select(row, 1)
-      case 'Tab': e.preventDefault(); return this.select(row, col + (e.shiftKey ? -1 : 1))
-      case 'Enter': e.preventDefault(); return this.select(skip(row, e.shiftKey ? -1 : 1), col)
+      case 'Tab': e.preventDefault(); return this.moveOn(row, e.shiftKey ? -1 : 1)
+      case 'Enter': e.preventDefault(); return this.moveOn(skip(row, e.shiftKey ? -1 : 1), 0)
       case 'F2': e.preventDefault(); return this.startEdit()
       case 'Delete':
       case 'Backspace': e.preventDefault(); return this.clear()
@@ -1703,11 +1915,8 @@ export class Sheet {
     const text = e.clipboardData.getData('text/plain')
     const clip = this.clip
     this.pushSelection()
-    if (clip && clip.csv === text) {
-      // Our own copy: keep formulas and formatting.
-      this.act((m) => m.pasteFromClipboard(clip.sheet, clip.range, clip.data, clip.cut))
-      if (clip.cut) this.clip = null
-    } else if (text) {
+    if (clip && clip.csv === text) this.pasteClip(clip)
+    else if (text) {
       this.act((m) => m.pasteCsvText(this.area(), text))
     }
   }
