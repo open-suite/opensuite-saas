@@ -46,7 +46,7 @@ addProvider({
 // --- documents and spreadsheets ---------------------------------------------------
 
 const docKind = (d) => docKinds[d.kind]?.name || 'Document'
-const docIcon = (d) => ({ sheet: Table2, slides: Presentation })[d.kind] || FileText
+export const docIcon = (d) => ({ sheet: Table2, slides: Presentation })[d.kind] || FileText
 
 function docSub(d) {
   const owner = d.owner === user.value?.id ? 'You' : peopleById.value[d.owner]?.name
