@@ -189,13 +189,15 @@ function readTime(prop) {
 
 const person = (prop) => ({ name: prop.params.CN || '', email: mailOf(prop.value), status: (prop.params.PARTSTAT || 'NEEDS-ACTION').toLowerCase() })
 
-// parseICS reads the first event of a calendar message.
+// parseICS reads the first event of a calendar message: the series, or the
+// single occurrence a message about one occurrence carries.
 export function parseICS(text) {
   const lines = text.replace(/\r?\n[ \t]/g, '').split(/\r?\n/)
   const out = { method: '', attendees: [] }
   let depth = null
   let done = false
-  const props = {}
+  let props = {}
+  let occurrence = null
   for (const raw of lines) {
     if (!raw) continue
     const p = parseLine(raw)
@@ -208,13 +210,17 @@ export function parseICS(text) {
         // Prefer the series over a single changed occurrence.
         done = !props['RECURRENCE-ID']
         depth = null
-        if (!done) for (const k of Object.keys(props)) delete props[k]
+        if (!done) {
+          occurrence ||= props
+          props = {}
+        }
       } else if (depth === 'inner') depth = 'event'
     } else if (depth === 'event') {
       if (p.name === 'ATTENDEE') (props.ATTENDEE ||= []).push(p)
       else props[p.name] = p
     }
   }
+  if (!props.UID) props = occurrence || {}
   if (!props.UID) return null
   const start = readTime(props.DTSTART)
   let end = readTime(props.DTEND)
@@ -225,6 +231,7 @@ export function parseICS(text) {
     title: unescape(props.SUMMARY?.value || ''),
     description: unescape(props.DESCRIPTION?.value || ''),
     location: unescape(props.LOCATION?.value || ''),
+    conference: props.CONFERENCE?.value.trim() || '', // the meeting link
     start: start?.ms, end: end?.ms, allDay: !!start?.allDay,
     repeats: !!props.RRULE,
     cancelled: props.STATUS?.value?.toUpperCase() === 'CANCELLED',

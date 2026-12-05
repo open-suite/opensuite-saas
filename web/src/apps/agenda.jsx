@@ -12,7 +12,7 @@ import {
   importInvitation, syncCalendar, deleteOccurrence,
 } from '../lib/calendar.js'
 import { parseICS } from '../lib/ics.js'
-import { span, hhmm, dateKey } from '../lib/time.js'
+import { DAY, localZone, parseWall, instantOf, parseDuration, span, hhmm, dateKey } from '../lib/time.js'
 
 export function AgendaCard() {
   // Read both so the card follows the calendar as it changes.
@@ -73,6 +73,16 @@ export const notCalendar = (a) => !isCalendar(a)
 
 const verb = { accepted: 'accepted', declined: 'declined', tentative: 'might attend' }
 
+// The event as the calendar holds it now, in the shape parseICS gives.
+function asNow(ev) {
+  const allDay = !!ev.showWithoutTime
+  const tz = allDay ? localZone : ev.timeZone || localZone
+  const wall = parseWall(ev.start)
+  const dur = parseDuration(ev.duration) || (allDay ? DAY : 0)
+  const start = instantOf(wall, tz)
+  return { title: ev.title || '(no title)', start, end: allDay ? instantOf(wall + dur, tz) : start + dur, allDay, repeats: !!ev.recurrenceRule, location: placeOf(ev), link: meetingLink(ev) }
+}
+
 export function Invitation({ email }) {
   const part = calendarPart(email)
   const [inv, setInv] = useState(part ? parsed.get(part.blobId) : null)
@@ -92,12 +102,20 @@ export function Invitation({ email }) {
   }, [part?.blobId])
   const all = events.value // follow the calendar: answers show at once
   if (!part || !inv || !inv.start) return null
+  // Place and meeting link are told apart as for any event: a link sent
+  // as the location (for calendars that show nothing else) is not a place.
+  const sent = { virtualLocations: inv.conference ? { v: { uri: inv.conference } } : undefined, locations: { l: { name: inv.location } }, description: inv.description }
+  const mail = { ...inv, location: placeOf(sent), link: meetingLink(sent) }
   const ev = all && findByUid(inv.uid)
   const mine = ev && myPart(ev)
+  // An older invitation shows the event as it is now, and says it changed.
+  const cur = ev && inv.method === 'REQUEST' && !inv.cancelled && !!ev.recurrenceRule === inv.repeats ? asNow(ev) : null
+  const changed = cur && ['title', 'start', 'end', 'location'].some((k) => cur[k] !== mail[k])
+  const shown = changed ? cur : mail
   const me = myAddress()
   const invited = inv.attendees.some((a) => a.email === me)
   const fromMe = inv.organizer?.email === me
-  const open = <a class="btn btn-ghost" href={'/calendar?day=' + dateKey(inv.start)}>Open calendar</a>
+  const open = <a class="btn btn-ghost" href={`/calendar?day=${dateKey(shown.start)}&event=${encodeURIComponent(inv.uid)}`}>Open calendar</a>
 
   const answer = async (status) => {
     setBusy(true)
@@ -141,9 +159,11 @@ export function Invitation({ email }) {
     <div class="inv" aria-label="Invitation">
       <div class="inv-icon"><Icon size={20} /></div>
       <div class="grow" style={{ minWidth: 0 }}>
-        <div class="inv-title">{inv.title || '(no title)'}</div>
-        <div class="inv-when">{span(inv.start, inv.end, inv.allDay)}{inv.repeats && ' · repeats'}</div>
-        {inv.location && <div class="inv-where ellipsis"><MapPin size={13} />{inv.location}</div>}
+        <div class="inv-title">{shown.title || '(no title)'}</div>
+        <div class="inv-when">{span(shown.start, shown.end, shown.allDay)}{shown.repeats && ' · repeats'}</div>
+        {changed && <div class="inv-changed">Changed since this invitation was sent</div>}
+        {shown.location && <div class="inv-where ellipsis"><MapPin size={13} />{shown.location}</div>}
+        {shown.link && !inv.cancelled && inv.method !== 'CANCEL' && <div class="inv-where"><Video size={13} /><a href={shown.link} onClick={(e) => { e.preventDefault(); joinMeeting(shown.link) }}>Join meeting</a></div>}
         {inv.method !== 'REPLY' && inv.organizer && !fromMe && <div class="muted ellipsis">Organised by {inv.organizer.name || inv.organizer.email}</div>}
         {body}
       </div>

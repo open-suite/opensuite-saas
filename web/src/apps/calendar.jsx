@@ -31,6 +31,7 @@ const view = signal(['month', 'week', 'day', 'agenda'].includes(savedView) ? sav
 const cursor = signal(startOfDay(Date.now()))
 const agendaDays = signal(45)
 const editingCal = signal(null) // a calendar being named or coloured
+const reveal = signal(null) // { uid, day }: open this event's card once it is drawn
 
 function setView(v) {
   view.value = v
@@ -396,7 +397,7 @@ function Month({ from, occs }) {
                 if (b.lane >= shown) return null
                 const solid = spansDays(b.o)
                 return (
-                  <button key={b.o.key} class={cx(solid ? 'bar' : 'chip', pending(b.o) && 'pending', declined(b.o) && 'declined', b.before && 'cut-l', b.after && 'cut-r')}
+                  <button key={b.o.key} data-key={b.o.key} class={cx(solid ? 'bar' : 'chip', pending(b.o) && 'pending', declined(b.o) && 'declined', b.before && 'cut-l', b.after && 'cut-r')}
                     style={{ gridColumn: `${b.from + 1} / ${b.to + 2}`, top: 26 + b.lane * 22, '--c': b.o.color }}
                     onPointerDown={(e) => down(e, b.o)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; setDrop(null) }}
                     onKeyDown={(e) => e.key === 'Enter' && openCard(b.o, e)}>
@@ -432,7 +433,7 @@ function Agenda({ from, to, occs }) {
           </button>
           <div class="ag-list">
             {list.map((o) => (
-              <button class={cx('ag-row', pending(o) && 'pending', declined(o) && 'declined')} key={o.key + d} onClick={(e) => openCard(o, e)}>
+              <button class={cx('ag-row', pending(o) && 'pending', declined(o) && 'declined')} key={o.key + d} data-key={o.key} onClick={(e) => openCard(o, e)}>
                 <span class="dot" style={{ background: o.color }} />
                 <span class="time">{o.allDay ? 'All day' : o.start < d ? 'Until ' + hhmm(o.end) : `${hhmm(o.start)} – ${hhmm(o.end)}`}</span>
                 <span class="grow ellipsis ttl">{o.title}</span>
@@ -557,12 +558,26 @@ export default function Calendar() {
   const days = useMemo(() => Array.from({ length: Math.round((to - from) / DAY) }, (_, i) => addDays(from, i)), [from, to])
 
   useEffect(() => {
-    // A link such as /calendar?new=1 or ?day=2026-11-25 lands in the right place.
+    // A link such as /calendar?new=1 or ?day=2026-11-25 lands in the right
+    // place; ?day=…&event=<uid> also opens that event.
     const p = new URLSearchParams(query.value)
     if (p.get('day')) cursor.value = startOfDay(new Date(p.get('day') + 'T12:00').getTime()) || cursor.value
+    if (p.get('event')) reveal.value = { uid: p.get('event'), day: cursor.value }
     if (p.get('new')) newEvent()
-    if (p.get('day') || p.get('new')) navigate('/calendar', { replace: true })
+    if (p.get('day') || p.get('new') || p.get('event')) navigate('/calendar', { replace: true })
   }, [query.value])
+
+  // The event a link asked for, opened beside where it is drawn.
+  const r = reveal.value // read here so a link to the day already shown still opens it
+  useLayoutEffect(() => {
+    const occ = r && (occs.find((o) => o.ev.uid === r.uid && o.start < r.day + DAY && o.end > r.day) || occs.find((o) => o.ev.uid === r.uid))
+    if (!occ) return
+    reveal.value = null
+    const el = document.querySelector(`.cal-main [data-key="${CSS.escape(occ.key)}"]`)
+    el?.scrollIntoView({ block: 'nearest' })
+    const box = el?.getBoundingClientRect()
+    openCard(occ, { currentTarget: el, clientX: box ? box.right : innerWidth / 2, clientY: box ? box.top : 120 })
+  })
 
   useEffect(() => {
     const onKey = (e) => {
