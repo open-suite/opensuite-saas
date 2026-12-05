@@ -43,22 +43,46 @@ export function AgendaCard() {
   )
 }
 
+// Reminders sit in the bottom corner beside the rail, where the apps keep
+// no main controls, and go away on their own after a while on screen
+// (not while the pointer is on one, nor while the page is hidden).
+const REMINDER_MS = 30000
+
 export function Reminders() {
   const list = reminders.value
   if (!list.length) return null
   return (
     <div class="reminders" role="alert">
-      {list.map((r) => (
-        <div class="reminder" key={r.key}>
-          <Bell size={17} />
-          <div class="grow" style={{ minWidth: 0 }}>
-            <div class="ellipsis" style={{ fontWeight: 650 }}>{r.title}</div>
-            <div class="sub ellipsis">{span(r.start, r.end, r.allDay)}{r.place && ' · ' + r.place}</div>
-          </div>
-          {r.link && <Button kind="primary" onClick={() => { dismissReminder(r.key); joinMeeting(r.link) }}>Join</Button>}
-          <IconButton icon={X} label="Dismiss" onClick={() => dismissReminder(r.key)} />
-        </div>
-      ))}
+      {list.map((r) => <Reminder r={r} key={r.key} />)}
+    </div>
+  )
+}
+
+function Reminder({ r }) {
+  const [held, setHeld] = useState(false)
+  useEffect(() => {
+    if (held) return
+    let t = 0
+    const run = () => {
+      clearTimeout(t)
+      if (document.visibilityState === 'visible') t = setTimeout(() => dismissReminder(r.key), REMINDER_MS)
+    }
+    run()
+    document.addEventListener('visibilitychange', run)
+    return () => {
+      clearTimeout(t)
+      document.removeEventListener('visibilitychange', run)
+    }
+  }, [held])
+  return (
+    <div class="reminder" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}>
+      <Bell size={17} />
+      <div class="grow" style={{ minWidth: 0 }}>
+        <div class="ellipsis" style={{ fontWeight: 650 }}>{r.title}</div>
+        <div class="sub ellipsis">{span(r.start, r.end, r.allDay)}{r.place && ' · ' + r.place}</div>
+      </div>
+      {r.link && <Button kind="primary" onClick={() => { dismissReminder(r.key); joinMeeting(r.link) }}>Join</Button>}
+      <IconButton icon={X} label="Dismiss" onClick={() => dismissReminder(r.key)} />
     </div>
   )
 }

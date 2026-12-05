@@ -116,6 +116,12 @@ function collect(page, name, problems) {
     await B.click('.inv .rsvp-btn:has-text("Accept")')
     await B.waitForSelector('.inv .rsvp-btn.on:has-text("Accept")')
     ok('guest: invitation mail shows the event and accepts in one click')
+    await B.waitForSelector('.inv .inv-where a:text-is("Join meeting")')
+    if (/https?:\/\//.test(await B.textContent('.inv'))) throw new Error('the invitation card shows the raw meeting link: ' + (await B.textContent('.inv')))
+    await B.click('.inv >> text=Open calendar')
+    await B.waitForSelector(`.ev-card:has-text("${plan}")`)
+    await B.keyboard.press('Escape')
+    ok('invitation card: Join meeting instead of the link as a place, and Open calendar opens the event')
 
     await A.click(`.ag-row:has-text("${plan}")`)
     await A.waitForSelector('.ev-card')
@@ -158,10 +164,12 @@ function collect(page, name, problems) {
     await A.waitForSelector('.ev-form')
     await A.fill('.ev-title', plan + ' moved')
     await A.fill('[aria-label="Start time"]', hm(new Date(start.getTime() + 1800000)))
-    if (!/Save and notify/.test(await A.textContent('.modal footer .btn-primary'))) throw new Error('save button does not announce the notice')
     await saveEditor(A)
+    await A.waitForSelector('.modal:has-text("Tell guests about the change?"):has-text("Grace Hopper")')
+    await A.click('.modal .btn:text-is("Send")')
+    await A.waitForSelector('.modal-back', { state: 'detached' })
     await B.waitForSelector(`.ag-row.pending:has-text("${plan} moved")`, { timeout: 25000 })
-    ok('changing the time updates the guest and asks them again')
+    ok('changing the time asks whether to tell the guest, then updates them and asks them again')
 
     // --- several calendars ---------------------------------------------------------------
     const side = 'Side ' + tag
@@ -222,6 +230,35 @@ function collect(page, name, problems) {
     await A.waitForFunction((t) => [...document.querySelectorAll('.ag-row')].filter((r) => r.textContent.includes(t)).length === 3, 'Daily ' + standup)
     if ((await count('Daily ' + standup)) !== 3) throw new Error('series rename did not reach every occurrence')
     ok('repeating: four occurrences, one removed alone, the rest renamed together')
+
+    // A guest answers one occurrence only.
+    const huddle = 'Huddle ' + tag
+    await editor(A, { title: huddle, date: ymd(tomorrow), from: '11:00', to: '11:15', guest: 'Grace' })
+    await A.selectOption('[aria-label="Repeat"]', 'daily')
+    await A.selectOption('[aria-label="Ends"]', 'after')
+    await A.fill('[aria-label="Number of times"]', '3')
+    await saveEditor(A)
+    await openCalendar(B, 'Agenda')
+    await B.waitForFunction((t) => [...document.querySelectorAll('.ag-row')].filter((r) => r.textContent.includes(t)).length === 3, huddle, { timeout: 25000 })
+    await B.locator(`.ag-row:has-text("${huddle}")`).nth(1).click()
+    await B.click('.ev-card .rsvp-btn:text-is("No")')
+    await B.click('.modal .btn:text-is("This event")')
+    await B.waitForSelector('.ev-card .rsvp-btn.on:text-is("No")')
+    await B.keyboard.press('Escape')
+    if ((await B.locator(`.ag-row.declined:has-text("${huddle}")`).count()) !== 1) throw new Error('declining one occurrence did not apply to that one alone')
+    await A.goto(BASE + '/mail')
+    await A.click(`.mrow:has-text("Declined: ${huddle}")`, { timeout: 20000 })
+    await A.waitForSelector('.inv:has-text("for this date only")')
+    await openCalendar(A, 'Agenda')
+    ok('repeating: a guest declines one occurrence; the others stand and the organiser hears which')
+
+    // An end time before the start is the next day.
+    const night = 'Night shift ' + tag
+    await editor(A, { title: night, date: ymd(tomorrow), from: '22:00', to: '02:00' })
+    if ((await A.inputValue('[aria-label="End date"]')) !== ymd(new Date(tomorrow.getTime() + 86400000))) throw new Error('an end before the start did not move to the next day')
+    await saveEditor(A)
+    await A.waitForFunction((t) => [...document.querySelectorAll('.ag-row')].filter((r) => r.textContent.includes(t)).length === 2, night)
+    ok('overnight: 22:00 to 02:00 ends the next morning')
 
     // --- drawing, dragging and resizing in the day view -----------------------------------
     // A night more than a year away: nothing else is likely to be in the way.
