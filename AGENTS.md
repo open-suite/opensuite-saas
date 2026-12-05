@@ -3,6 +3,16 @@
 Read `README.md` first for the architecture. This file is what an agent needs
 that the code does not say.
 
+## North star: speed (from the owner, 2026-12-05)
+
+Speed is the product's north star. Every interaction (a click, a key, opening
+anything) shows its result within 100 ms, and nothing may ever push one past
+that: not a feature, not a fix, not a dependency. Check every change against
+it before it merges: measure the interactions it touches (the `tests/perf*.cjs`
+budgets, or a before/after timing for anything they do not cover) and put the
+numbers in the pull request. A change that slows an interaction is not done,
+however useful it is; find a way that keeps the speed or leave it out.
+
 ## Product rules (from the owner, 2026-11-21)
 
 - It is just "Open Suite". No other product's name, logo, theme or UI style
