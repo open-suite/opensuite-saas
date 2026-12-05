@@ -58,7 +58,7 @@ function report(label, samples, budget = BUDGET) {
     await page.click('.sl-canvas .sl-role-title')
     await page.keyboard.type('Speed check')
     await page.keyboard.press('Escape')
-    await page.waitForFunction(() => window.__deck.saved() && window.__deck.state.online, null, { timeout: 15000 })
+    await page.waitForFunction(() => window.__deck.saved() && !window.__deck.state.offline, null, { timeout: 15000 })
 
     const click = (selector, ready) => page.evaluate(async ({ selector, ready }) => {
       const t = performance.now()
