@@ -24,12 +24,7 @@ import { ChartLayer, ChartPanel, insertChart, readCharts, removeChart } from './
 
 export { xlsxToSnapshot, csvToSnapshot, keepImported } from './sheet-core.js'
 
-// The Excel reader and writer load here too, so the first download or
-// import does not wait for them.
-export const prewarm = () => {
-  import('./sheet-xlsx.js')
-  return prewarmSheets(docs.value.filter((d) => d.kind === 'sheet' && !d.trashed).slice(0, 8).map((d) => d.id))
-}
+export const prewarm = () => prewarmSheets(docs.value.filter((d) => d.kind === 'sheet' && !d.trashed).slice(0, 8).map((d) => d.id))
 
 // The toolbar keeps the everyday formatting; the menus have the rest.
 function Toolbar({ s, onChart, onFilter }) {

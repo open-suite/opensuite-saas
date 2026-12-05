@@ -62,10 +62,10 @@ async function deviceCopy(id) {
 }
 
 // prewarmSheets runs while idle: device copies are read into memory, and a
-// spreadsheet this device has never held is fetched and stored first.
+// spreadsheet this device has never held is fetched and stored first. Then
+// the engine rehearses, which matters less than opening at once.
 export async function prewarmSheets(ids) {
   await engine()
-  await rehearse()
   for (const id of ids) {
     if (warm.has(id)) continue
     try {
@@ -83,13 +83,14 @@ export async function prewarmSheets(ids) {
       if (!warm.has(id)) keepWarm(id, copy)
     } catch {}
   }
+  await rehearse()
 }
 
 // rehearse runs the everyday edits once on a throwaway workbook. The browser
 // compiles the engine's code the first time it runs, so without this the
-// first fill, paste or Undo after opening a sheet waited 150-300 ms for it
-// (sending the first change alone took 150). One step per idle moment, so
-// the rehearsal never holds up a click.
+// first edit, fill, paste or Undo after opening a sheet waited 150-670 ms
+// for it, and the first Excel import 900. One step per idle moment, so the
+// rehearsal never holds up a click.
 async function rehearse() {
   const m = blank()
   const a = { sheet: 0, row: 1, column: 1, width: 2, height: 1 }
@@ -100,11 +101,17 @@ async function rehearse() {
     () => { m.setSelectedCell(9, 1); m.pasteCsvText({ ...a, row: 9 }, 'x,2\ny,3'); m.rangeClearContents(0, 9, 1, 9, 2) },
     () => { m.undo(); m.redo() },
     () => { const other = blank(); applyDiff(other, m.flushSendQueue()); other.toBytes(); other.free() },
+    // The Excel reader and writer (and their zip library): a round trip, so
+    // the first download or import does not load and compile them either.
+    async () => {
+      const { exportXlsx, importXlsx } = await import('./sheet-xlsx.js')
+      await importXlsx(await exportXlsx(m), 'Workbook', timezone)
+    },
   ]
   try {
     for (const step of steps) {
       await new Promise((go) => idle(go))
-      step()
+      await step()
     }
   } catch (e) {
     console.warn('sheet: rehearsal', e)
