@@ -194,6 +194,9 @@ export function MenuBar({ menus: given, class: cls }) {
   const [search, setSearch] = useState(false)
   const ref = useRef()
   const back = useRef(null) // what had focus before the search box took it
+  // A menu the pointer opened by moving onto its title (another was open).
+  // The click that follows is the same gesture, so it must not shut it again.
+  const hovered = useRef(-1)
 
   const close = () => {
     setOpen(-1)
@@ -286,8 +289,13 @@ export function MenuBar({ menus: given, class: cls }) {
         return (
           <span key={m.label} class="mb-top">
             <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={open === i} class={cx('mb-btn', open === i && 'on')}
-              onClick={() => { if (open === i) close(); else { setSearch(false); setOpen(i); setHot([]) } }}
-              onMouseEnter={() => open >= 0 && open !== i && !search && (setOpen(i), setHot([]))}>
+              onClick={() => {
+                const fromHover = hovered.current === i
+                hovered.current = -1
+                if (open === i) { if (!fromHover) close() } else { setSearch(false); setOpen(i); setHot([]) }
+              }}
+              onMouseEnter={() => open >= 0 && open !== i && !search && ((hovered.current = i), setOpen(i), setHot([]))}
+              onMouseLeave={() => { hovered.current = -1 }}>
               {m.label}
             </button>
             {open === i && (search && isHelp
