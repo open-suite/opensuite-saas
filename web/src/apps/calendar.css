@@ -182,7 +182,6 @@
 .avail-row .slot.clash { box-shadow: inset 0 0 0 2px var(--danger); background: color-mix(in srgb, var(--danger) 22%, transparent); }
 .avail-row.scale .track { background: transparent; overflow: visible; height: 14px; }
 .avail-row.scale i { position: absolute; font-style: normal; font-size: 10px; color: var(--faint); transform: translateX(-50%); white-space: nowrap; }
-.avail-row.scale i:first-child { transform: none; }
 .avail-note { font-size: 12.5px; color: var(--ok); font-weight: 600; margin-top: 2px; }
 .avail-note.warn { color: var(--danger); }
 
