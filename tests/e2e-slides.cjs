@@ -287,6 +287,19 @@ async function sibling(page, url, opened) {
     ok('deck: moves, theme and speaker notes sync')
     await shot(B, 'midnight-colleague')
 
+    // Escape leaves the speaker notes, and with a box selected (the toolbar
+    // then shows formatting, not Theme) the theme is in the Slide menu.
+    await A.keyboard.press('Escape')
+    if (await A.evaluate(() => document.activeElement.matches('.sl-notes textarea'))) throw new Error('Escape did not leave the speaker notes')
+    await A.evaluate((id) => window.__deck.select([id]), shape.id)
+    await A.click('.menubar .mb-btn:text-is("Slide")')
+    await A.hover('.menu .menu-item:has-text("Theme")')
+    await subMenuShown(A)
+    await A.click('.mb-sub .menu-item:has-text("Ember")')
+    await B.waitForFunction(() => window.__deck.themeId() === 'ember', null, { timeout: 8000 })
+    await A.evaluate(() => { window.__deck.setTheme('midnight'); window.__deck.select([]) })
+    ok('deck: Escape leaves the notes; Slide > Theme works with a box selected')
+
     // Reordering slides by dragging in the strip.
     const before = await deck(A, '(deck) => deck.order()')
     const t1 = await A.evaluate(() => { const r = document.querySelector('.sl-thumb:nth-of-type(1)').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
