@@ -9,7 +9,6 @@ import { path, parts, navigate } from './lib/router.js'
 import { refreshBoot } from './lib/api.js'
 import { signOut, sessionEnded } from './lib/session.js'
 import { loadAdmin } from './lib/admin.js'
-import { loadImports } from './apps/mailimport.jsx'
 import { cx, idle } from './lib/util.js'
 import { startChat } from './lib/matrix.js'
 import { startMail } from './lib/mail.js'
@@ -132,7 +131,7 @@ function App() {
       warmPdf()
       if (isAdmin.value) {
         loadAdmin()
-        loadImports()
+        loadConnect().then((m) => m?.loadImports())
       }
     })
   }, [u?.id, b?.chat?.ready, b?.mail?.ready])

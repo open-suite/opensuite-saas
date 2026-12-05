@@ -17,7 +17,6 @@ import { mayManage } from '../lib/groups.js'
 import { cx, when, whenFull, escapeHtml, idle } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu, Modal } from '../ui.jsx'
 import { Invitation } from './agenda.jsx'
-import { GroupSettings } from './groups.jsx'
 import { addressBook } from '../lib/contacts.js'
 
 const folderIcon = { inbox: Inbox, sent: Send, drafts: FileEdit, archive: Archive, trash: Trash2, junk: ShieldAlert }
@@ -259,16 +258,19 @@ function Activity({ thread }) {
 
 // --- composing -----------------------------------------------------------
 
-// The window for writing (mail-compose.jsx) is fetched once, as the mail
-// screen first shows or at idle (prewarm); a message started before it is
-// in shows the moment it is.
+// The window for writing (mail-compose.jsx) and a group's settings
+// (groups.jsx) are no part of the first download. They are fetched once, as
+// the mail screen first shows or at idle (prewarm); one opened before they
+// are in shows the moment they are.
 let Compose = null
-const composeReady = signal(false)
-let composing = null
-export const loadCompose = () => (composing ??= import('./mail-compose.jsx').then((m) => {
-  Compose = m.Compose
-  composeReady.value = true
-}, () => (composing = null)))
+let GroupSettings = null
+const partsReady = signal(false)
+let fetching = null
+export const loadParts = () => (fetching ??= Promise.all([import('./mail-compose.jsx'), import('./groups.jsx')]).then(([c, g]) => {
+  Compose = c.Compose
+  GroupSettings = g.GroupSettings
+  partsReady.value = true
+}, () => (fetching = null)))
 
 function quote(email) {
   const part = email.htmlBody?.[0]
@@ -357,7 +359,7 @@ export function Mail() {
   const inbox = box.byRole('inbox')
   const [boxId, setBoxId] = useState(() => (params.get('open') ? null : placeSaved().folder || null))
   const [help, setHelp] = useState(false)
-  useEffect(() => idle(loadCompose), [])
+  useEffect(() => idle(loadParts), [])
   const [forever, setForever] = useState(null) // the messages "Delete for ever" asks about
   const [elsewhere, setElsewhere] = useState([]) // [{ group, n }]: a search's matches in the person's groups
   // A search shows what matches on the device as it is typed; the server is
@@ -682,8 +684,8 @@ export function Mail() {
           </>
         )}
       </section>
-      {compose && composeReady.value && <Compose key={compose.n} init={compose} onClose={() => setCompose(null)} onFail={startCompose} />}
-      {settings && <GroupSettings id={settings} onClose={() => setSettings(null)} />}
+      {compose && partsReady.value && <Compose key={compose.n} init={compose} onClose={() => setCompose(null)} onFail={startCompose} />}
+      {settings && partsReady.value && <GroupSettings id={settings} onClose={() => setSettings(null)} />}
       {forever && (
         <Modal title="Delete for ever?" onClose={() => setForever(null)} footer={<><Button onClick={() => setForever(null)}>Cancel</Button><Button kind="danger" icon={Trash2} onClick={destroy}>Delete for ever</Button></>}>
           <p>{forever.length === 1 ? 'This message' : `These ${forever.length} messages`} will be deleted for good. This can't be undone.</p>
@@ -710,7 +712,7 @@ let warmed = false
 export function prewarm() {
   if (warmed || path.value.startsWith('/mail')) return
   warmed = true
-  loadCompose()
+  loadParts()
   offPage(<Mail />)
   idle(() => {
     const e = Object.values(own.emails.value).find((x) => x.bodyValues && !x.hasAttachment && !isLocal(x.id))
