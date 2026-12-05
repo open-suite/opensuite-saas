@@ -9,7 +9,7 @@ import { cx, copyText } from '../lib/util.js'
 import { Avatar, Button, IconButton, Modal } from '../ui.jsx'
 import {
   calendars, events, COLORS, colorOf, calendarOf, guestsOf, myPart, myAddress, isOrganizer, organizerOf, meetingLink, placeOf,
-  saveEvent, changeOccurrence, deleteOccurrence, rsvp, repeatText, occurrences, busyTimes, joinMeeting, notesOf,
+  saveEvent, changeOccurrence, deleteOccurrence, rsvp, askGuests, repeatText, occurrences, busyTimes, joinMeeting, notesOf,
 } from '../lib/calendar.js'
 import { suggest } from '../lib/contacts.js'
 import { DAY, MIN, localZone, parseWall, formatWall, instantOf, parseDuration, formatDuration, span, hhmm, zoneLabel, zones, startOfDay } from '../lib/time.js'
@@ -91,6 +91,21 @@ export function ScopeDialog() {
         <Button onClick={() => a.onPick('one')}>This event</Button>
         <Button kind="primary" onClick={() => a.onPick('all')}>All events</Button>
       </div>
+    </Modal>
+  )
+}
+
+// NotifyDialog asks whether guests should get an updated invitation; closing
+// it sends nothing.
+export function NotifyDialog() {
+  const a = askGuests.value
+  if (!a) return null
+  const list = a.names.length > 3 ? [...a.names.slice(0, 2), `${a.names.length - 2} others`] : a.names
+  const who = list.length > 1 ? list.slice(0, -1).join(', ') + ' and ' + list.at(-1) : list[0]
+  return (
+    <Modal title="Tell guests about the change?" width={400} onClose={() => a.answer(false)}
+      footer={<><Button onClick={() => a.answer(false)}>Don't send</Button><Button kind="primary" onClick={() => a.answer(true)}>Send</Button></>}>
+      <p class="muted">Send an updated invitation to {who}.</p>
     </Modal>
   )
 }
@@ -445,7 +460,7 @@ export function EventEditor() {
   const showCustom = custom || preset === 'custom'
   return (
     <Modal title={d.prev ? (one ? 'Edit this event' : 'Edit event') : 'New event'} width={600} onClose={close}
-      footer={<><Button onClick={close}>Cancel</Button><Button kind="primary" onClick={save}>{f.guests.length && !one ? (d.prev ? 'Save and notify' : 'Save and invite') : 'Save'}</Button></>}>
+      footer={<><Button onClick={close}>Cancel</Button><Button kind="primary" onClick={save}>{f.guests.length && !d.prev ? 'Save and invite' : 'Save'}</Button></>}>
       <form class="ev-form" onSubmit={(e) => { e.preventDefault(); save() }}>
         <input ref={titleRef} class="input ev-title" placeholder="Add a title" value={f.title} onInput={on('title')} aria-label="Title" />
 
@@ -513,11 +528,20 @@ export function EventEditor() {
           </div>
         )}
 
-        {!one && (
+        {!one ? (
           <div class="ev-row"><Users size={17} />
             <div class="grow">
               <GuestField guests={f.guests} onChange={(guests) => set({ guests })} />
               <Availability form={f} startMs={startMs} endMs={endMs} self={d.ev.uid} />
+            </div>
+          </div>
+        ) : f.guests.length > 0 && (
+          // Guests belong to the whole series; shown here so it is clear who hears of the change.
+          <div class="ev-row"><Users size={17} />
+            <div class="guest-field ro" aria-label="Guests">
+              {f.guests.map((g) => (
+                <span class="gchip" key={g.email}><Avatar name={g.name || g.email} id={g.email} size={20} /><span class="ellipsis">{g.name || g.email}</span><StatusMark status={g.status} /></span>
+              ))}
             </div>
           </div>
         )}

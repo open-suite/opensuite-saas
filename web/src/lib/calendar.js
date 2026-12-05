@@ -275,8 +275,24 @@ export function blankEvent(start, end, allDay) {
   }
 }
 
-// saveEvent stores a new event or the changes to an existing one, then
-// tells the guests. `prev` is the event as it was before editing.
+// askGuests is the open question whether guests should hear about a change:
+// { names, answer(send) }. The change is saved while the organiser decides.
+export const askGuests = signal(null)
+
+function wantToTell(ev, prev) {
+  const mails = guestMails(ev, prev, me(), localZone)
+  if (!mails.length) return Promise.resolve(false)
+  // A question still open (a second quick change) is answered with this one.
+  const earlier = askGuests.value
+  const names = [...new Set([...(earlier?.names || []), ...mails.flatMap((m) => m.to.map((t) => t.name || t.email))])]
+  return new Promise((resolve) => {
+    askGuests.value = { names, answer: (send) => { askGuests.value = null; earlier?.answer(send); resolve(send) } }
+  })
+}
+
+// saveEvent stores a new event or the changes to an existing one. Guests of
+// a new event are invited; for a change the organiser is asked first.
+// `prev` is the event as it was before editing.
 export function saveEvent(ev, prev) {
   if (!prev) {
     const local = { ...ev, id: 'tmp-' + newId(10), isOrigin: true }
@@ -302,14 +318,17 @@ export function saveEvent(ev, prev) {
   const patch = diff(prev, ev)
   if (!Object.keys(patch).length) return ev
   put(ev)
-  queue(ev.id, async () => {
+  const tell = wantToTell(ev, prev)
+  const saved = queue(ev.id, async () => {
     const id = real(ev.id)
     const [r] = await jm([['CalendarEvent/set', { update: { [id]: patch } }]])
     if (r.notUpdated?.[id]) throw new Error(r.notUpdated[id].description || "That change couldn't be saved.")
     const stored = { ...(events.value[id] || ev), ...(r.updated?.[id] || {}), id }
     put(stored)
-    await notifyGuests(stored, prev)
-  }).catch((e) => failed(e, () => put(prev)))
+    return stored
+  })
+  saved.catch((e) => failed(e, () => put(prev)))
+  Promise.all([saved, tell]).then(([stored, send]) => send && notifyGuests(stored, prev), () => {})
   return ev
 }
 

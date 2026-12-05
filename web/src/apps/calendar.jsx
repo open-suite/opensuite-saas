@@ -16,7 +16,7 @@ import {
   DAY, MIN, localZone, addDays, addMonths, startOfDay, startOfWeek, startOfMonth, sameDay, hhmm, monthTitle, weekdayName, dayLong,
   wallIn, formatWall, formatDuration, parseWall, instantOf, parseDuration, weekdayMonth,
 } from '../lib/time.js'
-import { card, quick, draft, closeAll, scoped, join, EventCard, QuickCreate, EventEditor, ScopeDialog } from './calendar-event.jsx'
+import { card, quick, draft, closeAll, scoped, join, EventCard, QuickCreate, EventEditor, ScopeDialog, NotifyDialog } from './calendar-event.jsx'
 
 const HOUR = 48 // pixels per hour in the time grid
 const hourLabel = new Intl.DateTimeFormat(undefined, { hour: 'numeric' })
@@ -628,6 +628,7 @@ export default function Calendar() {
       <QuickCreate />
       <EventEditor />
       <ScopeDialog />
+      <NotifyDialog />
       <CalendarForm />
     </div>
   )

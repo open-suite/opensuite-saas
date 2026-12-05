@@ -166,6 +166,7 @@
 .wday { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--bg); font-size: 11.5px; font-weight: 650; padding: 0; }
 .wday.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .guest-field { display: flex; flex-wrap: wrap; gap: 6px; padding: 5px 6px; border: 1px solid var(--line-strong); border-radius: var(--radius); min-height: 36px; align-items: center; }
+.guest-field.ro { border-color: transparent; padding-left: 0; }
 .guest-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
 .gchip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 6px 0 3px; border-radius: 13px; background: var(--sunken); max-width: 100%; font-size: 13px; min-width: 0; }
 .gchip .x { border: 0; background: transparent; padding: 0; display: grid; color: var(--muted); }
