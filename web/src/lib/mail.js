@@ -7,7 +7,7 @@
 // server picks the group's mailbox from ?group= and decides by the person's
 // role what they may do in it.
 import { signal, computed, effect } from '@preact/signals'
-import { boot, unread, user, toast } from './store.js'
+import { boot, confirmed, unread, user, toast } from './store.js'
 import { navigate } from './router.js'
 import { api } from './api.js'
 import { kvGet, kvSet } from './idb.js'
@@ -340,6 +340,13 @@ function makeBox(group) {
         if (box.mailboxes.value.length) mailReady.value = true
       }
     }
+    // The groups remembered on the device may be out of date (one deleted, or
+    // the person taken off it): a group's mailbox is asked for only once the
+    // server has said the person still belongs to it.
+    if (box.group) {
+      await whenConfirmed()
+      if (groupBoxes.get(box.group.id) !== box) return
+    }
     const calls = [['Mailbox/get', { properties: BOXES }]]
     if (box.maySend()) calls.push(['Identity/get', {}])
     // The own mailbox also asks what failed while the person was away.
@@ -376,6 +383,16 @@ export const ensureMailbox = own.ensureMailbox
 
 // Group mailboxes, made as the person joins groups and dropped as they leave.
 const groupBoxes = new Map() // group id -> box
+
+const whenConfirmed = () =>
+  confirmed.value ? Promise.resolve() : new Promise((resolve) => {
+    const stop = effect(() => {
+      if (confirmed.value) {
+        stop?.()
+        resolve()
+      }
+    })
+  })
 
 // boxFor returns the mailbox of a group the person belongs to (own for none).
 export function boxFor(group) {
