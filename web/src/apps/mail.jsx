@@ -547,14 +547,23 @@ export function Mail() {
       </aside>
 
       <section class="mail-list" aria-label="Messages">
-        {myGroups.value.length > 0 && (
-          <div class="gr-narrow">
-            <select class="select" aria-label="Mailbox" value={groupId} onChange={(e) => choose(myGroups.value.find((g) => g.id === e.target.value))}>
-              <option value="">My mail</option>
-              {myGroups.value.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-            </select>
-          </div>
-        )}
+        {/* On a phone the sidebar is hidden: every folder of every mailbox is in one picker, beside Compose. */}
+        <div class="mail-narrow">
+          <select class="select" aria-label="Folder" value={groupId + ' ' + current} onChange={(e) => {
+            const [g, id] = e.target.value.split(' ')
+            choose(myGroups.value.find((x) => x.id === g), id)
+          }}>
+            {[null, ...myGroups.value].map((g) => (
+              <optgroup key={g?.id || ''} label={g ? g.name : 'My mail'}>
+                {boxFor(g).mailboxes.value.map((m) => {
+                  const n = m.role === 'drafts' ? m.totalEmails : m.unreadEmails
+                  return <option key={m.id} value={(g?.id || '') + ' ' + m.id}>{(g && m.role === 'inbox' ? g.name : label(m)) + (n > 0 ? ` (${n})` : '')}</option>
+                })}
+              </optgroup>
+            ))}
+          </select>
+          <Button kind="primary" icon={PenSquare} onClick={() => startCompose()}>Compose</Button>
+        </div>
         <div class="mail-search">
           <Search size={15} />
           <input class="input" type="search" placeholder={group ? 'Search ' + group.name : 'Search mail'} value={typed} onInput={(e) => setTyped(e.target.value)} />
