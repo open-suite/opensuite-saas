@@ -12,7 +12,8 @@ import {
   importInvitation, syncCalendar, deleteOccurrence,
 } from '../lib/calendar.js'
 import { calendarPart, invitations, loadInvitation } from '../lib/mail.js'
-import { DAY, localZone, parseWall, instantOf, parseDuration, span, hhmm, dateKey } from '../lib/time.js'
+import { DAY, localZone, parseWall, formatWall, wallIn, instantOf, parseDuration, span, hhmm, dateKey } from '../lib/time.js'
+import { occurrenceOf } from '../lib/ics.js'
 
 export function AgendaCard() {
   // Read both so the card follows the calendar as it changes.
@@ -43,9 +44,10 @@ export function AgendaCard() {
   )
 }
 
-// Reminders sit in the bottom corner beside the rail, where the apps keep
-// no main controls, and go away on their own after a while on screen
-// (not while the pointer is on one, nor while the page is hidden).
+// Reminders are a strip of one line each at the foot of the main area (on
+// a phone just above the rail). The screen above makes room for them, so
+// they never cover anything. They go away on their own after a while on
+// screen (not while the pointer is on one, nor while the page is hidden).
 const REMINDER_MS = 30000
 
 export function Reminders() {
@@ -76,11 +78,8 @@ function Reminder({ r }) {
   }, [held])
   return (
     <div class="reminder" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}>
-      <Bell size={17} />
-      <div class="grow" style={{ minWidth: 0 }}>
-        <div class="ellipsis" style={{ fontWeight: 650 }}>{r.title}</div>
-        <div class="sub ellipsis">{span(r.start, r.end, r.allDay)}{r.place && ' · ' + r.place}</div>
-      </div>
+      <Bell size={16} />
+      <div class="grow ellipsis"><b>{r.title}</b><span class="sub">{span(r.start, r.end, r.allDay)}{r.place && ' · ' + r.place}</span></div>
       {r.link && <Button kind="primary" onClick={() => { dismissReminder(r.key); joinMeeting(r.link) }}>Join</Button>}
       <IconButton icon={X} label="Dismiss" onClick={() => dismissReminder(r.key)} />
     </div>
@@ -118,7 +117,10 @@ export function Invitation({ email }) {
   // An answer carries no repeat rule: one for a repeating event that names
   // no single occurrence is for all of them.
   const mail = { ...inv, location: placeOf(sent), link: meetingLink(sent), repeats: inv.repeats || (inv.method === 'REPLY' && !inv.occurrence && !!ev?.recurrenceRule) }
-  const mine = ev && myPart(ev)
+  // A message about one occurrence is answered for that occurrence.
+  const ridIn = (target) => (inv.occurrence && inv.recurrenceId != null ? formatWall(wallIn(inv.recurrenceId, target.showWithoutTime ? localZone : target.timeZone || localZone)) : null)
+  const rid = ev && ridIn(ev)
+  const mine = ev && myPart(rid ? occurrenceOf(ev, rid) : ev)
   // An older invitation shows the event as it is now, and says it changed.
   const cur = ev && inv.method === 'REQUEST' && !inv.cancelled && !!ev.recurrenceRule === inv.repeats ? asNow(ev) : null
   const changed = cur && ['title', 'start', 'end', 'location'].some((k) => cur[k] !== mail[k])
@@ -137,7 +139,7 @@ export function Invitation({ email }) {
         target = findByUid(inv.uid) || (await importInvitation(part.blobId))
       }
       if (!myPart(target)) throw new Error('This invitation was sent to a different address.')
-      rsvp(target, status)
+      rsvp(target, status, ridIn(target))
     } catch (e) {
       toast(e.message, 'error')
     }

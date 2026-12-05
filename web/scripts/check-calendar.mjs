@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { parseWall, formatWall, wallIn, instantOf, parseDuration, formatDuration, DAY, MIN } from '../src/lib/time.js'
 import { expandRule, describeRule, applyPatch } from '../src/lib/rrule.js'
 import { toICS, parseICS, buildMail } from '../src/lib/ics.js'
+import { guestMails } from '../src/lib/invite.js'
 
 const utc = (s) => Date.parse(s)
 const walls = (list) => list.map((w) => formatWall(w))
@@ -121,6 +122,28 @@ assert.deepEqual(o.attendees.map((a) => a.status), ['declined'])
 assert.equal(r.occurrence, false)
 assert.equal(back.conference, 'https://office.test/meet/abc-defg-hij')
 assert.equal(parseICS(toICS(ev, { method: 'CANCEL' })).cancelled, true)
+
+// Moving one occurrence tells guests about that occurrence at its new time,
+// not the series; any other change is an update of the series.
+const me = { name: 'Ada Lovelace', email: 'ada@office.test' }
+const moved = { ...ev, recurrenceOverrides: { ...ev.recurrenceOverrides, '2026-12-16T14:00:00': { start: '2026-12-16T15:30:00' } } }
+// A part of a built mail, decoded.
+const part = (raw, type) => Buffer.from(raw.split('Content-Type: ' + type)[1].split('\r\n\r\n')[1].split('\r\n--')[0].replace(/\r\n/g, ''), 'base64').toString()
+const [upd] = guestMails(moved, ev, me, 'Europe/Amsterdam')
+const updIcs = parseICS(part(upd.raw, 'text/calendar'))
+assert.equal(updIcs.method, 'REQUEST')
+assert.equal(updIcs.occurrence, true)
+assert.equal(updIcs.repeats, false)
+assert.equal(updIcs.start, utc('2026-12-16T14:30:00Z'))
+assert.equal(updIcs.recurrenceId, utc('2026-12-16T13:00:00Z'))
+assert.equal((part(upd.raw, 'text/calendar').match(/BEGIN:VEVENT/g) || []).length, 1)
+assert.equal(upd.subject, 'Updated invitation: Planning; with, punctuation')
+assert.match(part(upd.raw, 'text/plain'), /changed this occurrence of the event\.\n\nPlanning; with, punctuation\nWhen: Wed, Dec 16, 3:30 PM – 4:30 PM \(Europe\/Amsterdam\)\n/)
+assert.doesNotMatch(part(upd.raw, 'text/plain'), /Weekly/)
+const [whole] = guestMails({ ...moved, title: 'Renamed' }, ev, me, 'Europe/Amsterdam')
+assert.match(part(whole.raw, 'text/plain'), /changed this event\..*Weekly/s)
+const [dropped] = guestMails({ ...ev, recurrenceOverrides: { ...ev.recurrenceOverrides, '2026-12-16T14:00:00': { excluded: true } } }, ev, me, 'Europe/Amsterdam')
+assert.match(part(dropped.raw, 'text/plain'), /changed this event\./)
 
 // All-day events carry dates, not times.
 const day = toICS({ uid: 'd1', title: 'Holiday', start: '2026-11-27T00:00:00', duration: 'P2D', showWithoutTime: true }, { method: 'REQUEST' })

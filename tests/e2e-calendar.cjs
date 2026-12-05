@@ -255,6 +255,38 @@ function collect(page, name, problems) {
     await openCalendar(A, 'Agenda')
     ok('repeating: a guest declines one occurrence; the others stand and the organiser hears which')
 
+    // The organiser moves one occurrence: the guest hears about that one, at
+    // its new time, and keeps the rest of the series.
+    await A.locator(`.ag-row:has-text("${huddle}")`).nth(2).click()
+    await A.click('.ev-card [aria-label="Edit"]')
+    await A.click('.modal .btn:text-is("This event")')
+    await A.waitForSelector('.ev-form')
+    await A.fill('[aria-label="Start time"]', '12:00')
+    await A.fill('[aria-label="End time"]', '12:15')
+    await saveEditor(A)
+    await A.waitForSelector('.modal:has-text("Tell guests about the change?")')
+    await A.click('.modal .btn:text-is("Send")')
+    await A.waitForSelector('.modal-back', { state: 'detached' })
+    await B.goto(BASE + '/mail')
+    await B.click(`.mrow:has-text("Updated invitation: ${huddle}")`, { timeout: 25000 })
+    await B.waitForSelector('.inv')
+    const third = new Date(tomorrow.getTime() + 2 * 86400000)
+    const moved = await B.textContent('.inv-when')
+    const thirdText = await B.evaluate((t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), third.getTime())
+    if (!moved.includes(thirdText) || !/12[:.]00/.test(moved) || /repeats/.test(moved)) throw new Error('the update for one occurrence shows ' + moved)
+    const body = await B.frameLocator('.msg iframe').locator('body').innerText()
+    if (!/changed this occurrence/.test(body) || !/12[:.]00/.test(body) || /Daily/.test(body)) throw new Error('the update mail for one occurrence says: ' + body.slice(0, 300))
+    // Accepting from that card answers that occurrence alone.
+    await B.waitForSelector('.inv .rsvp-btn:not(.on):has-text("Accept")')
+    await B.click('.inv .rsvp-btn:has-text("Accept")')
+    await B.waitForSelector('.inv .rsvp-btn.on:has-text("Accept")')
+    await openCalendar(B, 'Agenda')
+    await B.waitForFunction((t) => {
+      const rows = [...document.querySelectorAll('.ag-row')].filter((r) => r.textContent.includes(t))
+      return rows.length === 3 && /12[:.]00/.test(rows[2].querySelector('.time').textContent) && !rows[2].classList.contains('pending') && rows[0].classList.contains('pending')
+    }, huddle, { timeout: 25000 })
+    ok("repeating: moving one occurrence tells the guest that occurrence's new time, the series stays whole, and the card answers that occurrence")
+
     // An end time before the start is the next day.
     const night = 'Night shift ' + tag
     await editor(A, { title: night, date: ymd(tomorrow), from: '22:00', to: '02:00' })
@@ -262,6 +294,25 @@ function collect(page, name, problems) {
     await saveEditor(A)
     await A.waitForFunction((t) => [...document.querySelectorAll('.ag-row')].filter((r) => r.textContent.includes(t)).length === 2, night)
     ok('overnight: 22:00 to 02:00 ends the next morning')
+
+    // In Month, an overnight event from the last day of a week continues in
+    // the next week's row as "Until 2:00 AM", not as a second event at 10 PM.
+    const lastDay = await A.evaluate(() => {
+      const loc = new Intl.Locale(navigator.language)
+      const first = (loc.getWeekInfo?.() || loc.weekInfo)?.firstDay ?? 7 // 1 Monday … 7 Sunday
+      return (first + 6) % 7 // as Date.getDay()
+    })
+    const sat = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2 + ((lastDay - now.getDay() - 2 + 14) % 7))
+    const late = 'Late shift ' + tag
+    await editor(A, { title: late, date: ymd(sat), from: '22:00', to: '02:00' })
+    await saveEditor(A)
+    await A.goto(BASE + '/calendar?day=' + ymd(sat))
+    await A.click('.seg:has-text("Month")')
+    await A.waitForFunction((t) => [...document.querySelectorAll('.mo-bars .chip')].filter((c) => c.textContent.includes(t)).length === 2, late)
+    const times = await A.$$eval('.mo-bars .chip', (els, t) => els.filter((c) => c.textContent.includes(t)).map((c) => c.querySelector('.t')?.textContent || ''), late)
+    if (!/^Until 0?2[:.]00/.test(times[1]) || /^Until/.test(times[0])) throw new Error('month chips of an overnight event read ' + JSON.stringify(times))
+    await A.click('.seg:has-text("Agenda")')
+    ok('overnight in Month: the next morning reads "Until 2:00 AM"')
 
     // --- drawing, dragging and resizing in the day view -----------------------------------
     // A night more than a year away: nothing else is likely to be in the way.
@@ -308,15 +359,17 @@ function collect(page, name, problems) {
       await editor(A, { title: 'Soon ' + tag, date: ymd(soon), from: hm(soon), to: hm(new Date(soon.getTime() + 1800000)) })
       await saveEditor(A)
       await A.waitForSelector(`.reminder:has-text("Soon ${tag}")`, { timeout: 8000 })
-      // It covers none of the screen's controls, and goes under what opens on top.
-      const covered = await A.evaluate(() => {
-        const r = document.querySelector('.reminder').getBoundingClientRect()
-        return [...document.querySelectorAll('.cal-bar button, .cal-side button')].filter((b) => {
-          const c = b.getBoundingClientRect()
-          return c.width && c.left < r.right && c.right > r.left && c.top < r.bottom && c.bottom > r.top
-        }).map((b) => b.textContent.trim() || b.getAttribute('aria-label'))
+      // Once only, though the event was first held under a temporary id.
+      await A.waitForTimeout(2000)
+      const shownTimes = await A.locator(`.reminder:has-text("Soon ${tag}")`).count()
+      if (shownTimes !== 1) throw new Error(`the reminder shows ${shownTimes} times`)
+      // It covers nothing: the screen makes room for it.
+      const covers = await A.evaluate(() => {
+        const r = document.querySelector('.reminders').getBoundingClientRect()
+        const c = document.querySelector('.cal').getBoundingClientRect()
+        return c.bottom > r.top + 0.5 ? `calendar ends at ${c.bottom}, reminder starts at ${r.top}` : ''
       })
-      if (covered.length) throw new Error('the reminder covers ' + covered.join(', '))
+      if (covers) throw new Error('the reminder covers the calendar: ' + covers)
       await A.keyboard.press('c')
       await A.waitForSelector('.ev-form')
       const onTop = await A.evaluate(() => {
@@ -328,7 +381,7 @@ function collect(page, name, problems) {
       await A.waitForSelector('.ev-form', { state: 'detached' })
       await A.click('.reminder [aria-label="Dismiss"]')
       await A.waitForSelector('.reminder', { state: 'detached' })
-      ok('reminder: shows ten minutes before the start, covers no control, sits under a dialog, can be dismissed')
+      ok('reminder: shows once, ten minutes before the start, covers nothing, sits under a dialog, can be dismissed')
     }
 
     // --- cancelling tells the guest ---------------------------------------------------------------

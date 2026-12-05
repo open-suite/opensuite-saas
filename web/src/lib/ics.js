@@ -138,14 +138,15 @@ export const occurrenceOf = (ev, rid) => applyPatch({ ...ev, start: rid, recurre
 
 // toICS writes the calendar object for one event and one purpose.
 //   method: REQUEST (invite or update), CANCEL, REPLY (only = my address)
-//   rid: about this one occurrence of a repeating event only (a REPLY)
+//   rid: about this one occurrence of a repeating event only (a REPLY, or
+//        a REQUEST for a change to that occurrence alone)
 //   zone: where a time without a zone of its own is read (the viewer's)
 export function toICS(ev, { method, sequence, only, rid, zone = localZone } = {}) {
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Open Suite//Calendar//EN', 'CALSCALE:GREGORIAN', 'METHOD:' + method]
   if (ev.timeZone && !ev.showWithoutTime) lines.push(...timezoneBlock(ev.timeZone, new Date(parseWall(ev.start)).getUTCFullYear()))
   if (rid) lines.push(...eventLines(occurrenceOf(ev, rid), { method, sequence, only, recurrenceId: rid, master: ev, zone }))
   else lines.push(...eventLines(ev, { method, sequence, only, zone }))
-  if (method === 'REQUEST') {
+  if (method === 'REQUEST' && !rid) {
     for (const [r, patch] of Object.entries(ev.recurrenceOverrides || {})) {
       if (!patch || patch.excluded) continue
       lines.push(...eventLines(occurrenceOf(ev, r), { method, sequence, recurrenceId: r, master: ev, zone }))
@@ -239,6 +240,7 @@ export function parseICS(text) {
     start: start?.ms, end: end?.ms, allDay: !!start?.allDay,
     repeats: !!props.RRULE,
     occurrence: !!props['RECURRENCE-ID'], // about one occurrence of a repeating event
+    recurrenceId: readTime(props['RECURRENCE-ID'])?.ms, // which one, as an instant
     cancelled: props.STATUS?.value?.toUpperCase() === 'CANCELLED',
     sequence: parseInt(props.SEQUENCE?.value || '0', 10) || 0,
     organizer: props.ORGANIZER ? person(props.ORGANIZER) : null,
