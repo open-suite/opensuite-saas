@@ -125,10 +125,42 @@ const cell = (col, row) => ({ x: 46 + 90 * col - 45, y: 24 + 25 * row - 12 }) //
       await A.click('.compose-body')
       await A.keyboard.type('The numbers are in the Budget sheet.')
       await A.click('.compose >> text=Send')
-      await A.waitForSelector('.compose', { state: 'detached', timeout: 10000 })
+      // Sending is optimistic: the window closes and the message is at the
+      // top of Sent before the server has answered; Sent was fetched ahead.
+      await A.waitForSelector('.compose', { state: 'detached', timeout: 1000 })
+      await A.click('.mail-side > .folder[title="Sent"]')
+      await A.waitForSelector(`.mrow >> text=${subject}`, { timeout: 1000 })
+      await A.click('.mail-side > .folder[title="Inbox"]')
+      ok('mail: sent at once, and shown in Sent at once')
       await B.goto(BASE + '/mail')
       await B.waitForSelector(`.mrow >> text=${subject}`, { timeout: 15000 })
       ok('mail: delivered')
+      // Search shows what is on the device as it is typed, and an emptied
+      // box is the folder again at once (timed in the page, on DOM changes:
+      // a background tab runs no animation frames).
+      const searchMs = (text, cond) => B.evaluate(([text, cond]) => new Promise((done, fail) => {
+        const input = document.querySelector('.mail-search input')
+        const test = new Function('return ' + cond)
+        const start = performance.now()
+        const mo = new MutationObserver(() => test() && finish())
+        const finish = () => {
+          mo.disconnect()
+          done(performance.now() - start)
+        }
+        mo.observe(document.querySelector('.mail-list'), { subtree: true, childList: true, characterData: true })
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        if (test()) finish()
+        setTimeout(() => {
+          mo.disconnect()
+          fail(new Error('search: ' + cond))
+        }, 8000)
+      }), [text, cond])
+      const listed = await B.$$eval('.mrow', (l) => l.length)
+      const found = await searchMs('nothing-matches-' + subject, `document.querySelectorAll('.mrow').length === 0`)
+      const cleared = await searchMs('', `document.querySelectorAll('.mrow').length === ${listed}`)
+      if (found > 100 || cleared > 100) throw new Error(`search took ${Math.round(found)} ms, clearing it ${Math.round(cleared)} ms`)
+      ok(`mail: search shows results in ${Math.round(found)} ms, clearing it the folder in ${Math.round(cleared)} ms`)
       await B.click(`.mrow >> text=${subject}`)
       const body = await B.frameLocator('.msg iframe').locator('body').innerText()
       if (!body.includes('numbers are in the Budget sheet')) throw new Error('mail body missing: ' + body)

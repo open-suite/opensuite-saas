@@ -11,7 +11,7 @@ import {
   calendars, events, reminders, dismissReminder, today, joinMeeting, meetingLink, placeOf, findByUid, myPart, myAddress, isOrganizer, rsvp,
   importInvitation, syncCalendar, deleteOccurrence,
 } from '../lib/calendar.js'
-import { parseICS } from '../lib/ics.js'
+import { calendarPart, invitations, loadInvitation } from '../lib/mail.js'
 import { span, hhmm, dateKey } from '../lib/time.js'
 
 export function AgendaCard() {
@@ -65,31 +65,16 @@ export function Reminders() {
 
 // --- invitations in mail -----------------------------------------------------
 
-const parsed = new Map() // blob id -> parsed calendar message
-const isCalendar = (a) => a.type === 'text/calendar' || a.type === 'application/ics' || /\.ics$/i.test(a.name || '')
-export const calendarPart = (email) => (email.attachments || []).find(isCalendar)
-// The card stands for the calendar parts, so they are not listed as files.
-export const notCalendar = (a) => !isCalendar(a)
-
 const verb = { accepted: 'accepted', declined: 'declined', tentative: 'might attend' }
 
+// Invitation is the card for a message's calendar part. The part is usually
+// fetched with its conversation (lib/mail.js), so the card is drawn with the
+// message; otherwise it is asked for now.
 export function Invitation({ email }) {
   const part = calendarPart(email)
-  const [inv, setInv] = useState(part ? parsed.get(part.blobId) : null)
+  const inv = part && invitations.value[part.blobId]
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    if (!part || parsed.has(part.blobId)) return setInv(part ? parsed.get(part.blobId) : null)
-    let live = true
-    fetch(`/api/mail/blob/${part.blobId}/invite.ics?type=text%2Fcalendar&dl=1`, { credentials: 'same-origin' })
-      .then((r) => (r.ok ? r.text() : ''))
-      .then((text) => {
-        const p = text ? parseICS(text) : null
-        parsed.set(part.blobId, p)
-        if (live) setInv(p)
-      })
-      .catch(() => {})
-    return () => (live = false)
-  }, [part?.blobId])
+  useEffect(() => loadInvitation(part), [part?.blobId])
   const all = events.value // follow the calendar: answers show at once
   if (!part || !inv || !inv.start) return null
   const ev = all && findByUid(inv.uid)

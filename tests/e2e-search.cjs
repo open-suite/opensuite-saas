@@ -214,34 +214,44 @@ const call = (page, { method, url, body }) => page.evaluate(async ({ method, url
     await shot(A, 'palette-nothing')
     ok('says so when nothing matches')
 
-    // Results that arrive late must not push the row someone is on. Mail is
-    // slowed down, the selection is moved to the meeting below where mail
-    // will go, and the mail group has to wait until the selection moves up.
-    await A.route('**/api/mail/jmap', async (route) => {
-      await new Promise((r) => setTimeout(r, 900))
-      await route.continue()
+    // Results that arrive late must not push the row someone is on. On a
+    // device that holds no mail yet (the sender's own device holds the message
+    // since it was sent), mail search is slowed down and the mailbox kept from
+    // loading, the selection is moved to the meeting below where mail will
+    // go, and the mail group has to wait until the selection moves up.
+    const C = await b.open()
+    watch(C, 'admin on a new device')
+    let release
+    const held = new Promise((r) => (release = r))
+    await C.route('**/api/mail/jmap', async (route) => {
+      if (route.request().postData()?.includes('SearchSnippet')) await new Promise((r) => setTimeout(r, 900))
+      else await held
+      await route.continue().catch(() => {}) // one held across signing in was cancelled
     })
-    const top = (title) => A.$eval(`.search-panel .sr-row:has-text("${title}")`, (el) => Math.round(el.getBoundingClientRect().top))
-    await ask(A, tag)
+    await login(C, ADMIN.user, ADMIN.pass)
+    await open(C)
+    const top = (title) => C.$eval(`.search-panel .sr-row:has-text("${title}")`, (el) => Math.round(el.getBoundingClientRect().top))
+    await ask(C, tag)
     let at
     for (let i = 0; i < 8 && at?.group !== 'Meetings'; i++) { // further down when chat has a match too
-      await A.keyboard.press('ArrowDown')
-      at = (await rows(A)).find((r) => r.on)
+      await C.keyboard.press('ArrowDown')
+      at = (await rows(C)).find((r) => r.on)
     }
-    if (at?.group !== 'Meetings') throw new Error('expected the selection on the meeting: ' + JSON.stringify(await rows(A)))
+    if (at?.group !== 'Meetings') throw new Error('expected the selection on the meeting: ' + JSON.stringify(await rows(C)))
     const before = await top('Airship standup')
-    await settled(A)
-    if (await has(A, 'Mail', subject)) throw new Error('mail was inserted above the selected row')
+    await settled(C)
+    if (await has(C, 'Mail', subject)) throw new Error('mail was inserted above the selected row')
     if ((await top('Airship standup')) !== before) throw new Error('the selected row moved')
     for (let i = 0; i < 8 && at?.group !== 'Documents'; i++) { // up past any chat match, to above where mail goes
-      await A.keyboard.press('ArrowUp')
-      at = (await rows(A)).find((r) => r.on)
+      await C.keyboard.press('ArrowUp')
+      at = (await rows(C)).find((r) => r.on)
     }
-    await arrives(A, 'Mail', subject)
-    at = (await rows(A)).find((r) => r.on)
+    await arrives(C, 'Mail', subject)
+    at = (await rows(C)).find((r) => r.on)
     if (at?.group !== 'Documents') throw new Error('the selection should now be on a document: ' + JSON.stringify(at))
-    await A.unroute('**/api/mail/jmap')
-    await shot(A, 'palette-late-results')
+    release()
+    await C.unroute('**/api/mail/jmap')
+    await shot(C, 'palette-late-results')
     ok('late results wait rather than move the selected row')
 
     // Keyboard: arrows move, Enter opens, the search is remembered.

@@ -94,6 +94,10 @@ function useList(groups, text, session, last) {
   for (const g of groups) for (const hit of g.hits) rows.push({ key: g.id + ':' + hit.id, group: g.id, icon: g.icon, hit, n: rows.length })
   if (last) rows.push({ key: END, group: END, hit: last, n: rows.length })
   const active = (sel.text === text && rows.find((r) => r.key === sel.key)) || rows[0]
+  // A selected hit may fetch what opening it needs (a mail conversation).
+  useEffect(() => {
+    active?.hit.warm?.()
+  }, [active?.key])
 
   const choose = (row) => {
     setSel({ text, key: row.key })
