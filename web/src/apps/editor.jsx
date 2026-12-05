@@ -810,7 +810,9 @@ export default function EditorView({ id }) {
     else if (e.code === 'KeyH' && e.shiftKey && e.altKey) canEdit && take(openHistory)
     else if (e.code === 'KeyH' && (e.shiftKey || !navigator.platform.includes('Mac'))) take(() => setFind({ replace: true }))
     else if (e.code === 'KeyC' && e.shiftKey) take(() => setDialog('count'))
-    else if (e.code === 'KeyK' && editable) take(actions.link)
+    // Cmd+K links selected text (or edits the link at the caret); with only
+    // a caret it is left to search, so the suite's search key works here too.
+    else if (e.code === 'KeyK' && editable && (!editor.state.selection.empty || editor.isActive('link'))) take(actions.link)
     else if (e.code === 'Backslash' && editable) take(clearFormatting)
   }
 
