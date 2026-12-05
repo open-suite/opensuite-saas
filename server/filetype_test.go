@@ -83,7 +83,15 @@ func TestSniffType(t *testing.T) {
 		{"ppt", oleWith("PowerPoint Document", 1), "application/vnd.ms-powerpoint"},
 		{"doc, directory far in", oleWith("WordDocument", 400), "application/msword"},
 		{"other OLE", oleWith("Contents", 0), ""},
-		{"text", []byte("hello there"), ""},
+		{"text", []byte("hello there\nsecond line"), "text/plain"},
+		{"text, accents", []byte("Bäckerei Müller, Dezember\n"), "text/plain"},
+		{"csv", []byte("Site,Date,Covers,Net\nCentral,2026-12-04,212,18420.50\nWaterfront,2026-12-04,148,12980.00"), "text/csv"},
+		{"csv, quoted commas", []byte("Name,Note\r\n\"Marsh, Anna\",ok\r\nBen,\"a, b\"\r\n"), "text/csv"},
+		{"csv, semicolons", []byte("Artikel;Menge\nMehl;20\nZucker;5\n"), "text/csv"},
+		{"tsv", []byte("a\tb\n1\t2\n"), "text/tab-separated-values"},
+		{"prose with commas", []byte("Dear Eve, thanks.\nSee you soon\n"), "text/plain"},
+		{"binary", []byte{0x00, 0x01, 0x02, 'a', 'b'}, ""},
+		{"latin-1", []byte("caf\xe9\n"), ""},
 		{"empty", nil, ""},
 	}
 	for _, c := range cases {
@@ -290,8 +298,18 @@ func TestFilesWithoutExtension(t *testing.T) {
 	if res.Header.Get("Content-Type") != "application/pdf" || res.Header.Get("Content-Disposition") != "attachment; filename*=UTF-8''old-report.pdf" {
 		t.Errorf("old file: %q %q", res.Header.Get("Content-Type"), res.Header.Get("Content-Disposition"))
 	}
+	// A CSV export without an extension is one, and previews as text.
+	a.upload("SalesSummary_20261204", "", "", []byte("Site,Covers\nCentral,212\nWaterfront,148\n"), &n)
+	if n.Name != "SalesSummary_20261204.csv" || n.Mime != "text/csv" {
+		t.Errorf("csv uploaded as %q %q", n.Name, n.Mime)
+	}
+	res = a.get("/api/files/" + n.ID + "/content")
+	res.Body.Close()
+	if res.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Errorf("csv served as %q", res.Header.Get("Content-Type"))
+	}
 	// Content nobody can tell keeps its name.
-	a.upload("notes", "", "", []byte("not a known kind"), &n)
+	a.upload("notes", "", "", []byte{0x00, 0x9f, 0x42, 0x13}, &n)
 	res = a.get("/api/files/" + n.ID + "/content?dl=1")
 	res.Body.Close()
 	if !strings.HasSuffix(res.Header.Get("Content-Disposition"), "''notes") {

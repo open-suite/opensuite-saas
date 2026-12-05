@@ -185,6 +185,7 @@ func (s *Server) createDoc(u *User, id, kind, title, folder string, snap []byte)
 	if err != nil {
 		return nil, 409, "That document already exists."
 	}
+	s.drive.changed(u.OrgID)
 	return &Doc{ID: id, Kind: kind, Title: title, Folder: folder, Access: "private", Owner: u.ID, Role: "owner", Created: t, Updated: t, Shares: []Share{}}, 0, ""
 }
 
@@ -254,6 +255,7 @@ func (s *Server) handleDocUpdate(w http.ResponseWriter, r *http.Request, u *User
 			}
 		}
 	}
+	s.drive.changed(u.OrgID)
 	ok(w, map[string]bool{"ok": true})
 }
 
@@ -267,6 +269,7 @@ func (s *Server) handleDocDelete(w http.ResponseWriter, r *http.Request, u *User
 	s.w.Exec(`DELETE FROM doc_updates WHERE doc_id = ?`, id)
 	s.w.Exec(`DELETE FROM doc_versions WHERE doc_id = ?`, id)
 	s.w.Exec(`DELETE FROM doc_editors WHERE doc_id = ?`, id)
+	s.drive.changed(u.OrgID)
 	ok(w, map[string]bool{"ok": true})
 }
 

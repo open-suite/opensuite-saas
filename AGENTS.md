@@ -171,6 +171,13 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
   guard on every move path. A document is filed by `docs.folder_id`. A new
   kind of document is one line each in `docKinds` (server and `lib/docs.js`)
   and `kindIcons`. Backups must include `<data>/files`.
+  Content URLs carry the file's version (`contentUrl(file)`, `?v=updated`)
+  and are then served cacheable, so what `warmFile`/`warmList` fetch ahead
+  (pictures decoded, PDFs drawn; the folder on screen at idle, a row on
+  hover) is what the preview shows. `GET /api/files/events` tells an open
+  Files screen that its organisation's drive changed (`s.drive.changed` on
+  every node and document write); it then lists again. "Open as …" and the
+  Word/OpenDocument preview share one fetch-and-convert (`prepare`).
 - **Calendar and contacts** (`server/calendar.go`, `lib/calendar.js`,
   `lib/contacts.js`). They live in the mail engine and go through
   `/api/mail/jmap` with the same account pinning. `Principal/*` stays

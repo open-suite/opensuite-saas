@@ -41,11 +41,16 @@ function write(promise) {
 }
 
 let refreshing = null
+let rerun = false // asked again while a listing was on its way: it may predate the change
 // refreshFiles reconciles the drive with the server: folders and files here,
 // documents through the boot object they arrive in.
 export function refreshFiles({ withDocs = false } = {}) {
   if (withDocs) refreshBoot()
-  refreshing ??= (async () => {
+  if (refreshing) {
+    rerun = true
+    return refreshing
+  }
+  refreshing = (async () => {
     for (let attempt = 0; attempt < 6; attempt++) {
       const started = performance.now()
       let fresh
@@ -70,7 +75,13 @@ export function refreshFiles({ withDocs = false } = {}) {
       }
       await new Promise((r) => setTimeout(r, 300))
     }
-  })().finally(() => (refreshing = null))
+  })().finally(() => {
+    refreshing = null
+    if (rerun) {
+      rerun = false
+      refreshFiles()
+    }
+  })
   return refreshing
 }
 
@@ -135,7 +146,9 @@ export function trail(id) {
 }
 
 export const itemHref = (i) => (i.type === 'folder' ? '/files/folder/' + i.id : i.type === 'file' ? '/files/file/' + i.id : docPath(i.ref))
-export const contentUrl = (id, dl) => `/api/files/${id}/content${dl ? '?dl=1' : ''}`
+// A file's content, named by its version so the browser keeps it (the server
+// sends it cacheable when v matches).
+export const contentUrl = (file, dl) => `/api/files/${file.id}/content?v=${file.updated}${dl ? '&dl=1' : ''}`
 export const publicUrl = (token) => `${location.origin}/f/${token}`
 // A link that opens a file for colleagues who already have access to it.
 export const fileLink = (node) => `${location.origin}/files/file/${node.id}`
@@ -393,7 +406,8 @@ export async function fetchText(url, limit = 1 << 20) {
   return res.text()
 }
 
-export async function fetchFile(node) {
-  const res = await api('GET', contentUrl(node.id, true), undefined, { raw: true })
+// fetchFile reads a file into memory; src is where its content comes from.
+export async function fetchFile(node, src = contentUrl(node)) {
+  const res = await api('GET', src, undefined, { raw: true })
   return new File([await res.blob()], node.name, { type: node.mime })
 }

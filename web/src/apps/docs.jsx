@@ -1,11 +1,11 @@
 // What documents of every kind share: their icon, turning an uploaded file
-// into one, and the dialogs for sharing and renaming. The list they live in
-// is the drive (apps/files.jsx).
+// into one, and the dialog for sharing. The list they live in is the
+// drive (apps/files.jsx).
 import { useState } from 'preact/hooks'
 import { FileText, Table2, Presentation, Lock, Building2, Globe, Copy } from 'lucide-preact'
 import { org, people, peopleById, toast } from '../lib/store.js'
 import { navigate } from '../lib/router.js'
-import { createDoc, docPath, renameDoc, shareDoc, convert } from '../lib/docs.js'
+import { createDoc, docPath, shareDoc, convert } from '../lib/docs.js'
 import { cx, pickFile, copyText } from '../lib/util.js'
 import { Avatar, Button, Modal, Field } from '../ui.jsx'
 
@@ -25,7 +25,8 @@ export async function importFile(folder = '') {
 }
 
 // importBlob does the same for a file already in hand (one in the drive).
-export async function importBlob(file, folder = '') {
+// html is a document's conversion when it has been made already.
+export async function importBlob(file, folder = '', html = null) {
   const ext = file.name.split('.').pop().toLowerCase()
   const title = file.name.replace(/\.[^.]+$/, '')
   try {
@@ -41,8 +42,7 @@ export async function importBlob(file, folder = '') {
       const { doc } = createDoc('sheet', { title, folder, snapshot: await toBase64(new Blob([snap])) })
       navigate(docPath(doc))
     } else {
-      const res = await convert(ext === 'markdown' ? 'md' : ext, 'html', file)
-      const html = await res.text()
+      html ??= await (await convert(ext === 'markdown' ? 'md' : ext, 'html', file)).text()
       const { doc } = createDoc('doc', { title, folder })
       sessionStorage.setItem('os:import:' + doc.id, html)
       navigate(docPath(doc))
@@ -72,7 +72,7 @@ export function ShareDialog({ doc, onClose, save = (change) => shareDoc(doc, cha
   const owner = peopleById.value[doc.owner]
   const copy = async () => toast((await copyText(link.url)) ? 'Link copied' : "The link couldn't be copied.")
   return (
-    <Modal title={`Share "${doc.title || 'Untitled'}"`} onClose={onClose} footer={<Button kind="primary" onClick={onClose}>Done</Button>}>
+    <Modal title={mine ? `Share "${doc.title || 'Untitled'}"` : `Who has access to "${doc.title || 'Untitled'}"`} onClose={onClose} footer={<Button kind="primary" onClick={onClose}>Done</Button>}>
       <Field label="General access">
         <div class="row" style={{ flexWrap: 'wrap' }}>
           <button class={cx('btn', doc.access === 'private' && 'btn-primary')} disabled={!mine} onClick={() => save({ access: 'private' })}><Lock size={15} /> Only people added</button>
@@ -128,16 +128,6 @@ export function ShareDialog({ doc, onClose, save = (change) => shareDoc(doc, cha
           </div>
         </Field>
       )}
-    </Modal>
-  )
-}
-
-export function RenameDialog({ doc, onClose, save = (title) => renameDoc(doc, title) }) {
-  const [title, setTitle] = useState(doc.title)
-  const submit = (e) => { e.preventDefault(); if (title.trim()) save(title.trim()); onClose() }
-  return (
-    <Modal title="Rename" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" onClick={submit}>Rename</Button></>}>
-      <form onSubmit={submit}><input class="input" autofocus value={title} onInput={(e) => setTitle(e.target.value)} onFocus={(e) => e.target.select()} /></form>
     </Modal>
   )
 }

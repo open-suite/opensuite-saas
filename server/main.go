@@ -51,13 +51,14 @@ type Config struct {
 }
 
 type Server struct {
-	cfg  Config
-	w    *sql.DB // single writer
-	r    *sql.DB // readers
-	hub  *Hub
-	tls  *CertManager
-	lim  *limiter
-	http *http.Client
+	cfg   Config
+	w     *sql.DB // single writer
+	r     *sql.DB // readers
+	hub   *Hub
+	drive driveEvents // open Files screens, told when their drive changes
+	tls   *CertManager
+	lim   *limiter
+	http  *http.Client
 
 	ops    []*apiOp       // the public API (api.go), also served as MCP tools
 	engine *contentEngine // reads and writes document content (engine.go)

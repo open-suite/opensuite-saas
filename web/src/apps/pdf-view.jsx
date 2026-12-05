@@ -54,7 +54,8 @@ function entry(key, bytes) {
     if (old.users === 0 && k !== key) {
       docs.delete(k)
       ahead.delete(k)
-      old.p.then((d) => d.destroy(), () => {})
+      // pdf.js frees a document through the task that loaded it.
+      old.p.then((d) => d.loadingTask.destroy(), () => {})
     }
   }
   return e
@@ -137,14 +138,14 @@ let warmed = null
 export function warm() {
   warmed ??= (async () => {
     start()
-    const doc = await pdfjs.getDocument({ ...options, data: tinyPdf() }).promise
-    const page = await doc.getPage(1)
+    const task = pdfjs.getDocument({ ...options, data: tinyPdf() })
+    const page = await (await task.promise).getPage(1)
     const viewport = page.getViewport({ scale: 2 })
     const canvas = document.createElement('canvas')
     canvas.width = viewport.width
     canvas.height = viewport.height
     await page.render({ canvas, viewport }).promise
-    await doc.destroy()
+    await task.destroy()
   })().catch(() => {})
   return warmed
 }
