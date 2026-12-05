@@ -335,6 +335,7 @@ async function sibling(page, url, opened) {
     await A.keyboard.press('Escape')
     await A.waitForSelector('.sl-show', { state: 'detached' })
     await P.waitForFunction(() => document.querySelector('.sl-pr-label').textContent === 'The slide show has ended', null, { timeout: 5000 })
+    await shot(P, 'presenter-ended')
     ok('deck: slide show runs, the presenter view drives it from a second window and learns when it ends')
 
     // --- out: PDF pages and PowerPoint, and back in ----------------------------
