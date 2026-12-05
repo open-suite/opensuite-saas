@@ -378,7 +378,9 @@ export function rsvp(ev, status, rid = null) {
   if (rid) {
     const one = { ...ev.recurrenceOverrides?.[rid], [path]: status }
     next = { ...ev, recurrenceOverrides: { ...ev.recurrenceOverrides, [rid]: one } }
-    patch = { ['recurrenceOverrides/' + rid]: one }
+    // Whole, as saveEvent sends it: the engine refuses a patch below a
+    // recurrenceOverrides the event does not have yet.
+    patch = { recurrenceOverrides: next.recurrenceOverrides }
   } else {
     next = answered(ev, status, me())
     patch = { [path]: status }

@@ -305,9 +305,27 @@ function collect(page, name, problems) {
       await editor(A, { title: 'Soon ' + tag, date: ymd(soon), from: hm(soon), to: hm(new Date(soon.getTime() + 1800000)) })
       await saveEditor(A)
       await A.waitForSelector(`.reminder:has-text("Soon ${tag}")`, { timeout: 8000 })
+      // It covers none of the screen's controls, and goes under what opens on top.
+      const covered = await A.evaluate(() => {
+        const r = document.querySelector('.reminder').getBoundingClientRect()
+        return [...document.querySelectorAll('.cal-bar button, .cal-side button')].filter((b) => {
+          const c = b.getBoundingClientRect()
+          return c.width && c.left < r.right && c.right > r.left && c.top < r.bottom && c.bottom > r.top
+        }).map((b) => b.textContent.trim() || b.getAttribute('aria-label'))
+      })
+      if (covered.length) throw new Error('the reminder covers ' + covered.join(', '))
+      await A.keyboard.press('c')
+      await A.waitForSelector('.ev-form')
+      const onTop = await A.evaluate(() => {
+        const r = document.querySelector('.reminder').getBoundingClientRect()
+        return document.querySelector('.reminders').contains(document.elementFromPoint(r.left + 20, r.top + 10))
+      })
+      if (onTop) throw new Error('the reminder sits above an open dialog')
+      await A.keyboard.press('Escape')
+      await A.waitForSelector('.ev-form', { state: 'detached' })
       await A.click('.reminder [aria-label="Dismiss"]')
       await A.waitForSelector('.reminder', { state: 'detached' })
-      ok('reminder: shows ten minutes before the start and can be dismissed')
+      ok('reminder: shows ten minutes before the start, covers no control, sits under a dialog, can be dismissed')
     }
 
     // --- cancelling tells the guest ---------------------------------------------------------------
