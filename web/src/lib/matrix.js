@@ -6,6 +6,7 @@ import { boot, patchBoot, peopleByMx, unread } from './store.js'
 import { post } from './api.js'
 import { kvGet, kvSet } from './idb.js'
 import { debounce, idle } from './util.js'
+import { fileMessage } from './chat-view.js'
 
 // { [roomId]: room } where room = { id, name, members, timeline, unread, prev, typing, ts }
 export const rooms = signal({})
@@ -249,22 +250,34 @@ export function sendText(roomId, body) {
   return sendContent(roomId, { kind: 'text', body }, async () => [{ msgtype: 'm.text', body }])
 }
 
-// sendFile shows the file from the device while it uploads; a picture keeps
-// that copy, so nothing reloads or changes size when the server confirms it.
-export function sendFile(roomId, file) {
-  const image = file.type.startsWith('image/')
+// sendFile shows the file from the device while it uploads. A picture's
+// size is read from the file before it is shown, so its echo is laid out at
+// its final size in its first frame; it keeps that copy, so nothing reloads
+// or changes size when the server confirms it.
+export async function sendFile(roomId, file) {
   const local = URL.createObjectURL(file)
-  return sendContent(roomId, { kind: image ? 'image' : 'file', body: file.name, size: file.size, local }, async () => {
-    const [up, size] = await Promise.all([
-      mx('POST', '/_matrix/media/v3/upload?filename=' + encodeURIComponent(file.name), file, true),
-      image ? createImageBitmap(file).then((b) => { const size = { w: b.width, h: b.height }; b.close(); return size }, () => ({})) : {},
-    ])
+  const dims = file.type.startsWith('image/') ? await pictureSize(local) : null
+  const { echo, content } = fileMessage(file, local, dims)
+  return sendContent(roomId, echo, async () => {
+    const up = await mx('POST', '/_matrix/media/v3/upload?filename=' + encodeURIComponent(file.name), file, true)
     const url = up.content_uri
     for (const key of [url, url + ':t']) {
       shown.set(key, local)
       media.set(key, Promise.resolve(local))
     }
-    return [{ msgtype: image ? 'm.image' : 'm.file', body: file.name, url, info: { mimetype: file.type, size: file.size, ...size } }, { url, ...size }]
+    return [content(url), { url }]
+  })
+}
+
+// pictureSize reads a picture's width and height as it is shown (turned
+// the way its camera meant), or null if the browser cannot show it. Only
+// the header is read: the picture is decoded later, when it is drawn.
+function pictureSize(url) {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => resolve(img.naturalWidth > 0 ? { w: img.naturalWidth, h: img.naturalHeight } : null)
+    img.onerror = () => resolve(null)
+    img.src = url
   })
 }
 

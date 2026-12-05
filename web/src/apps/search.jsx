@@ -34,9 +34,13 @@ function saveRecent(list) {
     localStorage.setItem(RECENT, JSON.stringify(recentStore.value))
   } catch {}
 }
+// remember keeps a search once the hit it opened is on screen: the write to
+// localStorage took 10 to 20 ms of the Enter that opens a person's
+// conversation, and is no part of showing it.
 function remember(text) {
   text = text.trim()
-  if (text.length >= 2) saveRecent([text, ...recent.value.filter((r) => r.toLowerCase() !== text.toLowerCase())].slice(0, 8))
+  if (text.length < 2) return
+  requestAnimationFrame(() => setTimeout(() => saveRecent([text, ...recent.value.filter((r) => r.toLowerCase() !== text.toLowerCase())].slice(0, 8))))
 }
 const forget = (text) => saveRecent(recent.value.filter((r) => r !== text))
 

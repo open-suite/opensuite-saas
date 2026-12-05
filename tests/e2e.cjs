@@ -9,6 +9,7 @@
 const fs = require('fs')
 const path = require('path')
 const { connect, login, fakeMedia, collect, BASE } = require('./browser.cjs')
+const { photoPng } = require('./fixtures.cjs')
 
 const { state, save } = require('./browser.cjs').remember()
 const steps = process.argv.slice(2)
@@ -216,6 +217,33 @@ const cell = (col, row) => ({ x: 46 + 90 * col - 45, y: 24 + 25 * row - 12 }) //
       const days = await A.$$eval('.timeline .day', (e) => e.map((x) => x.textContent))
       if (days.length !== new Set(days).size) throw new Error('a day divider repeats: ' + days.join(', '))
       ok('chat: one divider per day')
+      // A sent photo has its final size from its first frame, so the view
+      // that followed it to the end stays there: the whole photo in view.
+      await A.evaluate(() => {
+        window.__shots = []
+        const before = document.querySelectorAll('.timeline .shot').length
+        const each = () => {
+          const tl = document.querySelector('.timeline')
+          const all = tl.querySelectorAll('.shot')
+          const el = all.length > before && all[all.length - 1]
+          if (el) {
+            const r = el.getBoundingClientRect()
+            const t = tl.getBoundingClientRect()
+            window.__shots.push({ size: `${Math.round(r.width)}x${Math.round(r.height)}`, inView: r.top >= t.top - 1 && r.bottom <= t.bottom + 1, pending: !!el.closest('.pending') })
+          }
+          if (window.__shots.length < 1800) requestAnimationFrame(each)
+        }
+        requestAnimationFrame(each)
+      })
+      await A.setInputFiles('.composer input[type=file]', { name: 'e2e-photo.png', mimeType: 'image/png', buffer: photoPng(1000, 750) })
+      await A.waitForSelector('.timeline .bubble-row:last-child:not(.pending) img.shot', { timeout: 20000 })
+      await A.waitForTimeout(500)
+      const shots = await A.evaluate(() => window.__shots)
+      const sizes = [...new Set(shots.map((s) => s.size))]
+      if (sizes.length !== 1 || sizes[0] !== '420x315') throw new Error('the photo changed size after it showed: ' + sizes.join(', '))
+      if (shots.some((s) => !s.inView)) throw new Error('the sent photo was not wholly in view in ' + shots.filter((s) => !s.inView).length + ' frames')
+      if (!shots.some((s) => s.pending) || shots[shots.length - 1].pending) throw new Error('expected the photo from its echo to its confirmation')
+      ok('chat: a sent photo keeps one size and stays in view from echo to confirmation')
     }
 
     if (want('meet')) {
