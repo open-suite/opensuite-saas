@@ -226,7 +226,7 @@ export default function SheetView({ id }) {
   if (!doc) {
     return (
       <div class="page">
-        {confirmed.value && <Empty icon={FileX2} title="This spreadsheet isn't available" text="It may have been deleted, or it hasn't been shared with you."><Button onClick={() => navigate('/docs')}>Back to Docs</Button></Empty>}
+        {confirmed.value && <Empty icon={FileX2} title="This spreadsheet isn't available" text="It may have been deleted, or it hasn't been shared with you."><Button onClick={() => navigate('/docs')}>Back to Files</Button></Empty>}
       </div>
     )
   }
@@ -239,7 +239,7 @@ export default function SheetView({ id }) {
   const rect = editing ? live.rect(live.sel.row, live.sel.col) : null
   const sheets = live ? live.sheets : []
   const others = live ? [...new Map([...live.peers.values()].map((p) => [p.u.id, p.u])).values()] : []
-  const status = !live ? '' : !live.online ? 'Offline · saved on this device' : live.saved ? 'Saved' : 'Saving…'
+  const status = !live ? '' : live.offline ? 'Offline · saved on this device' : live.saved ? 'Saved' : 'Saving…'
   const ref = live ? (live.sel.r1 === live.sel.r2 && live.sel.c1 === live.sel.c2 ? colName(live.sel.col) + live.sel.row : `${colName(live.sel.c1)}${live.sel.r1}:${colName(Math.min(live.sel.c2, 16384))}${Math.min(live.sel.r2, 1048576)}`) : ''
   const exportCsv = () => {
     const e = extent(live.model, live.sheet)
@@ -348,7 +348,7 @@ export default function SheetView({ id }) {
   return (
     <div class="sheet-view">
       <div class="doc-bar with-menus">
-        <IconButton icon={ArrowLeft} label="All docs" onClick={() => navigate('/docs')} />
+        <IconButton icon={ArrowLeft} label="Back to Files" onClick={() => navigate('/docs')} />
         <div class="doc-head">
           <div class="doc-head-top">
             <input class="doc-title" aria-label="Title" placeholder="Untitled" value={doc.title} disabled={!canEdit} ref={titleInput}
