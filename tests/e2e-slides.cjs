@@ -304,7 +304,8 @@ async function sibling(page, url, opened) {
     await A.waitForFunction(() => document.querySelector('.sl-show-count').textContent.trim().startsWith('1 /'), null, { timeout: 5000 })
     await A.keyboard.press('Escape')
     await A.waitForSelector('.sl-show', { state: 'detached' })
-    ok('deck: slide show runs, and the presenter view drives it from a second window')
+    await P.waitForFunction(() => document.querySelector('.sl-pr-label').textContent === 'The slide show has ended', null, { timeout: 5000 })
+    ok('deck: slide show runs, the presenter view drives it from a second window and learns when it ends')
 
     // --- out: PDF pages and PowerPoint, and back in ----------------------------
     const pages = await A.evaluate(() => {
