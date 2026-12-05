@@ -172,6 +172,7 @@ export class Sheet {
     this.redos = []
     this.view = null // id of the filter view open on this screen only
     this.painter = null // styles picked up by Paint format, until used
+    this.filling = null // { r2, c2 } the fill handle is being dragged to
     this.cf = { rules: [], stats: new Map() } // conditional formatting on the open sheet
     this.sheetRules = []
     this.confirmed = { seq: 0, bytes: null } // the device copy's confirmed half
@@ -953,11 +954,40 @@ export class Sheet {
       ctx.strokeRect(px0, py0, X(pb.c2) - px0, Y(pb.r2) - py0)
       ctx.setLineDash([])
     }
+    if (this.filling) {
+      const fx0 = this.colLeft(c1)
+      const fy0 = this.rowTop(r1)
+      ctx.setLineDash([4, 3])
+      ctx.strokeStyle = T.accent
+      ctx.lineWidth = 1.5
+      ctx.strokeRect(fx0, fy0, X(this.filling.c2) - fx0, Y(this.filling.r2) - fy0)
+      ctx.setLineDash([])
+    }
     const a = this.rect(row, col)
     ctx.strokeStyle = T.accent
     ctx.lineWidth = 2
     ctx.strokeRect(a.x, a.y, a.w - 1, a.h - 1)
+    // The fill handle, at the selection's bottom-right corner.
+    const hc = this.handle()
+    if (hc) {
+      ctx.fillStyle = T.bg
+      ctx.fillRect(hc.x - 4, hc.y - 4, 8, 8)
+      ctx.fillStyle = T.accent
+      ctx.fillRect(hc.x - 3, hc.y - 3, 6, 6)
+    }
     ctx.restore()
+  }
+
+  // Where the fill handle is on screen, or null when there is none.
+  handle() {
+    const { r2, c2 } = this.sel
+    if (!this.canEdit || r2 >= MAXR || c2 >= MAXC || r2 > this.R || c2 > this.C) return null
+    return { x: Math.round(this.colLeft(c2 + 1)) - 1, y: Math.round(this.rowTop(r2 + 1)) - 1 }
+  }
+
+  onHandle(h) {
+    const hc = !h.head && this.handle()
+    return !!hc && Math.abs(h.x - hc.x) <= 5 && Math.abs(h.y - hc.y) <= 5
   }
 
   paintText(ctx, cell, b, r, c, g, cb) {
@@ -1411,10 +1441,61 @@ export class Sheet {
     if (!this.model || !this.canEdit) return
     this.pushSelection()
     const clip = this.clip
-    if (clip && clip.csv === text) {
-      this.act((m) => m.pasteFromClipboard(clip.sheet, clip.range, clip.data, clip.cut))
-      if (clip.cut) this.clip = null
-    } else if (text) this.act((m) => m.pasteCsvText(this.area(), text))
+    if (clip && clip.csv === text) this.pasteClip(clip)
+    else if (text) this.act((m) => m.pasteCsvText(this.area(), text))
+  }
+
+  // pasteClip pastes our own copy, which keeps formulas and formatting. As in
+  // Excel, a selection that is a whole number of copies of the block is
+  // filled with it (one copied row into ten selected rows), as one action.
+  pasteClip(clip) {
+    const [a, b, c, d] = clip.range
+    const h = c - a + 1
+    const w = d - b + 1
+    const { r1, c1, r2, c2 } = this.sel
+    const ny = (r2 - r1 + 1) % h === 0 ? (r2 - r1 + 1) / h : 1
+    const nx = (c2 - c1 + 1) % w === 0 ? (c2 - c1 + 1) / w : 1
+    const tile = !clip.cut && ny * nx > 1 && ny * nx <= 10000 && r2 < MAXR && c2 < MAXC
+    this.act((m) => {
+      for (let y = 0; y < (tile ? ny : 1); y++) {
+        for (let x = 0; x < (tile ? nx : 1); x++) {
+          m.setSelectedCell(r1 + y * h, c1 + x * w)
+          m.pasteFromClipboard(clip.sheet, clip.range, clip.data, clip.cut)
+        }
+      }
+    })
+    this.pushSelection()
+    if (clip.cut) this.clip = null
+  }
+
+  // fill copies the selection's first row down through it (Fill down), or
+  // its first column across (Fill right), formulas moving with each cell. A
+  // single row or column takes the one above or to the left, as in Excel.
+  fill(down) {
+    let { r1, c1, r2, c2 } = this.styledArea()
+    if (down ? r1 === r2 && r1 === 1 : c1 === c2 && c1 === 1) return
+    if (down) {
+      if (r1 === r2) r1--
+      this.act((m) => m.autoFillRows({ sheet: this.sheet, row: r1, column: c1, width: c2 - c1 + 1, height: 1 }, r2))
+    } else {
+      if (c1 === c2) c1--
+      this.act((m) => m.autoFillColumns({ sheet: this.sheet, row: r1, column: c1, width: 1, height: r2 - r1 + 1 }, c2))
+    }
+  }
+
+  // fillTo is what dragging the fill handle does: the selection is carried
+  // on to the given row (down) or column (right), continuing a series where
+  // it has one (1, 2 gives 3, 4, …), and the selection grows to cover it.
+  fillTo(row, col) {
+    const { r1, c1, r2, c2 } = this.sel
+    const area = { sheet: this.sheet, row: r1, column: c1, width: c2 - c1 + 1, height: r2 - r1 + 1 }
+    if (row > r2) this.act((m) => m.autoFillRows(area, row))
+    else if (col > c2) this.act((m) => m.autoFillColumns(area, col))
+    else return
+    this.sel = { ...this.sel, r2: Math.max(r2, row), c2: Math.max(c2, col) }
+    this.pushSelection()
+    this.draw()
+    this.onChange()
   }
 
   undo() {
@@ -1529,6 +1610,11 @@ export class Sheet {
     e.preventDefault()
     this.wrap.focus()
     this.tabFrom = null
+    if (this.onHandle(h)) {
+      this.drag = { fill: true }
+      this.scroll.setPointerCapture(e.pointerId)
+      return
+    }
     const w = this.widget(h)
     if (w) {
       this.select(h.row, h.col)
@@ -1564,10 +1650,20 @@ export class Sheet {
     const d = this.drag
     if (!d) {
       const edge = this.edge(h)
-      this.scroll.style.cursor = edge ? (edge.col ? 'col-resize' : 'row-resize') : h.head ? 'default' : this.widget(h) ? 'pointer' : this.painter ? 'copy' : 'cell'
+      this.scroll.style.cursor = edge ? (edge.col ? 'col-resize' : 'row-resize') : h.head ? 'default' : this.onHandle(h) ? 'crosshair' : this.widget(h) ? 'pointer' : this.painter ? 'copy' : 'cell'
       return
     }
-    if (d.resize) {
+    if (d.fill) {
+      // Down or across, whichever way the pointer has gone further.
+      const { r2, c2 } = this.sel
+      const down = h.row - r2
+      const right = h.col - c2
+      const to = down > 0 && down >= right ? { r2: h.row, c2 } : right > 0 ? { r2, c2: h.col } : null
+      if (to?.r2 !== this.filling?.r2 || to?.c2 !== this.filling?.c2) {
+        this.filling = to
+        this.draw()
+      }
+    } else if (d.resize) {
       this.guide = d.resize.col ? { x: Math.max(this.colLeft(d.resize.col) + 12, h.x) } : { y: Math.max(this.rowTop(d.resize.row) + 8, h.y) }
       this.draw()
     } else if (d.cells) {
@@ -1590,7 +1686,12 @@ export class Sheet {
     try {
       this.scroll.releasePointerCapture(e.pointerId)
     } catch {}
-    if (d.resize && this.guide) {
+    if (d.fill) {
+      const to = this.filling
+      this.filling = null
+      if (to) this.fillTo(to.r2, to.c2)
+      else this.draw()
+    } else if (d.resize && this.guide) {
       const g = this.guide
       this.guide = null
       if (d.resize.col) {
@@ -1681,6 +1782,8 @@ export class Sheet {
       else if (key === 'r' && e.shiftKey) { e.preventDefault(); this.setStyle('alignment.horizontal', 'right') }
       else if (k === '\\') { e.preventDefault(); this.clearFormatting() }
       else if (key === 'a') { e.preventDefault(); this.selectAll() }
+      else if (key === 'd' && !e.shiftKey) { e.preventDefault(); if (this.canEdit) this.fill(true) }
+      else if (key === 'r' && !e.shiftKey) { e.preventDefault(); if (this.canEdit) this.fill(false) }
       else if (k.startsWith('Arrow')) {
         e.preventDefault()
         try {
@@ -1737,11 +1840,8 @@ export class Sheet {
     const text = e.clipboardData.getData('text/plain')
     const clip = this.clip
     this.pushSelection()
-    if (clip && clip.csv === text) {
-      // Our own copy: keep formulas and formatting.
-      this.act((m) => m.pasteFromClipboard(clip.sheet, clip.range, clip.data, clip.cut))
-      if (clip.cut) this.clip = null
-    } else if (text) {
+    if (clip && clip.csv === text) this.pasteClip(clip)
+    else if (text) {
       this.act((m) => m.pasteCsvText(this.area(), text))
     }
   }
