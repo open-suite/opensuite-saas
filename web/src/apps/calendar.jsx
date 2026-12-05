@@ -556,10 +556,22 @@ export default function Calendar() {
   const days = useMemo(() => Array.from({ length: Math.round((to - from) / DAY) }, (_, i) => addDays(from, i)), [from, to])
 
   useEffect(() => {
-    // A link such as /calendar?new=1 or ?day=2026-11-25 lands in the right place.
+    // A link such as /calendar?new=1 or ?day=2026-11-25 lands in the right
+    // place; with &event=<occurrence key> that event's details open on it.
     const p = new URLSearchParams(query.value)
     if (p.get('day')) cursor.value = startOfDay(new Date(p.get('day') + 'T12:00').getTime()) || cursor.value
     if (p.get('new')) newEvent()
+    const key = p.get('event')
+    const occ = key && occurrences(cursor.value, cursor.value + DAY).find((o) => o.key === key)
+    if (occ) {
+      // After the day is drawn, so the card sits beside the event.
+      requestAnimationFrame(() => {
+        const el = document.querySelector(`.cal [data-key="${CSS.escape(key)}"]`)
+        el?.scrollIntoView({ block: 'nearest' })
+        const r = el?.getBoundingClientRect()
+        openCard(occ, { currentTarget: el, clientX: r ? r.left + r.width / 2 : innerWidth / 2, clientY: r ? r.top : 160 })
+      })
+    }
     if (p.get('day') || p.get('new')) navigate('/calendar', { replace: true })
   }, [query.value])
 

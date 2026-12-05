@@ -127,7 +127,10 @@ function collect(page, name, problems) {
     if (today) {
       await A.goto(BASE + '/')
       await A.waitForSelector(`.agenda-card .list-row:has-text("${plan}") >> text=Join`)
-      ok("home: today's agenda lists it with Join")
+      await A.click(`.agenda-card .list-row:has-text("${plan}") .ellipsis`)
+      await A.waitForSelector(`.ev-card:has-text("${plan}")`)
+      await A.keyboard.press('Escape')
+      ok("home: today's agenda lists it with Join, and a row opens the event")
     }
     await A.goto(BASE + '/mail')
     await A.click(`.mrow:has-text("Accepted: ${plan}")`, { timeout: 20000 })

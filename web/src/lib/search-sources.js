@@ -125,7 +125,7 @@ addProvider({
     }
     return rank([...best.values()], q, (o) => [o.title, placeOf(o.inst), notesOf(o.inst), guestsOf(o.inst).map((g) => g.name + ' ' + g.email).join(' ')], (o) => -Math.abs(o.start - now)).map(({ item: o, score }) => ({
       id: o.id, title: o.title, sub: [span(o.start, o.end, o.allDay), placeOf(o.inst)].filter(Boolean).join(' · '),
-      when: o.start, href: '/calendar?day=' + dateKey(o.start), icon: CalendarDays, tone: 'meet', score,
+      when: o.start, href: '/calendar?day=' + dateKey(o.start) + '&event=' + encodeURIComponent(o.key), icon: CalendarDays, tone: 'meet', score,
     }))
   },
 })
