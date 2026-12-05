@@ -389,7 +389,7 @@ function Operator() {
   )
 }
 
-export function Admin() {
+export default function Admin() {
   const tab = parts.value[1] || 'people'
   // Everything paints from the device; these bring it up to date behind.
   useEffect(() => {

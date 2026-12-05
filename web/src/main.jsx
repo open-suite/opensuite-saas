@@ -26,7 +26,6 @@ import { startFiles } from './lib/files.js'
 import { Mail, prewarm as prewarmMail } from './apps/mail.jsx'
 import { Chat, lastChat } from './apps/chat.jsx'
 import { MeetHome } from './apps/meet.jsx'
-import { Admin } from './apps/admin.jsx'
 import { Account, Connect, loadConnect } from './apps/account.jsx'
 import { SearchPalette, SearchPage, SearchButton } from './apps/search.jsx'
 
@@ -39,6 +38,9 @@ const heavy = {
   room: () => import('./apps/room.jsx'),
   calendar: () => import('./apps/calendar.jsx'),
   contacts: () => import('./apps/contacts.jsx'),
+  // Only administrators open the console; its code is no part of the first
+  // download, and only theirs fetches it ahead.
+  admin: () => import('./apps/admin.jsx'),
 }
 const loaded = signal({})
 const loading = new Set()
@@ -125,7 +127,7 @@ function App() {
     startCalendar()
     startContacts()
     idle(() => {
-      Object.keys(heavy).forEach(load)
+      Object.keys(heavy).forEach((name) => (name !== 'admin' || isAdmin.value) && load(name))
       loadConnect()
       warmPdf()
       if (isAdmin.value) {
@@ -171,7 +173,7 @@ function App() {
     case 'd': view = <Heavy name="editor" id={p[1]} key={p[1]} />; break
     case 's': view = <Heavy name="sheet" id={p[1]} key={p[1]} />; break
     case 'p': view = <Heavy name="slides" id={p[1]} key={p[1]} />; break
-    case 'admin': view = isAdmin.value ? <Admin /> : <Home />; break
+    case 'admin': view = isAdmin.value ? <Heavy name="admin" /> : <Home />; break
     case 'account': view = <Account />; break
     case 'search': view = <SearchPage />; break
     default: view = <Home />
