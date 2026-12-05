@@ -113,6 +113,20 @@ function wrapLines(ctx, text, width) {
   return out
 }
 
+// fitNumber rounds a number shown in the General format to the decimals the
+// column has room for, as Excel does (95.571428571 shows as 95.57142857 in
+// a default-width column).
+function fitNumber(ctx, text, room) {
+  const m = /^-?\d+\.(\d+)$/.exec(text)
+  if (!m) return text
+  let out = text
+  for (let n = m[1].length - 1; n >= 0; n--) {
+    out = String(Number(Number(text).toFixed(n)))
+    if (ctx.measureText(out).width <= room) break
+  }
+  return out
+}
+
 // Uploaded workbooks and .csv files are converted to the engine's own format.
 export async function xlsxToSnapshot(bytes, name) {
   await engine()
@@ -570,6 +584,7 @@ export class Sheet {
       clip: this.hasClips && clipped(m, this.sheet, row, col, this, this.rev),
       border: st.border && (st.border.left || st.border.right || st.border.top || st.border.bottom) ? st.border : null,
       error: type === 16,
+      general: type === 1 && (!st.num_fmt || st.num_fmt === 'general'),
       check: rule?.type === 'checkbox' ? /^true$/i.test(text) : null,
       list: rule && (rule.type === 'list' || rule.type === 'range'),
       invalid: rule && text && !this.ruleOk(rule, text),
@@ -951,6 +966,11 @@ export class Sheet {
     const lh = Math.round(cell.px * 1.3)
     let lines = [cell.text]
     if (cell.wrap) lines = wrapLines(ctx, cell.text, Math.max(10, b.w - 10))
+    else if (cell.general) {
+      const room = b.w - 10
+      if (cell.fit?.room !== room) cell.fit = { room, text: ctx.measureText(cell.text).width > room ? fitNumber(ctx, cell.text, room) : cell.text }
+      lines = [cell.fit.text]
+    }
     const widths = lines.map((l) => ctx.measureText(l).width)
     const tw = Math.max(...widths)
     // Long text runs over empty neighbours to its right, unless it wraps or
