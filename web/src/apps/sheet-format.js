@@ -17,11 +17,12 @@ export const formats = [
   ['hh:mm', 'Time', '15:59'],
 ]
 
-// typedCurrency reads a number typed with a pound or euro sign, which the
-// engine would keep as text (it knows only the dollar's): £12.50, -€1,200.
-// Returns the plain number and that currency's format, or null.
+// typedCurrency reads a number typed with a pound sign (£12.50, -£1,200),
+// which the engine would keep as text: it reads dollar and euro amounts
+// itself, but not pounds. Returns the plain number and the pound format,
+// or null.
 export function typedCurrency(text) {
-  const m = /^\s*(-?)\s*([£€])\s*(-?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.?\d+)\s*$/.exec(text)
-  if (!m || (m[1] && m[3])) return null
-  return { value: m[1] + m[3] + m[4].replace(/,/g, ''), format: formats.find(([, , example]) => example.startsWith(m[2]))[0] }
+  const m = /^\s*(-?)\s*£\s*(-?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.?\d+)\s*$/.exec(text)
+  if (!m || (m[1] && m[2])) return null
+  return { value: m[1] + m[2] + m[3].replace(/,/g, ''), format: formats.find(([, , example]) => example.startsWith('£'))[0] }
 }
