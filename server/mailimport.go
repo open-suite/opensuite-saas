@@ -1606,16 +1606,16 @@ func (s *Server) handleImportStart(w http.ResponseWriter, r *http.Request, u *Us
 	}
 	s.w.Exec(`UPDATE mail_imports SET secret = ?, status = 'queued', error = '', heartbeat = 0 WHERE id = ?`, s.sealSecret(id, in.Password), id)
 	job := s.importJob(id)
-	if !s.startImport(s.importCtx(), job, in.Password) {
+	if !s.startImport(s.lifetime(), job, in.Password) {
 		fail(w, 409, "That import is already running.")
 		return
 	}
 	ok(w, s.importView(id, false))
 }
 
-// importCtx is the context background imports run under: the server's own,
+// lifetime is the context background work runs under (imports, feeds): the server's own,
 // so shutting down interrupts them (and they resume on start).
-func (s *Server) importCtx() context.Context {
+func (s *Server) lifetime() context.Context {
 	if s.baseCtx != nil {
 		return s.baseCtx
 	}

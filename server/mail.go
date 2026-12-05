@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -960,7 +961,9 @@ func (s *Server) handleMailUpload(w http.ResponseWriter, r *http.Request, u *Use
 }
 
 // handleMailEvents relays the engine's change feed so new mail appears
-// without polling.
+// without polling. The engine's feed carries the person's own account and
+// the groups they are an engine member of (users and group admins); the
+// groups they only view come from viewerFeeds, in the same format.
 func (s *Server) handleMailEvents(w http.ResponseWriter, r *http.Request, u *User) {
 	if !u.MailReady {
 		fail(w, 503, "Your mailbox is being set up.")
@@ -980,16 +983,130 @@ func (s *Server) handleMailEvents(w http.ResponseWriter, r *http.Request, u *Use
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(res.StatusCode)
 	fl, _ := w.(http.Flusher)
-	buf := make([]byte, 4096)
-	for {
-		n, err := res.Body.Read(buf)
-		if n > 0 {
-			w.Write(buf[:n])
-			if fl != nil {
-				fl.Flush()
+	if fl != nil {
+		fl.Flush()
+	}
+
+	// Whole events only, so the two sources never interleave inside one.
+	engine := make(chan []byte)
+	go func() {
+		defer close(engine)
+		br := bufio.NewReader(res.Body)
+		var ev []byte
+		for {
+			line, err := br.ReadBytes('\n')
+			ev = append(ev, line...)
+			if err != nil {
+				return
+			}
+			if len(bytes.TrimRight(line, "\r\n")) == 0 {
+				select {
+				case engine <- ev:
+				case <-r.Context().Done():
+					return
+				}
+				ev = nil
 			}
 		}
-		if err != nil {
+	}()
+	viewed := make(chan []byte, 8)
+	for _, g := range s.orgGroups(u.OrgID, u) {
+		if g.Role == "viewer" {
+			defer viewerFeeds.watch(s, g.mailID, viewed)()
+		}
+	}
+	for {
+		var ev []byte
+		select {
+		case e, open := <-engine:
+			if !open {
+				return
+			}
+			ev = e
+		case change := <-viewed:
+			ev = append(append([]byte("event: state\ndata: "), change...), '\n', '\n')
+		case <-r.Context().Done():
+			return
+		}
+		w.Write(ev)
+		if fl != nil {
+			fl.Flush()
+		}
+	}
+}
+
+// viewerFeeds tells a group's viewers when its mail changes. The engine
+// pushes an account's changes only to the account and its members; viewers
+// reach a group's folders through sharing, and get nothing (nor does the
+// engine administrator). So while at least one viewer of a group is
+// listening, the server asks the engine for the group's state once a second
+// and sends a change in the engine's own format when it moves. The engine's
+// states are opaque; the browser only needs to know that something changed.
+var viewerFeeds = &groupFeeds{subs: map[string]map[chan []byte]bool{}}
+
+var viewerFeedEvery = time.Second
+
+type groupFeeds struct {
+	mu   sync.Mutex
+	subs map[string]map[chan []byte]bool // group account id -> listeners
+}
+
+// watch adds a listener for a group account's changes; the returned function
+// removes it. The first listener starts the account's poll, the last one
+// leaving stops it.
+func (f *groupFeeds) watch(s *Server, account string, ch chan []byte) func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.subs[account] == nil {
+		f.subs[account] = map[chan []byte]bool{}
+		go f.poll(s, account)
+	}
+	f.subs[account][ch] = true
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		delete(f.subs[account], ch)
+	}
+}
+
+func (f *groupFeeds) poll(s *Server, account string) {
+	last := ""
+	for {
+		ctx, cancel := context.WithTimeout(s.lifetime(), 10*time.Second)
+		res, err := s.groupEngine(ctx,
+			jmapCall{"Email/get", map[string]any{"accountId": account, "ids": []string{}}},
+			jmapCall{"Mailbox/get", map[string]any{"accountId": account, "ids": []string{}}})
+		cancel()
+		var change []byte
+		if err == nil && len(res) == 2 {
+			var e, m struct{ State string }
+			json.Unmarshal(res[0].Args, &e)
+			json.Unmarshal(res[1].Args, &m)
+			if now := e.State + "/" + m.State; now != last {
+				if last != "" {
+					change, _ = json.Marshal(map[string]any{"@type": "StateChange", "changed": map[string]any{account: map[string]string{"Email": e.State, "Mailbox": m.State}}})
+				}
+				last = now
+			}
+		}
+		f.mu.Lock()
+		if len(f.subs[account]) == 0 {
+			delete(f.subs, account)
+			f.mu.Unlock()
+			return
+		}
+		for ch := range f.subs[account] {
+			if change != nil {
+				select {
+				case ch <- change:
+				default: // a listener that is behind will hear of the next change
+				}
+			}
+		}
+		f.mu.Unlock()
+		select {
+		case <-time.After(viewerFeedEvery):
+		case <-s.lifetime().Done():
 			return
 		}
 	}
