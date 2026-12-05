@@ -1,5 +1,6 @@
 // The calendar screen: month, week, day and agenda over the events held on
 // the device. Nothing here waits on the network to draw.
+import { render } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { ChevronLeft, ChevronRight, Plus, MoreHorizontal, CalendarDays, Bell, Video, Repeat as RepeatIcon } from 'lucide-preact'
@@ -632,4 +633,14 @@ export default function Calendar() {
       <CalendarForm />
     </div>
   )
+}
+
+// prewarm draws the screen once off the page while the browser is idle, so
+// the first real open runs on code the browser has already compiled (it
+// took about twice as long as later opens). Effects never run: the copy is
+// gone before the next frame.
+export function prewarm() {
+  const el = document.createElement('div')
+  render(<Calendar />, el)
+  render(null, el)
 }
