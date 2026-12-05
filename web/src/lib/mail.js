@@ -96,7 +96,8 @@ function makeBox(group) {
       slim[id] = e.bodyValues && bodies++ > 40 ? Object.fromEntries(SUMMARY.map((k) => [k, e[k]])) : e
     }
     const deliveries = Object.fromEntries(Object.entries(box.deliveries.value).filter(([id]) => slim[id]))
-    kvSet(store(), { user: boot.value?.mail?.address, mailboxes: box.mailboxes.value, lists: box.lists.value, emails: slim, threads: box.threads.value, identity: box.identity.value, deliveries })
+    const lists = Object.fromEntries(Object.entries(box.lists.value).map(([k, l]) => [k, { ...l, ids: l.ids.filter((id) => !isLocal(id)) }]))
+    kvSet(store(), { user: boot.value?.mail?.address, mailboxes: box.mailboxes.value, lists, emails: slim, threads: box.threads.value, identity: box.identity.value, deliveries })
   }, 1000)
 
   // mergeDeliveries keeps the latest submission of each message.
@@ -171,9 +172,10 @@ function makeBox(group) {
     const cur = box.lists.value[key]
     mergeEmails(g.list || [], since)
     box.threads.value = { ...box.threads.value, ...Object.fromEntries((t.list || []).map((x) => [x.id, x.emailIds])) }
-    // A message being sent shows until the server lists it (box.send).
-    const sending = key === box.byRole('sent')?.id ? (cur?.ids || []).filter(isLocal) : []
-    const ids = more && cur ? [...cur.ids, ...q.ids.filter((id) => !cur.ids.includes(id))] : [...sending, ...q.ids]
+    // A message being sent or a draft being saved shows until the server
+    // lists it (box.send, box.saveDraft).
+    const pending = (cur?.ids || []).filter(isLocal)
+    const ids = more && cur ? [...cur.ids, ...q.ids.filter((id) => !cur.ids.includes(id))] : [...pending, ...q.ids]
     box.lists.value = { ...box.lists.value, [key]: { ids, total: q.total ?? ids.length, at: Date.now() } }
     if (opened.has(key) && !more) warmTop(ids)
   }
@@ -417,17 +419,96 @@ function makeBox(group) {
     return email
   }
 
-  // saveDraft keeps an unsent message in Drafts. A message cannot be edited,
-  // so each save is a new one that replaces the copy saved before. It
-  // resolves to the new copy's id.
-  box.saveDraft = async (m, replaces) => {
-    const [set] = await call([['Email/set', { create: { d: draftEmail(m) }, ...(replaces ? { destroy: [replaces] } : {}) }]])
-    if (set.notCreated?.d) throw new Error(set.notCreated.d.description || "That draft couldn't be saved.")
-    // Drafts is on the device before it is opened.
+  // showLocal puts a message the server has not stored yet on screen: in its
+  // conversation and at the top of folder. It returns the message's local id.
+  function showLocal(email, { threadId, text = '', attachments = [] }, folder, keywords) {
+    const local = 'local-' + newId()
+    const shown = {
+      ...email, id: local, threadId: threadId || local, mailboxIds: { [folder]: true }, keywords,
+      receivedAt: new Date().toISOString(), preview: text.slice(0, 256), hasAttachment: attachments.length > 0,
+      attachments: attachments.map((a) => ({ blobId: a.blobId, type: a.type, name: a.name, size: a.size, disposition: 'attachment' })),
+    }
+    box.emails.value = { ...box.emails.value, [local]: shown }
+    box.threads.value = { ...box.threads.value, [shown.threadId]: [...(box.threads.value[shown.threadId] || []), local] }
+    const top = box.lists.value[folder]
+    if (top) box.lists.value = { ...box.lists.value, [folder]: { ...top, ids: [local, ...top.ids.filter((id) => box.emails.value[id]?.threadId !== shown.threadId)] } }
+    return local
+  }
+
+  // hide takes a message off the screen (a draft being replaced or dropped).
+  box.hide = (id) => {
+    box.threads.value = Object.fromEntries(Object.entries(box.threads.value).map(([k, ids]) => [k, ids.filter((x) => x !== id)]))
+    box.lists.value = Object.fromEntries(Object.entries(box.lists.value).map(([k, l]) => [k, l.ids.includes(id) ? { ...l, ids: l.ids.filter((x) => x !== id), total: Math.max(0, l.total - 1) } : l]))
+  }
+
+  // settle puts the server's id (and conversation) where a local one was, or
+  // (null) drops it. One hidden meanwhile stays hidden.
+  function settle(local, id, tid) {
+    const shown = box.emails.value[local]
+    if (!shown) return
+    const swap = (ids) => [...new Set(ids.flatMap((x) => (x !== local ? [x] : id ? [id] : [])))]
+    const { [local]: _, ...emails } = box.emails.value
+    if (id) emails[id] = { ...shown, ...emails[id], id, threadId: tid }
+    box.emails.value = emails
+    const threads = { ...box.threads.value }
+    const listed = (threads[shown.threadId] || []).includes(local)
+    const was = (threads[shown.threadId] || []).filter((x) => x !== local)
+    if (was.length) threads[shown.threadId] = was
+    else delete threads[shown.threadId]
+    if (id && listed) threads[tid] = [...(threads[tid] || []).filter((x) => x !== id), id]
+    box.threads.value = threads
+    box.lists.value = Object.fromEntries(Object.entries(box.lists.value).map(([k, l]) => [k, l.ids.includes(local) ? { ...l, ids: swap(l.ids) } : l]))
+    const { [local]: d, ...deliveries } = box.deliveries.value
+    if (id && d && !deliveries[id]) deliveries[id] = d
+    box.deliveries.value = deliveries
+    persist()
+  }
+
+  // saveDraft keeps an unsent message in Drafts. It is at the top of Drafts
+  // (and in its conversation) at once; the server is asked behind. A message
+  // cannot be edited, so each save is a new one that replaces the copy saved
+  // before: replaces is that copy's id, or a promise of one (a save on its
+  // way); the caller takes that copy off the screen (hide). fresh says there
+  // was none, so Drafts counts one more. saved resolves to the new copy's id.
+  box.saveDraft = (m, { replaces = null, fresh = false } = {}) => {
     const drafts = box.byRole('drafts')?.id
-    if (drafts && !box.lists.value[drafts]) box.loadList(drafts).catch(() => {})
-    box.changed()
-    return set.created.d.id
+    const email = draftEmail(m)
+    const local = showLocal(email, m, drafts, { $draft: true, $seen: true })
+    if (fresh) bumpDrafts(1)
+    const saved = (async () => {
+      let set
+      try {
+        const old = await replaces
+        ;[set] = await call([['Email/set', { create: { d: email }, ...(old ? { destroy: [old] } : {}) }]])
+      } catch (e) {
+        settle(local, null)
+        box.changed()
+        throw e
+      }
+      if (set.notCreated?.d) {
+        settle(local, null)
+        box.changed()
+        throw new Error(set.notCreated.d.description || "That draft couldn't be saved.")
+      }
+      settle(local, set.created.d.id, set.created.d.threadId)
+      // Drafts is on the device before it is opened.
+      if (drafts && !box.lists.value[drafts]) box.loadList(drafts).catch(() => {})
+      box.changed()
+      return set.created.d.id
+    })()
+    saving.set(local, saved)
+    saved.catch(() => {}).finally(() => saving.delete(local))
+    return { local, saved }
+  }
+
+  // saving: the save of each draft on screen under a local id, so opening
+  // it before the server has it continues that save (box.pending).
+  const saving = new Map()
+  box.pending = (id) => saving.get(id)
+
+  // bumpDrafts changes the count of Drafts on screen until the server's.
+  function bumpDrafts(by) {
+    box.mailboxes.value = box.mailboxes.value.map((mb) => (mb.role === 'drafts' ? { ...mb, totalEmails: Math.max(0, (mb.totalEmails || 0) + by) } : mb))
   }
 
   box.dropDraft = async (id) => {
@@ -447,48 +528,15 @@ function makeBox(group) {
     const sent = box.byRole('sent')?.id
     const me = box.identity.value
     const email = draftEmail(m)
-    const { to = [], cc = [], bcc = [], text = '', attachments = [] } = m
-
-    const local = 'local-' + newId()
-    const shown = {
-      ...email, id: local, threadId: threadId || local, mailboxIds: { [sent]: true }, keywords: { $seen: true },
-      receivedAt: new Date().toISOString(), preview: text.slice(0, 256), hasAttachment: attachments.length > 0,
-      attachments: attachments.map((a) => ({ blobId: a.blobId, type: a.type, name: a.name, size: a.size, disposition: 'attachment' })),
-    }
-    box.emails.value = { ...box.emails.value, [local]: shown }
-    box.threads.value = { ...box.threads.value, [shown.threadId]: [...(box.threads.value[shown.threadId] || []), local] }
-    const top = box.lists.value[sent]
-    if (top) box.lists.value = { ...box.lists.value, [sent]: { ...top, ids: [local, ...top.ids.filter((id) => box.emails.value[id]?.threadId !== shown.threadId)] } }
+    const { to = [], cc = [], bcc = [] } = m
+    const local = showLocal(email, { ...m, threadId }, sent, { $seen: true })
     box.deliveries.value = { ...box.deliveries.value, [local]: { state: 'sending', sentAt: '', recipients: [...to, ...cc, ...bcc].map((a) => ({ email: a.email, state: 'sending' })) } }
-    // hide takes the draft being replaced off the screen.
-    const hide = (id) => {
-      box.threads.value = Object.fromEntries(Object.entries(box.threads.value).map(([k, ids]) => [k, ids.filter((x) => x !== id)]))
-      box.lists.value = Object.fromEntries(Object.entries(box.lists.value).map(([k, l]) => [k, l.ids.includes(id) ? { ...l, ids: l.ids.filter((x) => x !== id), total: Math.max(0, l.total - 1) } : l]))
-    }
-
-    // rename puts the server's id where the local one was, or (null) drops it.
-    const rename = (id, tid) => {
-      const swap = (ids) => [...new Set(ids.flatMap((x) => (x !== local ? [x] : id ? [id] : [])))]
-      const { [local]: _, ...emails } = box.emails.value
-      if (id) emails[id] = { ...shown, ...emails[id], id, threadId: tid }
-      box.emails.value = emails
-      const threads = { ...box.threads.value }
-      const was = (threads[shown.threadId] || []).filter((x) => x !== local)
-      if (was.length) threads[shown.threadId] = was
-      else delete threads[shown.threadId]
-      if (id) threads[tid] = [...(threads[tid] || []).filter((x) => x !== id), id]
-      box.threads.value = threads
-      box.lists.value = Object.fromEntries(Object.entries(box.lists.value).map(([k, l]) => [k, l.ids.includes(local) ? { ...l, ids: swap(l.ids) } : l]))
-      const { [local]: d, ...deliveries } = box.deliveries.value
-      if (id && !deliveries[id]) deliveries[id] = d
-      box.deliveries.value = deliveries
-      persist()
-    }
+    const rename = (id, tid) => settle(local, id, tid)
     let set, sub, old = null
     try {
       // replaces is a draft's id, or a promise of one (a save on its way).
       old = await replaces
-      if (old) hide(old)
+      if (old) box.hide(old)
       ;[set, sub] = await call([
         ['Email/set', { create: { m: email }, ...(old ? { destroy: [old] } : {}) }],
         ['EmailSubmission/set', {
@@ -530,9 +578,15 @@ function makeBox(group) {
     }
     // The groups remembered on the device may be out of date (one deleted, or
     // the person taken off it): a group's mailbox is asked for only once the
-    // server has said the person still belongs to it.
+    // server has said the person still belongs to it. The server's answer is
+    // read here, not from groupBoxes: the effect that prunes that map starts
+    // only after the own mailbox has loaded, which can be after the answer.
     if (box.group) {
       await whenConfirmed()
+      if (!myGroups.value.some((g) => g.id === box.group.id)) {
+        if (groupBoxes.get(box.group.id) === box) groupBoxes.delete(box.group.id)
+        return
+      }
       if (groupBoxes.get(box.group.id) !== box) return
     }
     const calls = [['Mailbox/get', { properties: BOXES }]]

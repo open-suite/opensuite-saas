@@ -185,6 +185,8 @@ const cell = (col, row) => ({ x: 46 + 90 * col - 45, y: 24 + 25 * row - 12 }) //
       await B.keyboard.type('One more thing.')
       await B.click('.compose [aria-label="Save and close"]')
       await B.click('.mail-side button.folder[title="Drafts"]')
+      // It is in Drafts at once, before the server has stored it.
+      await B.waitForSelector(`.mrow:has-text("${subject}")`, { timeout: 1000 })
       await B.click(`.mrow:has-text("${subject}")`, { timeout: 15000 })
       await B.waitForSelector('.compose #c-to')
       if (!(await B.textContent('.compose-body')).includes('One more thing.')) throw new Error('the draft opened without its text')
