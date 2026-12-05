@@ -330,7 +330,11 @@ function collect(page, name, problems) {
 
     await A.goto(BASE + '/mail?compose=1')
     await A.waitForSelector('.compose')
-    if (!(await A.$(`#c-people option[value*="${mail}"]`)) || !(await A.$('#c-people option[value*="Grace Hopper"]'))) throw new Error('mail compose does not offer contacts and colleagues')
+    await A.type('#c-to', first.slice(0, 6))
+    await A.waitForSelector(`.compose .suggest:has-text("${mail}")`)
+    await A.fill('#c-to', '')
+    await A.type('#c-to', 'Grace H')
+    await A.waitForSelector('.compose .suggest:has-text("Grace Hopper")')
     await A.click('.compose [aria-label="Discard"]')
     await openCalendar(A, 'Agenda')
     await A.keyboard.press('c')

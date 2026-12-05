@@ -315,7 +315,7 @@ function GuestField({ guests, onChange }) {
         {options.length > 0 && (
           <div class="menu menu-left suggest" role="listbox">
             {options.map((o, i) => (
-              <button type="button" key={o.email} role="option" aria-selected={i === pick} class={cx('menu-item', i === pick && 'pick')} onPointerDown={(e) => { e.preventDefault(); add(o) }}>
+              <button type="button" key={o.email} role="option" aria-selected={i === pick} class={cx('menu-item', i === pick && 'hot')} onPointerDown={(e) => { e.preventDefault(); add(o) }}>
                 <Avatar name={o.name || o.email} id={o.email} size={22} />
                 <span class="ellipsis">{o.name || o.email}</span>
                 <span class="muted ellipsis">{o.name ? o.email : ''}</span>

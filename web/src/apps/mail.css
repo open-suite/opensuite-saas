@@ -61,12 +61,24 @@
 .dl-badge-wait { color: var(--warn); }
 .mrow .marks .dl-mark { display: inline-flex; color: var(--danger); }
 
+.msg-draft { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 10px; padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: 10px; background: transparent; text-align: left; color: var(--danger); }
+.msg-draft:hover { background: var(--sunken); }
+.msg-draft .dl-state { font-weight: 650; flex: none; }
+.mail-else { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.mail-else + .empty { height: auto; }
+.mail-keys { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
+.mail-keys dt { text-align: right; }
+.mail-keys dd { margin: 0; }
+.mail-keys kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; font: 600 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center; background: var(--sunken); }
+
 .compose { position: fixed; right: 24px; bottom: 0; z-index: 60; width: 580px; max-width: calc(100vw - 32px); height: min(620px, calc(100vh - 60px)); display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; box-shadow: var(--shadow-2); }
 .compose > header { display: flex; align-items: center; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--line); font-weight: 650; }
 .compose .line { display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line); min-height: 40px; }
 .compose .line label { color: var(--muted); width: 52px; flex: none; font-size: 13px; }
 .compose .line input { flex: 1; border: 0; outline: 0; background: transparent; height: 38px; min-width: 0; }
-.compose .line button { border: 0; background: transparent; color: var(--muted); font-size: 12.5px; }
+.compose .line > button { border: 0; background: transparent; color: var(--muted); font-size: 12.5px; }
+.compose .addr-field { position: relative; flex: 1; display: flex; min-width: 0; }
+.compose .addr-field .suggest { top: calc(100% + 1px); }
 .compose-body { flex: 1; overflow: auto; padding: 14px 16px; outline: none; line-height: 1.55; }
 .compose-body blockquote { margin: 8px 0 0; padding-left: 12px; border-left: 3px solid var(--line-strong); color: var(--muted); }
 .compose > footer { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }

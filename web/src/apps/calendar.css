@@ -170,8 +170,6 @@
 .gchip .x { border: 0; background: transparent; padding: 0; display: grid; color: var(--muted); }
 .guest-input { position: relative; flex: 1; min-width: 150px; }
 .guest-input input { width: 100%; border: 0; outline: 0; background: transparent; height: 26px; padding: 0 4px; }
-.suggest { width: max-content; max-width: 420px; min-width: 100%; }
-.suggest .menu-item.pick { background: var(--sunken); }
 .avail { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
 .avail-row { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 12px; }
 .avail-row .who { color: var(--ink-2); font-weight: 600; }

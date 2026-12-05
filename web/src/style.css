@@ -180,6 +180,8 @@ kbd { font: 11px var(--mono); color: var(--faint); margin-left: auto; padding-le
 .menu-item:disabled { opacity: 0.45; cursor: default; }
 .menu-sep { height: 1px; margin: 5px 0; background: var(--line); }
 .menu-item.hot { background: var(--sunken); }
+/* Address completion under a field (calendar guests, mail recipients). */
+.suggest { width: max-content; max-width: 420px; min-width: 100%; }
 
 /* --- editor menu bar (menubar.jsx) ------------------------------------- */
 .menubar { display: flex; align-items: center; gap: 0; height: 24px; margin-left: 2px; }

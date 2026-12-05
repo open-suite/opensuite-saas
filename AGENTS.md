@@ -138,6 +138,20 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
 - Locally: `node tests/fake-relay.cjs` and `OS_MAIL_RELAY=127.0.0.1:2525:relay:relay`
   for `dev/run.sh`; it refuses `reject@…` (550) and defers `later@…` (451).
 
+## Mail drafts and folder actions (added 2026-12-05)
+
+- Compose keeps its message in the Drafts folder of the mailbox it is sent
+  from (`box.saveDraft`): 2 s after a change, at once on close, and when
+  another message or another screen takes its place. A message cannot be
+  edited, so each save is a new one that replaces the last; `send` replaces
+  the draft in its own request. Nothing is kept only on the device.
+- Archive, Delete and Move act on the messages of the conversation that are
+  in the folder on screen (`here` in `apps/mail.jsx`), so a reply stays in
+  Sent; in a search or Starred, on all but those in Sent and Drafts.
+  `moveTo` returns an undo.
+- Search text goes through `textFilter`: the engine reads a lone "-" as an
+  operator and then finds nothing.
+
 ## The parts added on 2026-11-22
 
 - **Search** (`server/search.go`, `lib/search.js`, `lib/search-sources.js`).
@@ -291,8 +305,9 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
 - **One proxy rule.** Every mail endpoint (`/api/mail/jmap`, blob, upload,
   `files/from-mail`, `files/{id}/to-mail`, and every `/api/v1/mail/*`
   operation through `mailCall`) resolves `?group=` with `mailAccount` and
-  pins calls to that account. `groupCallOK` decides by role: viewers read
-  and set only `$seen` and their own read mark; nobody changes a group's
+  pins calls to that account. `groupCallOK` decides by role: viewers read,
+  mark read (never unread: the read state is shared) and set their own read
+  mark; nobody changes a group's
   folders, identity, filters or calendars, or imports into it. A group's
   standard folders are all made at creation, so nothing needs to create one.
   `shareWith` is refused from browsers for folders too (`groupwareCallOK`).

@@ -82,6 +82,10 @@ if (!state.colleague?.changed) throw new Error('run tests/e2e.cjs first: it adds
     if (await B.$('[aria-label="Reply (r)"]') || await B.$('text=Reply as')) throw new Error('a viewer is offered a reply as the group')
     if (!(await B.$('.read-bar [aria-label="Forward"]'))) throw new Error('a viewer has no forward')
     ok('viewer reads the group mail, with no reply as the group')
+    // The group's read state is shared: a viewer cannot make its mail unread
+    // (the server refuses it too: groups_test.go).
+    if (await B.$('.read-bar [aria-label="Mark unread"]')) throw new Error('a viewer is offered Mark unread')
+    ok('viewer is not offered Mark unread')
 
     // The user sees who read it and answers as the group.
     await A.goto(BASE + '/mail')
@@ -101,11 +105,20 @@ if (!state.colleague?.changed) throw new Error('run tests/e2e.cjs first: it adds
     await A.waitForSelector('.compose', { state: 'detached', timeout: 10000 })
     await A.waitForSelector(`.gr-activity >> text=Answered by you`, { timeout: 10000 })
     ok('user answered as the group, and the group sees who did')
+    // The group answered last: answering again goes to the colleague, not to the group.
+    await A.waitForFunction(() => document.querySelectorAll('.read-scroll .msg').length >= 2, null, { timeout: 15000 })
+    await A.click(`text=Reply as ${name}`)
+    await A.waitForSelector('.compose #c-to')
+    const again = await A.inputValue('#c-to')
+    if (!again.includes(state.colleague.user) || again.includes(group.email)) throw new Error("a reply after the group's own answer is addressed to: " + again)
+    await A.click('.compose [aria-label="Discard"]')
+    if ((await A.textContent('.read-scroll h1')) !== subject) throw new Error('the heading is not the conversation subject: ' + (await A.textContent('.read-scroll h1')))
+    ok("a reply after the group's own answer goes to the colleague; the heading keeps the subject")
 
     // The answer reaches the colleague from the group's address.
     await B.click('.mail-side button.folder[title="Inbox"]')
-    await B.waitForSelector(`.mrow >> text=Re: ${subject}`, { timeout: 20000 })
-    await B.click(`.mrow >> text=Re: ${subject}`)
+    await B.waitForSelector(`.mrow:has-text("${subject}")`, { timeout: 20000 })
+    await B.click(`.mrow:has-text("${subject}")`)
     const from = await B.locator('.msg .from').last().textContent() // the thread also holds the question, from her Sent
     if (!from.includes(group.email) || !from.includes(name)) throw new Error('the answer is not from the group: ' + from)
     ok('the colleague got the answer from ' + group.email)

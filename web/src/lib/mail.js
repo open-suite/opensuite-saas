@@ -6,7 +6,7 @@
 // (a shared inbox such as sales@). Each is a box with the same shape; the
 // server picks the group's mailbox from ?group= and decides by the person's
 // role what they may do in it.
-import { signal, computed, effect } from '@preact/signals'
+import { signal, computed, effect, untracked } from '@preact/signals'
 import { boot, unread, user, toast } from './store.js'
 import { navigate } from './router.js'
 import { api } from './api.js'
@@ -131,7 +131,7 @@ function makeBox(group) {
   function setMailboxes(list) {
     const order = { inbox: 0, drafts: 1, sent: 2, archive: 3, junk: 4, trash: 5 }
     box.mailboxes.value = [...list].sort((a, b) => (order[a.role] ?? 9) - (order[b.role] ?? 9) || a.name.localeCompare(b.name))
-    if (!box.group) unread.value = { ...unread.value, mail: list.find((m) => m.role === 'inbox')?.unreadEmails || 0 }
+    countUnread()
   }
 
   function mergeEmails(list) {
@@ -147,7 +147,7 @@ function makeBox(group) {
     const key = listKey(mailboxId, search)
     const cur = box.lists.value[key]
     const position = more && cur ? cur.ids.length : 0
-    const filter = search ? { text: search } : { inMailbox: mailboxId }
+    const filter = search ? textFilter(search) : mailboxId === STARRED ? { hasKeyword: '$flagged' } : { inMailbox: mailboxId }
     const [q, g, t, mb] = await call([
       ['Email/query', { filter, sort: [{ property: 'receivedAt', isAscending: false }], collapseThreads: true, position, limit: PAGE, calculateTotal: true }, 'q'],
       ['Email/get', { '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' }, properties: SUMMARY }, 'g'],
@@ -256,17 +256,43 @@ function makeBox(group) {
 
   // markRead marks messages read; in a group it also says who read them.
   box.markRead = (ids) => box.setKeywords(ids, box.group ? { $seen: true, [readMark(user.value.id)]: true } : { $seen: true })
+  // markUnread is its opposite, for the people who may write here: in a
+  // group the conversation stops saying that they read it.
+  box.markUnread = (ids) => box.setKeywords(ids, box.group ? { $seen: false, [readMark(user.value.id)]: false } : { $seen: false })
 
-  // moveTo files whole conversations into a folder and drops them from lists.
-  box.moveTo = async (ids, mailboxId) => {
+  // countMatches says how many conversations here a search finds.
+  box.countMatches = async (search) => {
+    const [q] = await call([['Email/query', { filter: textFilter(search), collapseThreads: true, limit: 1, calculateTotal: true }]])
+    return q.total || 0
+  }
+
+  // moveTo files messages into a folder and drops them from lists, on screen
+  // first. The caller picks the messages (those in the folder on screen, so
+  // a reply in Sent stays there). dest is a folder's id, or a promise of one
+  // (a folder made the first time it is wanted), so the screen never waits.
+  // It returns undo, which puts each message back where it was and the lists
+  // as they were.
+  box.moveTo = (ids, dest) => {
+    const mailboxId = typeof dest === 'string' ? dest : null
+    const before = box.lists.value
+    const where = Object.fromEntries(ids.map((id) => [id, box.emails.value[id]?.mailboxIds]).filter(([, m]) => m))
     const gone = new Set(ids)
-    box.lists.value = Object.fromEntries(Object.entries(box.lists.value).map(([k, l]) => [k, k === mailboxId ? l : { ...l, ids: l.ids.filter((id) => !gone.has(id)), total: Math.max(0, l.total - ids.filter((id) => l.ids.includes(id)).length) }]))
-    await box.update(ids, { mailboxIds: { [mailboxId]: true } }, (e) => ({ ...e, mailboxIds: { [mailboxId]: true } }))
+    box.lists.value = Object.fromEntries(Object.entries(before).map(([k, l]) => [k, k === mailboxId ? l : { ...l, ids: l.ids.filter((id) => !gone.has(id)), total: Math.max(0, l.total - ids.filter((id) => l.ids.includes(id)).length) }]))
+    const done = Promise.resolve(dest).then((id) => box.update(ids, { mailboxIds: { [id]: true } }, (e) => ({ ...e, mailboxIds: { [id]: true } })))
+    const undo = async () => {
+      box.lists.value = { ...box.lists.value, ...Object.fromEntries(Object.entries(before).filter(([k]) => k !== mailboxId)) }
+      box.emails.value = { ...box.emails.value, ...Object.fromEntries(Object.entries(where).map(([id, m]) => [id, { ...box.emails.value[id], mailboxIds: m }])) }
+      persist()
+      await done.catch(() => {})
+      await call([['Email/set', { update: Object.fromEntries(Object.entries(where).map(([id, m]) => [id, { mailboxIds: m }])) }]])
+      box.refreshCounts()
+    }
+    return { done, undo }
   }
 
   box.destroy = async (ids) => {
     const gone = new Set(ids)
-    box.lists.value = Object.fromEntries(Object.entries(box.lists.value).map(([k, l]) => [k, { ...l, ids: l.ids.filter((id) => !gone.has(id)) }]))
+    box.lists.value = Object.fromEntries(Object.entries(box.lists.value).map(([k, l]) => [k, { ...l, ids: l.ids.filter((id) => !gone.has(id)), total: Math.max(0, l.total - ids.filter((id) => l.ids.includes(id)).length) }]))
     await call([['Email/set', { destroy: ids }]])
     box.refreshCounts()
   }
@@ -293,17 +319,13 @@ function makeBox(group) {
     return { blobId: res.blobId, type: file.type || 'application/octet-stream', name: file.name, size: file.size }
   }
 
-  // send stores the message and submits it in one request; the server moves
-  // it from Drafts to Sent once it has been accepted for delivery. A reply
-  // from a group marks the message it answers, so the group sees who did.
-  box.send = async ({ to, cc, bcc, subject, html, text, attachments = [], inReplyTo, references, answers }) => {
-    const drafts = box.byRole('drafts')?.id
-    const sent = box.byRole('sent')?.id
+  // draftEmail is a message in Drafts, as JMAP creates it.
+  function draftEmail({ to, cc, bcc, subject, html, text, attachments = [], inReplyTo, references }) {
     const me = box.identity.value
     const email = {
-      mailboxIds: { [drafts]: true },
+      mailboxIds: { [box.byRole('drafts')?.id]: true },
       keywords: { $draft: true, $seen: true },
-      from: [{ name: box.group ? box.group.name : me.name, email: me.email }],
+      from: [{ name: box.group ? box.group.name : me?.name || user.value?.name, email: me?.email || box.address() }],
       to, cc, bcc, subject,
       bodyValues: { t: { value: text }, h: { value: html } },
       textBody: [{ partId: 't', type: 'text/plain' }],
@@ -312,15 +334,48 @@ function makeBox(group) {
     }
     if (inReplyTo) email.inReplyTo = inReplyTo
     if (references) email.references = references
+    return email
+  }
+
+  // saveDraft keeps an unsent message in Drafts. A message cannot be edited,
+  // so each save is a new one that replaces the copy saved before. It
+  // resolves to the new copy's id.
+  box.saveDraft = async (m, replaces) => {
+    const [set] = await call([['Email/set', { create: { d: draftEmail(m) }, ...(replaces ? { destroy: [replaces] } : {}) }]])
+    if (set.notCreated?.d) throw new Error(set.notCreated.d.description || "That draft couldn't be saved.")
+    // Drafts is on the device before it is opened.
+    const drafts = box.byRole('drafts')?.id
+    if (drafts && !box.lists.value[drafts]) box.loadList(drafts).catch(() => {})
+    box.changed()
+    return set.created.d.id
+  }
+
+  box.dropDraft = async (id) => {
+    await call([['Email/set', { destroy: [id] }]])
+    box.changed()
+  }
+
+  // send stores the message and submits it in one request (replacing the
+  // draft it was written in, if any); the server moves it from Drafts to
+  // Sent once it has been accepted for delivery. A reply from a group marks
+  // the message it answers, so the group sees who did.
+  box.send = async ({ replaces, answers, ...m }) => {
+    const drafts = box.byRole('drafts')?.id
+    const sent = box.byRole('sent')?.id
+    const me = box.identity.value
+    const email = draftEmail(m)
     const [set, sub] = await call([
-      ['Email/set', { create: { m: email } }],
+      ['Email/set', { create: { m: email }, ...(replaces ? { destroy: [replaces] } : {}) }],
       ['EmailSubmission/set', {
         create: { s: { identityId: me.id, emailId: '#m' } },
         onSuccessUpdateEmail: { '#s': { ['mailboxIds/' + drafts]: null, ['mailboxIds/' + sent]: true, 'keywords/$draft': null } },
       }],
     ])
     const err = set.notCreated?.m || sub.notCreated?.s
-    if (err) throw new Error(err.description || "That message couldn't be sent.")
+    if (err) {
+      // A message stored but not submitted stays in Drafts as the draft.
+      throw Object.assign(new Error(err.description || "That message couldn't be sent."), { draft: set.created?.m?.id })
+    }
     if (box.group && answers) box.setKeywords([answers], { $answered: true, [replyMark(user.value.id)]: true }).catch(() => {})
     else box.refreshCounts()
   }
@@ -335,10 +390,8 @@ function makeBox(group) {
       box.threads.value = saved.threads || {}
       box.identity.value = saved.identity || null
       box.deliveries.value = saved.deliveries || {}
-      if (!box.group) {
-        unread.value = { ...unread.value, mail: box.byRole('inbox')?.unreadEmails || 0 }
-        if (box.mailboxes.value.length) mailReady.value = true
-      }
+      countUnread()
+      if (!box.group && box.mailboxes.value.length) mailReady.value = true
     }
     const calls = [['Mailbox/get', { properties: BOXES }]]
     if (box.maySend()) calls.push(['Identity/get', {}])
@@ -367,6 +420,17 @@ function makeBox(group) {
 
 export const listKey = (mailboxId, search) => (search ? 'q:' + search : mailboxId)
 
+// STARRED is the list of starred conversations, kept like a folder's.
+export const STARRED = 'starred'
+
+// textFilter is what a search asks the engine for. Words without a letter
+// or a digit (a lone "-" between two words) are left out: the engine reads
+// them as operators and then finds nothing.
+export function textFilter(search) {
+  const words = search.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w))
+  return { text: words.join(' ') || search }
+}
+
 // The person's own mailbox. Other parts of the suite (home, calendar, search)
 // work with it through these names.
 export const own = makeBox(null)
@@ -376,6 +440,15 @@ export const ensureMailbox = own.ensureMailbox
 
 // Group mailboxes, made as the person joins groups and dropped as they leave.
 const groupBoxes = new Map() // group id -> box
+
+// countUnread sets the Mail badge: unread mail the person is expected to
+// answer, in their own inbox and the inboxes of the groups they send from.
+// Groups they only view are left out.
+function countUnread() {
+  let n = own.byRole('inbox')?.unreadEmails || 0
+  for (const b of groupBoxes.values()) if (b.maySend()) n += b.byRole('inbox')?.unreadEmails || 0
+  if (n !== unread.value.mail) unread.value = { ...unread.value, mail: n }
+}
 
 // boxFor returns the mailbox of a group the person belongs to (own for none).
 export function boxFor(group) {
@@ -402,6 +475,7 @@ export async function startMail() {
     const mine = new Set(myGroups.value.map((g) => g.id))
     for (const id of groupBoxes.keys()) if (!mine.has(id)) groupBoxes.delete(id)
     myGroups.value.forEach(boxFor)
+    untracked(countUnread)
   })
   // New mail arrives as a push, not a poll. One stream carries every
   // mailbox the person can open, each change under its account's id.

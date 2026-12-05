@@ -138,8 +138,32 @@ const cell = (col, row) => ({ x: 46 + 90 * col - 45, y: 24 + 25 * row - 12 }) //
       await B.keyboard.type('Thanks, looking now.')
       await B.click('.compose >> text=Send')
       await B.waitForSelector('.compose', { state: 'detached', timeout: 10000 })
-      await A.waitForSelector(`.mrow >> text=Re: ${subject}`, { timeout: 15000 })
+      await A.waitForSelector(`.mrow:has-text("${subject}")`, { timeout: 15000 }) // the row shows the conversation's subject, without Re:
       ok('mail: reply arrives by push, with no reload')
+
+      // The colleague answered last: answering again goes to the administrator, never to themself.
+      await B.waitForFunction(() => document.querySelectorAll('.read-scroll .msg').length >= 2, null, { timeout: 15000 })
+      await B.keyboard.press('r')
+      await B.waitForSelector('.compose #c-to')
+      const again = await B.inputValue('#c-to')
+      if (again.includes(state.colleague.user) || !again.includes('@')) throw new Error("a reply after one's own message is addressed to: " + again)
+      // Closed, the message waits in Drafts and opens from there to be finished.
+      await B.click('.compose-body')
+      await B.keyboard.type('One more thing.')
+      await B.click('.compose [aria-label="Save and close"]')
+      await B.click('.mail-side button.folder[title="Drafts"]')
+      await B.click(`.mrow:has-text("${subject}")`, { timeout: 15000 })
+      await B.waitForSelector('.compose #c-to')
+      if (!(await B.textContent('.compose-body')).includes('One more thing.')) throw new Error('the draft opened without its text')
+      await B.click('.compose [aria-label="Discard"]')
+      ok("mail: a reply after one's own goes to the others; a closed message waits in Drafts")
+
+      // A lone hyphen in a search is not an operator.
+      const [w1, w2] = subject.split(' ')
+      await A.fill('.mail-search input', `${w1} - ${w2}`)
+      await A.waitForSelector(`.mrow:has-text("${subject}")`, { timeout: 15000 })
+      await A.fill('.mail-search input', '')
+      ok('mail: a search with " - " in it finds the message')
     }
 
     if (want('chat')) {
