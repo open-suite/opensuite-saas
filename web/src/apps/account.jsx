@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
-import { boot, user, org, patchBoot, toast } from '../lib/store.js'
+import { boot, user, org, patchBoot, toast, setOwnPhoto } from '../lib/store.js'
 import { api, post, del, refreshBoot } from '../lib/api.js'
 import { Avatar, Button, Field } from '../ui.jsx'
 import { signOut } from '../lib/session.js'
@@ -23,7 +23,7 @@ export function Connect({ view, fallback = null, ...props }) {
 // squarePicture crops a chosen picture to its middle square and shrinks it
 // to 256 pixels, so what is stored is small whatever the camera made.
 async function squarePicture(file) {
-  const img = await createImageBitmap(file)
+  const img = await createImageBitmap(file).catch(() => Promise.reject(new Error('That picture could not be read.')))
   const side = Math.min(img.width, img.height)
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 256
@@ -32,41 +32,49 @@ async function squarePicture(file) {
   return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('That picture could not be read.'))), 'image/jpeg', 0.9))
 }
 
+// The chosen picture shows everywhere as soon as it is cropped, from the
+// device; the upload goes behind, and a refusal puts the old one back.
 function Picture({ u }) {
-  const [busy, setBusy] = useState(false)
   const me = boot.value.people.find((p) => p.id === u.id)
   const choose = async (e) => {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    setBusy(true)
+    const before = me?.photo || 0
+    let pic
     try {
-      await api('PUT', '/api/v1/me/photo', await squarePicture(file), { type: 'image/jpeg' })
-      await refreshBoot()
-      toast('Picture updated')
+      pic = await squarePicture(file)
     } catch (err) {
-      toast(err.message || 'That picture could not be read.', 'error')
+      return toast(err.message, 'error')
     }
-    setBusy(false)
-  }
-  const remove = async () => {
-    setBusy(true)
+    setOwnPhoto(u.id, pic)
     try {
-      await del('/api/v1/me/photo')
-      await refreshBoot()
+      await api('PUT', '/api/v1/me/photo', pic, { type: 'image/jpeg' })
+      refreshBoot()
     } catch (err) {
+      setOwnPhoto(u.id, null, before)
       toast(err.message, 'error')
     }
-    setBusy(false)
+  }
+  const remove = async () => {
+    const before = me.photo
+    setOwnPhoto(u.id, null)
+    try {
+      await del('/api/v1/me/photo')
+      refreshBoot()
+    } catch (err) {
+      setOwnPhoto(u.id, null, before)
+      toast(err.message, 'error')
+    }
   }
   return (
     <div class="row" style={{ gap: 14 }}>
       <Avatar name={u.name} id={u.id} size={64} />
-      <label class={'btn btn-default' + (busy ? ' disabled' : '')} style={{ cursor: 'pointer' }}>
+      <label class="btn btn-default" style={{ cursor: 'pointer' }}>
         {me?.photo ? 'Change picture' : 'Add a picture'}
-        <input type="file" accept="image/*" hidden disabled={busy} onChange={choose} />
+        <input type="file" accept="image/*" hidden onChange={choose} />
       </label>
-      {me?.photo > 0 && <Button disabled={busy} onClick={remove}>Remove</Button>}
+      {me?.photo > 0 && <Button onClick={remove}>Remove</Button>}
     </div>
   )
 }
@@ -76,20 +84,29 @@ export function Account() {
   const [name, setName] = useState(u.name)
   const [pw, setPw] = useState({ current: '', password: '' })
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
 
+  // The new name shows at once and is sent behind; a refusal puts it back.
+  const named = (n) => patchBoot({ user: { ...user.value, name: n }, people: boot.value.people.map((p) => (p.id === u.id ? { ...p, name: n } : p)) })
   const saveName = async (e) => {
     e.preventDefault()
+    const clean = name.trim()
+    const before = u.name
+    named(clean)
+    toast('Name updated')
     try {
-      await post('/api/account/profile', { name })
-      patchBoot({ user: { ...u, name }, people: boot.value.people.map((p) => (p.id === u.id ? { ...p, name } : p)) })
-      toast('Name updated')
+      await post('/api/account/profile', { name: clean })
     } catch (err) {
+      named(before)
       toast(err.message, 'error')
     }
   }
+  // The password is checked on the server; the button says so meanwhile.
   const savePw = async (e) => {
     e.preventDefault()
+    if (pw.password === pw.current) return setError('Choose a password different from your current one.')
     setError('')
+    setBusy(true)
     try {
       await post('/api/account/password', pw)
       setPw({ current: '', password: '' })
@@ -97,6 +114,7 @@ export function Account() {
     } catch (err) {
       setError(err.message)
     }
+    setBusy(false)
   }
   return (
     <div class="page">
@@ -112,14 +130,14 @@ export function Account() {
           <h2>Profile</h2>
           <Picture u={u} />
           <Field label="Name"><input class="input" value={name} onInput={(e) => setName(e.target.value)} required /></Field>
-          <div><Button kind="primary" type="submit" disabled={name.trim() === u.name}>Save</Button></div>
+          <div><Button kind="primary" type="submit" disabled={!name.trim() || name.trim() === u.name}>Save</Button></div>
         </form>
         <form class="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 16 }} onSubmit={savePw}>
           <h2>Password</h2>
           {error && <div class="form-error">{error}</div>}
           <Field label="Current password"><input class="input" type="password" autocomplete="current-password" value={pw.current} onInput={(e) => setPw({ ...pw, current: e.target.value })} required /></Field>
           <Field label="New password" hint="At least 10 characters."><input class="input" type="password" autocomplete="new-password" minlength={10} value={pw.password} onInput={(e) => setPw({ ...pw, password: e.target.value })} required /></Field>
-          <div><Button kind="primary" type="submit">Change password</Button></div>
+          <div><Button kind="primary" type="submit" busy={busy}>Change password</Button></div>
         </form>
         <MailImport />
         <Connect view="Tokens" />

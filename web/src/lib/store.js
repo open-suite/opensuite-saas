@@ -5,11 +5,7 @@ import { signal, computed } from '@preact/signals'
 
 const KEY = 'os:boot'
 
-function initial() {
-  if (window.__BOOT__) {
-    persist(window.__BOOT__)
-    return window.__BOOT__
-  }
+function saved() {
   try {
     return JSON.parse(localStorage.getItem(KEY)) || null
   } catch {
@@ -17,9 +13,24 @@ function initial() {
   }
 }
 
+function initial() {
+  const b = window.__BOOT__
+  if (!b) return saved()
+  // The server cannot know why this device was signed out; the device can.
+  const first = b.user ? b : signedOut(b, saved()?.ended)
+  persist(first)
+  return first
+}
+
+// A signed-out device keeps only what the sign-in screen needs, so after
+// signing out (or a reload) that screen paints at once instead of waiting
+// for the server. ended is the address of a session the server ended (a
+// password reset, a suspension), for the sign-in screen to explain and fill in.
+export const signedOut = (b, ended) => ({ domain: b?.domain, mailDomain: b?.mailDomain, signup: b?.signup, orgDomainSuffix: b?.orgDomainSuffix, user: null, ...(ended && { ended }) })
+
 function persist(b) {
   try {
-    if (b?.user) localStorage.setItem(KEY, JSON.stringify(b))
+    if (b) localStorage.setItem(KEY, JSON.stringify(b.user ? b : signedOut(b, b.ended)))
     else localStorage.removeItem(KEY)
   } catch {}
 }
@@ -49,7 +60,20 @@ export function photoFor(key) {
   if (!key) return null
   const p = peopleById.value[key] || peopleByEmail.value[String(key).toLowerCase()] || peopleByMx.value[key]
   photosReady.value // redraw when a picture becomes ready
+  if (p?.photo && chosen.has(p.id)) return chosen.get(p.id)
   return p?.photo && warm.get(photoURL(p))?.ready ? photoURL(p) : null
+}
+
+// setOwnPhoto shows a picture the person just chose (a blob) on every avatar
+// of theirs at once, from the device, while it uploads; it stands for their
+// picture for the rest of this page's life. Without a blob it goes back to
+// the stored picture of version photo (0 for none: a removal).
+const chosen = new Map()
+export function setOwnPhoto(id, blob, photo = blob ? Date.now() : 0) {
+  if (chosen.has(id)) URL.revokeObjectURL(chosen.get(id))
+  chosen.delete(id)
+  if (blob) chosen.set(id, URL.createObjectURL(blob))
+  patchBoot({ people: people.value.map((p) => (p.id === id ? { ...p, photo } : p)) })
 }
 
 // warmPhotos fetches and decodes every colleague's picture while the app is
@@ -59,7 +83,8 @@ export function photoFor(key) {
 const warm = new Map()
 export function warmPhotos() {
   for (const p of people.value) {
-    const url = p.photo && photoURL(p)
+    // A picture just chosen on this device is shown from it, not fetched.
+    const url = p.photo && !chosen.has(p.id) && photoURL(p)
     if (!url || warm.has(url)) continue
     const entry = { ready: false }
     warm.set(url, entry)
@@ -67,6 +92,24 @@ export function warmPhotos() {
     img.src = url
     img.decode().then(() => { entry.ready = true; entry.img = img; photosReady.value++ }, () => {})
   }
+}
+
+// stored is a signal kept on the device under key (an os: key, so signing
+// out removes it), for a view to paint what it showed last time at once
+// while it asks the server again.
+export function stored(key) {
+  let saved = null
+  try {
+    saved = JSON.parse(localStorage.getItem(key))
+  } catch {}
+  const s = signal(saved)
+  s.subscribe((v) => {
+    try {
+      if (v == null) localStorage.removeItem(key)
+      else localStorage.setItem(key, JSON.stringify(v))
+    } catch {}
+  })
+  return s
 }
 
 export function setBoot(b) {
@@ -97,9 +140,18 @@ export const unread = signal({ mail: 0, chat: 0 })
 export const toasts = signal([])
 let toastId = 0
 // toast shows a short message; action ({ label, run }) adds a button to it.
+// A success says the last thing went through, so it takes away the error
+// messages still showing (a stale "not valid" reads as if it had failed).
 export function toast(text, kind = 'info', action = null) {
   const id = ++toastId
   const close = () => (toasts.value = toasts.value.filter((t) => t.id !== id))
+  if (kind !== 'error') clearErrors()
   toasts.value = [...toasts.value, { id, text, kind, action: action && { label: action.label, run: () => (close(), action.run()) } }]
   setTimeout(close, action ? 12000 : kind === 'error' ? 6000 : 3200)
+}
+
+// clearErrors takes away error messages that are not waiting on a choice
+// (those with a button stay): after a success, or on moving to another view.
+export function clearErrors() {
+  if (toasts.value.some((t) => t.kind === 'error' && !t.action)) toasts.value = toasts.value.filter((t) => t.kind !== 'error' || t.action)
 }

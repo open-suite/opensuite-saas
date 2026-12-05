@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { boot, setBoot, user } from '../lib/store.js'
 import { get, post } from '../lib/api.js'
 import { navigate } from '../lib/router.js'
+import { signOut } from '../lib/session.js'
 import { Button, Field, Logo } from '../ui.jsx'
 
 function Card({ title, children, foot }) {
@@ -22,7 +23,8 @@ function Card({ title, children, foot }) {
 const consentReturn = () => (location.pathname === '/oauth/authorize' ? '?next=' + encodeURIComponent(location.pathname + location.search) : '')
 
 export function Login() {
-  const [email, setEmail] = useState('')
+  // After the server ended a session, its address is filled in.
+  const [email, setEmail] = useState(boot.value?.ended || '')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -39,15 +41,18 @@ export function Login() {
     }
   }
   const b = boot.value
+  // With their own domains, organisations' addresses are <slug>.<suffix>.
+  const example = 'you@' + (b?.orgDomainSuffix ? 'your-organisation.' + b.orgDomainSuffix : b?.mailDomain || 'example.com')
   return (
     <Card title="Sign in" foot={b?.signup !== 'closed' && <>New here? <a href={'/signup' + consentReturn()}>Create an organisation</a></>}>
       <form onSubmit={submit} style={{ display: 'contents' }}>
-        {error && <div class="form-error" role="alert">{error}</div>}
+        {error ? <div class="form-error" role="alert">{error}</div>
+          : b?.ended && <p class="muted" role="status">You were signed out. This happens when your password is changed or reset, or an administrator suspends your account. Sign in again to carry on.</p>}
         <Field label="Address">
-          <input class="input" autofocus autocomplete="username" value={email} onInput={(e) => setEmail(e.target.value)} placeholder={'you@' + (b?.mailDomain || 'example.com')} required />
+          <input class="input" autofocus={!b?.ended} autocomplete="username" value={email} onInput={(e) => setEmail(e.target.value)} placeholder={example} required />
         </Field>
         <Field label="Password">
-          <input class="input" type="password" autocomplete="current-password" value={password} onInput={(e) => setPassword(e.target.value)} required />
+          <input class="input" type="password" autofocus={!!b?.ended} autocomplete="current-password" value={password} onInput={(e) => setPassword(e.target.value)} required />
         </Field>
         <Button kind="primary" class="btn-lg btn-block" type="submit" busy={busy}>Sign in</Button>
       </form>
@@ -163,7 +168,7 @@ export function SetPassword() {
     }
   }
   return (
-    <Card title="Choose your password">
+    <Card title="Choose your password" foot={<>Not {user.value.email}? <a href="/" onClick={(e) => { e.preventDefault(); signOut() }}>Sign out</a></>}>
       <p class="muted">Welcome, {user.value.name.split(' ')[0]}. Replace the temporary password you were given.</p>
       <form onSubmit={submit} style={{ display: 'contents' }}>
         {error && <div class="form-error" role="alert">{error}</div>}

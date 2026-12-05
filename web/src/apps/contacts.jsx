@@ -1,7 +1,7 @@
 // Contacts: the person's own address book beside the organisation's people
 // and groups.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { ArrowLeft, Building2, Download, Mail as MailIcon, MapPin, MoreHorizontal, Pencil, Phone, Plus, Search, StickyNote, Trash2, Upload, Users, X } from 'lucide-preact'
+import { ArrowLeft, Download, Mail as MailIcon, MapPin, MoreHorizontal, Pencil, Phone, Plus, Search, StickyNote, Trash2, Upload, Users, X } from 'lucide-preact'
 import './contacts.css'
 import { people, peopleById, org, user, toast } from '../lib/store.js'
 import { groups, roleName } from '../lib/groups.js'
@@ -38,14 +38,16 @@ function Editor({ card, onDone }) {
     const form = card ? toForm(card) : blank()
     return { ...form, emails: form.emails.length ? form.emails : [{ value: '', label: '' }], phones: form.phones.length ? form.phones : [{ value: '', label: 'mobile' }] }
   })
+  const [error, setError] = useState('')
   const on = (k) => (e) => setF({ ...f, [k]: e.target.value })
   const first = useRef()
   useLayoutEffect(() => first.current?.focus(), [])
+  // A problem is shown in the form itself, so it goes with the form.
   const save = (e) => {
     e?.preventDefault()
     const bad = f.emails.find((x) => x.value.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.value.trim()))
-    if (bad) return toast(`"${bad.value}" is not an email address.`, 'error')
-    if (!f.given.trim() && !f.surname.trim() && !f.company.trim() && !f.emails.some((x) => x.value.trim())) return toast('Add a name, a company or an email address.', 'error')
+    if (bad) return setError(`"${bad.value}" is not an email address.`)
+    if (!f.given.trim() && !f.surname.trim() && !f.company.trim() && !f.emails.some((x) => x.value.trim())) return setError('Add a name, a company or an email address.')
     const { card: saved, done } = saveContact(fromForm(f), card || undefined)
     onDone(saved, done)
   }
@@ -57,6 +59,7 @@ function Editor({ card, onDone }) {
         <Button kind="primary" type="submit">Save</Button>
       </div>
       <div class="ct-form">
+        {error && <div class="form-error" role="alert">{error}</div>}
         <div class="two">
           <label class="field"><span class="field-label">First name</span><input ref={first} class="input" value={f.given} onInput={on('given')} autocomplete="off" /></label>
           <label class="field"><span class="field-label">Last name</span><input class="input" value={f.surname} onInput={on('surname')} autocomplete="off" /></label>
@@ -85,9 +88,11 @@ function Detail({ sel, onEdit, onBack, onGone }) {
   const emails = mine ? emailsOf(c) : [c.email]
   const f = mine ? toForm(c) : null
   const sub = mine ? [titleOf(c), companyOf(c)].filter(Boolean).join(' · ') : org.value?.name
+  // Undo makes the contact again from what was deleted.
   const remove = () => {
     deleteContact(c)
-    toast('Contact deleted')
+    const { id, addressBookIds, ...again } = c
+    toast('Contact deleted', 'info', { label: 'Undo', run: () => saveContact(again) })
     onGone()
   }
   return (
@@ -110,7 +115,6 @@ function Detail({ sel, onEdit, onBack, onGone }) {
         </div>
         {emails.length > 0 && <Line icon={MailIcon}>{emails.map((e, i) => <div key={e}><a href={'/mail?compose=1&to=' + encodeURIComponent(e)}>{e}</a>{f?.emails[i]?.label && <span class="muted"> · {f.emails[i].label}</span>}</div>)}</Line>}
         {mine && f.phones.length > 0 && <Line icon={Phone}>{f.phones.map((p) => <div key={p.value}><a href={'tel:' + p.value.replace(/[^+\d]/g, '')}>{p.value}</a>{p.label && <span class="muted"> · {p.label}</span>}</div>)}</Line>}
-        {mine && companyOf(c) && <Line icon={Building2}>{companyOf(c)}{titleOf(c) && <div class="muted">{titleOf(c)}</div>}</Line>}
         {mine && f.address && <Line icon={MapPin}><span style={{ whiteSpace: 'pre-wrap' }}>{f.address}</span></Line>}
         {mine && f.notes && <Line icon={StickyNote}><span style={{ whiteSpace: 'pre-wrap' }}>{f.notes}</span></Line>}
         {!mine && <Line icon={Users}>{c.role === 'owner' ? 'Owner' : c.role === 'admin' ? 'Administrator' : 'Member'} of {org.value?.name}</Line>}

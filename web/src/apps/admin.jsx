@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'preact/hooks'
 import { UserPlus, Bot, MoreHorizontal, KeyRound, Ban, Trash2, CircleCheck, Globe, Copy, RefreshCw, RotateCcw, ShieldCheck, Check, X as XIcon } from 'lucide-preact'
-import { boot, user, org, people, patchBoot, toast } from '../lib/store.js'
+import { boot, user, org, people, patchBoot, toast, clearErrors } from '../lib/store.js'
 import { parts, navigate } from '../lib/router.js'
 import { get, post, patch, del, refreshBoot } from '../lib/api.js'
 import { cx, when, bytes, copyText } from '../lib/util.js'
 import { Avatar, Button, Empty, Field, IconButton, Menu, Modal } from '../ui.jsx'
 import { Connect } from './account.jsx'
 import { GroupsAdmin } from './groups.jsx'
-import { groups } from '../lib/groups.js'
+import { groups, addressProblem } from '../lib/groups.js'
+import { overview, setDomains, loadAdmin } from '../lib/admin.js'
 import { MailImport } from './mailimport.jsx'
 
 const roleName = { owner: 'Owner', admin: 'Administrator', member: 'Member' }
@@ -30,35 +31,41 @@ function Secret({ title, email, password, onClose }) {
 function AddPerson({ domains, agent, onClose, onCreated }) {
   const [f, setF] = useState({ name: '', username: '', domain: domains[0], role: 'member', ...(agent && { agent: true }) })
   const [error, setError] = useState('')
+  const [badAddress, setBadAddress] = useState('')
   const [busy, setBusy] = useState(false)
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
   const suggest = (e) => {
     const name = e.target.value
     const guess = name.trim().toLowerCase().normalize('NFD').replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(Boolean).join('.')
     setF({ ...f, name, username: f.touched ? f.username : guess })
+    setBadAddress('')
   }
   const submit = async (e) => {
     e.preventDefault()
+    // What the device can tell is wrong shows at once, beside the field.
+    const lim = org.value.limits
+    const problem = people.value.length >= lim.maxUsers ? `Your plan includes ${lim.maxUsers} people. Upgrade to add more.` : addressProblem(f.username, f.domain)
+    if (problem) return setBadAddress(problem)
     setBusy(true)
     setError('')
     try {
       const { touched, ...body } = f
       const res = await post('/api/admin/users', body)
-      onCreated({ ...res, name: f.name })
+      onCreated({ ...res, name: f.name.trim(), role: f.role })
     } catch (err) {
       setError(err.message)
       setBusy(false)
     }
   }
   return (
-    <Modal title={agent ? 'Add an agent' : 'Add a person'} onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" busy={busy} onClick={submit}>{agent ? 'Add agent' : 'Add person'}</Button></>}>
-      <form onSubmit={submit} style={{ display: 'contents' }}>
+    <Modal title={agent ? 'Add an agent' : 'Add a person'} onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" type="submit" form="add-person" busy={busy}>{agent ? 'Add agent' : 'Add person'}</Button></>}>
+      <form id="add-person" onSubmit={submit} style={{ display: 'contents' }}>
         {agent && <p class="muted">An agent has no password and works through the API with tokens. Agents count towards the plan's people limit.</p>}
         {error && <div class="form-error">{error}</div>}
-        <Field label="Name"><input class="input" autofocus value={f.name} onInput={suggest} placeholder={agent ? 'Support assistant' : undefined} required /></Field>
-        <Field label="Address" hint={agent ? 'Its email address.' : 'Their sign-in and email address.'}>
+        <Field label="Name"><input class="input" autofocus value={f.name} onInput={suggest} placeholder={agent ? 'Support assistant' : undefined} required pattern=".*\S.*" title="Enter the person's name." /></Field>
+        <Field label="Address" hint={agent ? 'Its email address.' : 'Their sign-in and email address.'} error={badAddress}>
           <div class="input-group">
-            <input class="input" autocapitalize="none" spellcheck={false} value={f.username} onInput={(e) => setF({ ...f, username: e.target.value, touched: true })} required />
+            <input class="input" autocapitalize="none" spellcheck={false} value={f.username} onInput={(e) => { setF({ ...f, username: e.target.value, touched: true }); setBadAddress('') }} required />
             {domains.length > 1 ? (
               <select class="select" style={{ width: 'auto', borderRadius: '0 8px 8px 0', borderLeft: 0 }} value={f.domain} onChange={set('domain')}>{domains.map((d) => <option key={d} value={d}>@{d}</option>)}</select>
             ) : <span class="suffix">@{domains[0]}</span>}
@@ -75,35 +82,57 @@ function AddPerson({ domains, agent, onClose, onCreated }) {
   )
 }
 
-function People({ data, reload }) {
+// setPerson changes one row of the people on the device (null removes it).
+function setPerson(id, p) {
+  patchBoot({ people: people.value.flatMap((x) => (x.id !== id ? [x] : p ? [p] : [])) })
+}
+
+// inOrder sends people changes one after another, so the server applies
+// them in the order they were made on the screen.
+let last = Promise.resolve()
+function inOrder(send) {
+  const p = last.then(send)
+  last = p.catch(() => {})
+  return p
+}
+
+function People() {
   const [dialog, setDialog] = useState(null)
   const me = user.value
-  const limit = data?.limits?.maxUsers
-  const list = data?.people || people.value
+  const list = people.value
+  const lim = org.value.limits
   const mailDomains = org.value.mailDomains || [boot.value.mailDomain]
+  // A role or status change shows at once and is sent behind; a refusal puts
+  // the row back. A new password has to come from the server.
   const act = async (p, body, done) => {
+    if (!body.resetPassword) setPerson(p.id, { ...p, ...body })
+    if (done) toast(done)
     try {
-      const res = await patch('/api/admin/users/' + p.id, body)
+      const res = await inOrder(() => patch('/api/admin/users/' + p.id, body))
       if (res.password) setDialog({ type: 'secret', title: 'Password reset', email: p.email, password: res.password })
-      else if (done) toast(done)
-      reload()
+      refreshBoot()
     } catch (e) {
+      setPerson(p.id, p)
       toast(e.message, 'error')
     }
   }
   const remove = async (p) => {
+    const at = people.value.findIndex((x) => x.id === p.id)
+    setPerson(p.id, null)
+    toast(`${p.name} was removed`)
     try {
-      await del('/api/admin/users/' + p.id)
-      toast(`${p.name} was removed`)
-      reload()
+      await inOrder(() => del('/api/admin/users/' + p.id))
+      refreshBoot()
     } catch (e) {
+      const rest = people.value.filter((x) => x.id !== p.id)
+      patchBoot({ people: [...rest.slice(0, at), p, ...rest.slice(at)] })
       toast(e.message, 'error')
     }
   }
   return (
     <>
       <div class="row" style={{ marginBottom: 14, flexWrap: 'wrap' }}>
-        <span class="grow muted" style={{ minWidth: 180 }}>{list.length} of {limit ?? '…'} people on the {data?.limits?.label || ''} plan</span>
+        <span class="grow muted" style={{ minWidth: 180 }}>{list.length} of {lim.maxUsers} people on the {lim.label} plan</span>
         <Button icon={Bot} onClick={() => setDialog({ type: 'add', agent: true })}>Add agent</Button>
         <Button kind="primary" icon={UserPlus} onClick={() => setDialog({ type: 'add' })}>Add person</Button>
       </div>
@@ -151,7 +180,11 @@ function People({ data, reload }) {
           </tbody>
         </table>
       </div>
-      {dialog?.type === 'add' && <AddPerson domains={mailDomains} agent={dialog.agent} onClose={() => setDialog(null)} onCreated={(res) => { setDialog(dialog.agent ? { type: 'tokens', person: res, added: true } : { type: 'secret', title: 'Person added', ...res }); reload() }} />}
+      {dialog?.type === 'add' && <AddPerson domains={mailDomains} agent={dialog.agent} onClose={() => setDialog(null)} onCreated={(res) => {
+        setDialog(dialog.agent ? { type: 'tokens', person: res, added: true } : { type: 'secret', title: 'Person added', ...res })
+        patchBoot({ people: [...people.value, { id: res.id, name: res.name, email: res.email, role: res.role, status: 'active', seen: 0, ...(res.agent && { agent: true }) }].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })) })
+        refreshBoot()
+      }} />}
       {dialog?.type === 'secret' && <Secret {...dialog} onClose={() => setDialog(null)} />}
       {dialog?.type === 'tokens' && <Connect view="AgentTokens" person={dialog.person} added={dialog.added} onClose={() => setDialog(null)} />}
       {dialog?.type === 'remove' && (
@@ -165,19 +198,24 @@ function People({ data, reload }) {
   )
 }
 
-function Domains({ data, setData }) {
+function Domains() {
   const [name, setName] = useState('')
   const [checks, setChecks] = useState({})
   const [busy, setBusy] = useState('')
-  const all = data?.domains || []
-  const own = all.find((d) => d.included)
-  const domains = all.filter((d) => !d.included)
+  const [removing, setRemoving] = useState(null)
+  const all = overview.value?.domains
+  // The organisation's default mail domain is its own one when it has one;
+  // the boot object knows it before the overview has ever arrived.
+  const ownName = org.value.mailDomains?.[0]
+  const own = all ? all.find((d) => d.included) : ownName && ownName !== boot.value.mailDomain && { domain: ownName }
+  const domains = (all || []).filter((d) => !d.included)
   const add = async (e) => {
     e.preventDefault()
     try {
       const res = await post('/api/admin/domains', { domain: name })
-      setData({ ...data, domains: res.domains })
+      setDomains(res.domains)
       setName('')
+      clearErrors()
     } catch (err) {
       toast(err.message, 'error')
     }
@@ -186,18 +224,21 @@ function Domains({ data, setData }) {
     setBusy(d.domain)
     try {
       const res = await post(`/api/admin/domains/${d.domain}/verify`)
-      setData({ ...data, domains: res.domains })
+      setDomains(res.domains)
       setChecks({ ...checks, [d.domain]: res.checks })
     } catch (err) {
       toast(err.message, 'error')
     }
     setBusy('')
   }
+  // Removal shows at once; a refusal (people still on the domain) puts it back.
   const remove = async (d) => {
+    const before = overview.value.domains
+    setDomains(before.filter((x) => x.domain !== d.domain))
     try {
-      const res = await del('/api/admin/domains/' + d.domain)
-      setData({ ...data, domains: res.domains })
+      setDomains((await del('/api/admin/domains/' + d.domain)).domains)
     } catch (err) {
+      setDomains(before)
       toast(err.message, 'error')
     }
   }
@@ -219,9 +260,9 @@ function Domains({ data, setData }) {
       <form class="row" style={{ marginBottom: 18 }} onSubmit={add}>
         <input class="input" style={{ maxWidth: 320 }} placeholder="example.com" value={name} onInput={(e) => setName(e.target.value)} />
         <Button kind="primary" type="submit" icon={Globe} disabled={!name.trim()}>Add domain</Button>
-        <span class="muted">{domains.length} of {data?.limits?.domains ?? '…'} on your plan</span>
+        {all && <span class="muted">{domains.length} of {org.value.limits.domains} on your plan</span>}
       </form>
-      {domains.length === 0 && <div class="card"><Empty icon={Globe} title="No custom domains" text={`Everyone signs in at ${boot.value.domain} with an @${own?.domain || boot.value.mailDomain} address until you add one.`} /></div>}
+      {all && domains.length === 0 && <div class="card"><Empty icon={Globe} title="No custom domains" text={`Everyone signs in at ${boot.value.domain} with an @${own?.domain || boot.value.mailDomain} address until you add one.`} /></div>}
       {domains.map((d) => (
         <div class="card" style={{ marginBottom: 14 }} key={d.domain}>
           <div class="card-head">
@@ -229,7 +270,7 @@ function Domains({ data, setData }) {
             <span class={cx('badge', d.webOk ? 'badge-ok' : '')}>{d.webOk ? 'Web address live' : 'Web address not set'}</span>
             <span class={cx('badge', d.mailOk ? 'badge-ok' : '')}>{d.mailOk ? 'Email live' : 'Email not set'}</span>
             <Button icon={RefreshCw} busy={busy === d.domain} onClick={() => verify(d)}>Check DNS</Button>
-            <IconButton icon={Trash2} label="Remove domain" onClick={() => remove(d)} />
+            <IconButton icon={Trash2} label="Remove domain" onClick={() => setRemoving(d)} />
           </div>
           {checks[d.domain] && (
             <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)' }}>
@@ -252,11 +293,18 @@ function Domains({ data, setData }) {
           </table>
         </div>
       ))}
+      {removing && (
+        <Modal title={`Remove ${removing.domain}?`} onClose={() => setRemoving(null)} footer={<><Button onClick={() => setRemoving(null)}>Cancel</Button><Button kind="danger" onClick={() => { remove(removing); setRemoving(null) }}>Remove domain</Button></>}>
+          <p>{removing.webOk || removing.mailOk
+            ? `Open Suite stops answering at ${removing.domain}, and mail to it is no longer received here. Its signing keys are deleted, so adding it again means publishing new ones.`
+            : 'Its records are no longer checked. You can add it again later.'}</p>
+        </Modal>
+      )}
     </>
   )
 }
 
-function Organisation({ data }) {
+function Organisation() {
   const [name, setName] = useState(org.value.name)
   const save = async (e) => {
     e.preventDefault()
@@ -268,9 +316,10 @@ function Organisation({ data }) {
       toast(err.message, 'error')
     }
   }
-  const lim = data?.limits
+  const lim = org.value.limits
+  const data = overview.value
   const used = data?.usage?.storage || 0
-  const pct = lim ? Math.min(100, (used / (lim.storageGB * 2 ** 30)) * 100) : 0
+  const pct = Math.min(100, (used / (lim.storageGB * 2 ** 30)) * 100)
   return (
     <div style={{ maxWidth: 620, display: 'flex', flexDirection: 'column', gap: 16 }}>
       <form class="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }} onSubmit={save}>
@@ -279,12 +328,12 @@ function Organisation({ data }) {
         <div><Button kind="primary" type="submit" disabled={name.trim() === org.value.name}>Save</Button></div>
       </form>
       <div class="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div class="row"><h2 class="grow">Plan</h2><span class="badge badge-accent">{lim?.label || '…'}</span></div>
-        <div class="row"><span class="grow">People</span><b>{(data?.people || people.value).length} / {lim?.maxUsers ?? '…'}</b></div>
-        <div class="row"><span class="grow">Groups</span><b>{groups.value.length} /{lim?.maxGroups ?? '…'}</b></div>
-        <div class="row"><span class="grow">Custom domains</span><b>{(data?.domains || []).filter((d) => !d.included).length} / {lim?.domains ?? '…'}</b></div>
-        <div class="row"><span class="grow">Mail to other providers</span><b>{lim ? (lim.mailOutside ? 'Yes' : 'No, Open Suite addresses only') : '…'}</b></div>
-        <div class="row"><span class="grow">Storage <span class="muted">· files {bytes(data?.usage?.files || 0)}, documents {bytes(Math.max(0, used - (data?.usage?.files || 0)))}</span></span><b>{bytes(used)} / {lim?.storageGB ?? '…'} GB</b></div>
+        <div class="row"><h2 class="grow">Plan</h2><span class="badge badge-accent">{lim.label}</span></div>
+        <div class="row"><span class="grow">People</span><b>{people.value.length} / {lim.maxUsers}</b></div>
+        <div class="row"><span class="grow">Groups</span><b>{groups.value.length} / {lim.maxGroups}</b></div>
+        <div class="row"><span class="grow">Custom domains</span><b>{data ? data.domains.filter((d) => !d.included).length : '…'} / {lim.domains}</b></div>
+        <div class="row"><span class="grow">Mail to other providers</span><b>{lim.mailOutside ? 'Yes' : 'No, Open Suite addresses only'}</b></div>
+        <div class="row"><span class="grow">Storage <span class="muted">· files {bytes(data?.usage?.files || 0)}, documents {bytes(Math.max(0, used - (data?.usage?.files || 0)))}</span></span><b>{bytes(used)} / {lim.storageGB} GB</b></div>
         <div style={{ height: 6, borderRadius: 3, background: 'var(--sunken)', overflow: 'hidden' }}><div style={{ width: pct + '%', height: '100%', background: 'var(--accent)' }} /></div>
       </div>
     </div>
@@ -342,23 +391,22 @@ function Operator() {
 
 export function Admin() {
   const tab = parts.value[1] || 'people'
-  const [data, setData] = useState(null)
-  const reload = () => {
-    get('/api/admin/overview').then(setData).catch(() => {})
+  // Everything paints from the device; these bring it up to date behind.
+  useEffect(() => {
+    loadAdmin()
     refreshBoot()
-  }
-  useEffect(reload, [])
+  }, [])
   const tabs = [['people', 'People'], ['groups', 'Groups'], ['domains', 'Domains'], ['import', 'Import mail'], ['organisation', 'Organisation'], user.value.operator && ['operator', 'All organisations']].filter(Boolean)
   return (
     <div class="page">
       <div class="page-inner">
         <div class="page-head"><h1>Admin</h1></div>
         <div class="tabs">{tabs.map(([k, label]) => <a key={k} href={'/admin/' + k} class={cx('tab', tab === k && 'on')}>{label}</a>)}</div>
-        {tab === 'people' && <People data={data} reload={reload} />}
-        {tab === 'groups' && <GroupsAdmin data={data} />}
-        {tab === 'domains' && <Domains data={data} setData={setData} />}
+        {tab === 'people' && <People />}
+        {tab === 'groups' && <GroupsAdmin />}
+        {tab === 'domains' && <Domains />}
         {tab === 'import' && <MailImport admin />}
-        {tab === 'organisation' && <Organisation data={data} />}
+        {tab === 'organisation' && <Organisation />}
         {tab === 'operator' && user.value.operator && <Operator />}
       </div>
     </div>
