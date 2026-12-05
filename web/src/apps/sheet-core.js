@@ -49,6 +49,13 @@ function keepWarm(id, copy) {
   if (warm.size > 16) warm.delete(warm.keys().next().value)
 }
 
+// keepImported holds a workbook just made from a file as the new sheet's
+// copy, so it opens with its contents instead of waiting for the server to
+// send back what this device has just sent it.
+export function keepImported(id, bytes) {
+  keepWarm(id, { seq: 0, bytes })
+}
+
 async function deviceCopy(id) {
   const [copy, pending] = await Promise.all([kvGet('sheet:' + id), kvGet(PENDING + id)])
   return pending?.length ? { seq: 0, bytes: null, ...copy, pending } : copy

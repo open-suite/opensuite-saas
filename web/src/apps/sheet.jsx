@@ -22,7 +22,7 @@ import { setFilter, removeFilter, dataBlock, pivotOn } from './sheet-meta.js'
 import { FilterMenu, ListMenu, SortDialog, ViewBar, newView, ValidationPanel, CondPanel, PivotCreate, PivotPanel, FindDialog, SizeDialog } from './sheet-panels.jsx'
 import { ChartLayer, ChartPanel, insertChart, readCharts, removeChart } from './charts.jsx'
 
-export { xlsxToSnapshot, csvToSnapshot } from './sheet-core.js'
+export { xlsxToSnapshot, csvToSnapshot, keepImported } from './sheet-core.js'
 
 // The Excel reader and writer load here too, so the first download or
 // import does not wait for them.
