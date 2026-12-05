@@ -90,7 +90,13 @@ export function newMeeting(title = '') {
   const m = { code, title, owner: user.value.id, created: Math.floor(Date.now() / 1000), used: 0 }
   patchBoot({ meetings: [m, ...meetings.value] })
   const saved = post('/api/meet', { code, title }).catch((e) => toast(e.message, 'error'))
+  savingMeet.set(code, saved.finally(() => savingMeet.delete(code)))
   return { code, saved }
 }
+
+// whenMeetSaved resolves once the server knows a room made a moment ago, so
+// joining it is not attempted too early.
+const savingMeet = new Map()
+export const whenMeetSaved = (code) => savingMeet.get(code) || Promise.resolve()
 
 export const meetLink = (code) => `${location.origin}/meet/${code}`

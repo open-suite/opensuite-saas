@@ -6,10 +6,10 @@ import { Mic, MicOff, Video, VideoOff, MonitorUp, PhoneOff, Link2, Users, Sparkl
 import './meet.css'
 import * as backdrop from '../lib/backdrop.js'
 import { BackdropTiles } from './backdrop.jsx'
-import { user, toast } from '../lib/store.js'
-import { navigate } from '../lib/router.js'
+import { user, toast, meetings, org } from '../lib/store.js'
+import { navigate, previous } from '../lib/router.js'
 import { get, post } from '../lib/api.js'
-import { meetLink } from '../lib/docs.js'
+import { meetLink, whenMeetSaved } from '../lib/docs.js'
 import { cx, copyText } from '../lib/util.js'
 import { Avatar, Button, Logo } from '../ui.jsx'
 
@@ -35,11 +35,20 @@ function gridStyle(n) {
   return { gridTemplateColumns: `repeat(${cols}, minmax(0, ${n === 1 ? '1100px' : '1fr'}))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }
 }
 
+// Where "Back" goes after leaving: the screen the person came from.
+const backLabel = (to) => (to.startsWith('/chat') ? 'Back to chat' : to === '/meet' ? 'Back to Meet' : to === '/' ? 'Back to Home' : 'Back')
+
 export default function RoomView({ code }) {
   const me = user.value
-  const [info, setInfo] = useState(null)
+  // The person who made the room already knows it: no lookup, no waiting.
+  const [info, setInfo] = useState(() => {
+    const m = me && meetings.value.find((x) => x.code === code)
+    return m ? { code, title: m.title, org: org.value?.name || '' } : null
+  })
   const [missing, setMissing] = useState(false)
-  const [phase, setPhase] = useState('lobby') // lobby | joining | joined | left
+  const [phase, setPhase] = useState('lobby') // lobby | joined | left
+  const [connected, setConnected] = useState(false) // in the room with our tracks published
+  const [back] = useState(() => (previous && !previous.startsWith('/meet/') ? previous : '/meet'))
   const [name, setName] = useState(me?.name || localStorage.getItem('os:guest-name') || '')
   const [mic, setMic] = useState(true)
   const [cam, setCam] = useState(true)
@@ -68,89 +77,106 @@ export default function RoomView({ code }) {
   }, [])
   const tracks = useRef(preview)
   tracks.current = preview
+  const mounted = useRef(true)
 
-  // Look the room up; a room created a moment ago may still be on its way.
+  // Look the room up, unless it is our own.
   useEffect(() => {
+    if (info) return
     let live = true
-    let tries = 0
-    const look = () =>
-      get('/api/meet/' + code, { quiet: true })
-        .then((i) => live && setInfo(i))
-        .catch((e) => {
-          if (!live) return
-          if (e.status === 404 && me && tries++ < 6) setTimeout(look, 250)
-          else if (e.status === 404) setMissing(true)
-        })
-    look()
+    get('/api/meet/' + code, { quiet: true })
+      .then((i) => live && setInfo(i))
+      .catch((e) => live && e.status === 404 && setMissing(true))
     return () => (live = false)
   }, [code])
 
-  // Camera and microphone preview before joining.
-  useEffect(() => {
-    let live = true
+  // Camera and microphone preview before joining (again after a Rejoin).
+  const startPreview = () =>
     createLocalTracks({ audio: true, video: { resolution: { width: 1280, height: 720 } } })
       .then((list) => {
-        if (!live) return list.forEach((t) => t.stop())
+        if (!mounted.current) return list.forEach((t) => t.stop())
         const video = list.find((t) => t.kind === 'video') || null
         backdrop.apply(video) // the background chosen last time, before anyone sees the room
-        setPreview({ audio: list.find((t) => t.kind === 'audio') || null, video })
+        if (video && !cam) video.mute()
+        const a = list.find((t) => t.kind === 'audio') || null
+        if (a && !mic) a.mute()
+        setPreview({ audio: a, video })
       })
       .catch(() => {
-        if (!live) return
+        if (!mounted.current) return
         setMic(false)
         setCam(false)
         setNote('Camera and microphone are blocked. You can still join and listen.')
       })
+  useEffect(() => {
+    startPreview()
     return () => {
-      live = false
-      if (!room.current) Object.values(tracks.current).forEach((t) => t?.stop())
+      mounted.current = false
+      Object.values(tracks.current).forEach((t) => t?.stop())
       room.current?.disconnect()
     }
   }, [])
 
-  const join = async (e) => {
+  // A member's join token is asked for while they are still in the lobby, so
+  // Join now only has the connection left to make.
+  const ticket = useRef(null)
+  const askToken = () => whenMeetSaved(code).then(() => post(`/api/meet/${code}/join`, { name: name.trim() }, { quiet: true }))
+  useEffect(() => {
+    if (!me || !info || phase !== 'lobby' || ticket.current) return
+    ticket.current = askToken()
+    ticket.current.catch(() => (ticket.current = null))
+  }, [!!info, phase])
+
+  // join shows the call screen at once, with the person's own preview in
+  // it; connecting and publishing happen behind.
+  const join = (e) => {
     e?.preventDefault()
-    if (!name.trim()) return
-    setPhase('joining')
+    if (!name.trim() || !info) return
+    if (!me) localStorage.setItem('os:guest-name', name.trim())
+    const r = new Room({ adaptiveStream: true, dynacast: true })
+    room.current = r
+    const refresh = () => bump((n) => n + 1)
+    for (const ev of [
+      RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected, RoomEvent.TrackSubscribed, RoomEvent.TrackUnsubscribed,
+      RoomEvent.TrackMuted, RoomEvent.TrackUnmuted, RoomEvent.LocalTrackPublished, RoomEvent.LocalTrackUnpublished,
+      RoomEvent.ActiveSpeakersChanged, RoomEvent.TrackPublished, RoomEvent.TrackUnpublished,
+    ]) r.on(ev, refresh)
+    r.on(RoomEvent.TrackSubscribed, (track) => {
+      if (track.kind === Track.Kind.Audio) audio.current.append(track.attach())
+    })
+    r.on(RoomEvent.TrackUnsubscribed, (track) => {
+      if (track.kind === Track.Kind.Audio) track.detach().forEach((el) => el.remove())
+    })
+    // A camera first turned on during the call gets the chosen background too.
+    r.on(RoomEvent.LocalTrackPublished, (pub) => {
+      if (pub.source === Track.Source.Camera) backdrop.apply(pub.track)
+    })
+    r.on(RoomEvent.Reconnecting, () => setNote('Reconnecting…'))
+    r.on(RoomEvent.Reconnected, () => setNote(''))
+    r.on(RoomEvent.Disconnected, () => room.current === r && setPhase('left'))
+    setNote('')
+    setPhase('joined')
+    connect(r)
+  }
+  const connect = async (r) => {
     try {
-      if (!me) localStorage.setItem('os:guest-name', name.trim())
-      const { token } = await post(`/api/meet/${code}/join`, { name: name.trim() }, { quiet: true })
-      const r = new Room({ adaptiveStream: true, dynacast: true })
-      room.current = r
-      const refresh = () => bump((n) => n + 1)
-      for (const ev of [
-        RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected, RoomEvent.TrackSubscribed, RoomEvent.TrackUnsubscribed,
-        RoomEvent.TrackMuted, RoomEvent.TrackUnmuted, RoomEvent.LocalTrackPublished, RoomEvent.LocalTrackUnpublished,
-        RoomEvent.ActiveSpeakersChanged, RoomEvent.TrackPublished, RoomEvent.TrackUnpublished,
-      ]) r.on(ev, refresh)
-      r.on(RoomEvent.TrackSubscribed, (track) => {
-        if (track.kind === Track.Kind.Audio) audio.current.append(track.attach())
-      })
-      r.on(RoomEvent.TrackUnsubscribed, (track) => {
-        if (track.kind === Track.Kind.Audio) track.detach().forEach((el) => el.remove())
-      })
-      // A camera first turned on during the call gets the chosen background too.
-      r.on(RoomEvent.LocalTrackPublished, (pub) => {
-        if (pub.source === Track.Source.Camera) backdrop.apply(pub.track)
-      })
-      r.on(RoomEvent.Reconnecting, () => setNote('Reconnecting…'))
-      r.on(RoomEvent.Reconnected, () => setNote(''))
-      r.on(RoomEvent.Disconnected, () => setPhase((p) => (p === 'joined' ? 'left' : p)))
+      const { token } = await (ticket.current || askToken())
+      ticket.current = null
+      if (room.current !== r) return
       await r.connect(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/lk`, token)
       await r.startAudio().catch(() => {})
+      // The preview tracks go out as they are, muted or not.
       const { audio: a, video: v } = tracks.current
-      if (a) {
-        await r.localParticipant.publishTrack(a)
-        if (!mic) await a.mute()
-      }
+      if (a) await r.localParticipant.publishTrack(a)
       if (v) {
         await backdrop.settled(v) // never the real room while a chosen background is still starting
         await r.localParticipant.publishTrack(v)
-        if (!cam) await v.mute()
       }
-      setNote('')
-      setPhase('joined')
+      if (room.current === r) setConnected(true)
     } catch (err) {
+      ticket.current = null
+      if (room.current !== r) return // left meanwhile
+      room.current = null
+      r.disconnect()
       toast(err.message || "Couldn't join the meeting.", 'error')
       setPhase('lobby')
     }
@@ -159,13 +185,13 @@ export default function RoomView({ code }) {
   const toggleMic = async () => {
     const on = !mic
     setMic(on)
-    if (phase === 'joined') await room.current.localParticipant.setMicrophoneEnabled(on).catch(() => setMic(!on))
+    if (connected) await room.current.localParticipant.setMicrophoneEnabled(on).catch(() => setMic(!on))
     else if (preview.audio) on ? preview.audio.unmute() : preview.audio.mute()
   }
   const toggleCam = async () => {
     const on = !cam
     setCam(on)
-    if (phase === 'joined') {
+    if (connected) {
       const lp = room.current.localParticipant
       try {
         if (on && !lp.getTrackPublication(Track.Source.Camera) && backdrop.choice.value.kind !== 'none') {
@@ -180,16 +206,30 @@ export default function RoomView({ code }) {
       }
     } else if (preview.video) on ? preview.video.unmute() : preview.video.mute()
   }
+  // Cancelling the browser's screen picker is not an error; anything else is.
   const toggleShare = async () => {
     const lp = room.current.localParticipant
-    await lp.setScreenShareEnabled(!lp.isScreenShareEnabled).catch(() => {})
+    try {
+      await lp.setScreenShareEnabled(!lp.isScreenShareEnabled)
+    } catch (e) {
+      if (e?.name !== 'NotAllowedError' && e?.name !== 'AbortError') toast("Your screen couldn't be shared on this device.", 'error')
+    }
     bump((n) => n + 1)
   }
   const leave = () => {
-    room.current?.disconnect()
+    const r = room.current
+    room.current = null
+    r?.disconnect()
     Object.values(tracks.current).forEach((t) => t?.stop())
-    if (me) navigate('/meet')
-    else setPhase('left')
+    setPreview({ audio: null, video: null })
+    setConnected(false)
+    setFx(false)
+    setPhase('left')
+  }
+  // Rejoin goes back to the lobby in place, with a fresh preview.
+  const rejoin = () => {
+    setPhase('lobby')
+    startPreview()
   }
   const copy = async () => (await copyText(meetLink(code))) && toast('Link copied')
 
@@ -205,7 +245,10 @@ export default function RoomView({ code }) {
     return (
       <div class="call"><div class="lobby" style={{ gridTemplateColumns: 'minmax(0, 420px)' }}><div class="lobby-side">
         <Logo size={36} /><h1>You left the meeting</h1>
-        <div class="row"><Button kind="primary" onClick={() => location.reload()}>Rejoin</Button></div>
+        <div class="row">
+          <Button kind="primary" onClick={rejoin}>Rejoin</Button>
+          {me && <Button onClick={() => navigate(back)}>{backLabel(back)}</Button>}
+        </div>
       </div></div></div>
     )
   }
@@ -213,7 +256,11 @@ export default function RoomView({ code }) {
   if (phase !== 'joined') {
     return (
       <div class="call">
-        <div class="call-top"><Logo size={26} /><span class="title">Open Suite</span></div>
+        <div class="call-top">
+          {me
+            ? <a href="/" class="call-home" aria-label="Home"><Logo size={26} /><span class="title">Open Suite</span></a>
+            : <><Logo size={26} /><span class="title">Open Suite</span></>}
+        </div>
         <div class="lobby">
           <div class="tile">
             {preview.video && cam ? <PreviewVideo track={preview.video} /> : <Avatar name={name || '?'} id={me?.id || name} size={96} />}
@@ -228,7 +275,7 @@ export default function RoomView({ code }) {
             {note && <p>{note}</p>}
             {!me && <input class="input" autofocus placeholder="Your name" value={name} maxlength={60} onInput={(e) => setName(e.target.value)} />}
             <div class="row">
-              <Button kind="primary" class="btn-lg" type="submit" busy={phase === 'joining'} disabled={!name.trim() || !info}>Join now</Button>
+              <Button kind="primary" class="btn-lg" type="submit" disabled={!name.trim() || !info}>Join now</Button>
               <Button class="btn-lg btn-ghost" icon={Link2} onClick={copy}>Copy link</Button>
             </div>
             {backdrop.supported && preview.video && cam && (
@@ -244,7 +291,8 @@ export default function RoomView({ code }) {
   }
 
   const r = room.current
-  const everyone = [r.localParticipant, ...r.remoteParticipants.values()]
+  const lp = r.localParticipant
+  const everyone = [lp, ...r.remoteParticipants.values()]
   const camOf = (p) => {
     const pub = p.getTrackPublication(Track.Source.Camera)
     return pub && !pub.isMuted && pub.track ? pub.track : null
@@ -253,10 +301,12 @@ export default function RoomView({ code }) {
     const pub = p.getTrackPublication(Track.Source.Microphone)
     return !pub || pub.isMuted
   }
+  // Until our camera is published, our own tile shows the preview track.
+  const ownCam = camOf(lp) || (cam ? preview.video : null)
   const shares = everyone.map((p) => ({ p, pub: p.getTrackPublication(Track.Source.ScreenShare) })).filter((x) => x.pub?.track)
-  const tiles = everyone.map((p) => (
-    <VideoTile key={p.identity} track={camOf(p)} name={p.name || 'Guest'} id={p.identity} muted={micOff(p)} speaking={p.isSpeaking}
-      mirror={p === r.localParticipant} label={p === r.localParticipant ? 'You' : null} />
+  const tiles = everyone.map((p) => (p === lp
+    ? <VideoTile key="me" track={ownCam} name={name} id={me?.id || name} muted={!mic} speaking={p.isSpeaking} mirror label="You" />
+    : <VideoTile key={p.identity} track={camOf(p)} name={p.name || 'Guest'} id={p.identity} muted={micOff(p)} speaking={p.isSpeaking} />
   ))
   return (
     <div class="call">
@@ -272,7 +322,7 @@ export default function RoomView({ code }) {
         {shares.length > 0 ? (
           <>
             <div class="grid" style={gridStyle(1)}>
-              <VideoTile screen track={shares[0].pub.track} name={shares[0].p.name} label={`${shares[0].p === r.localParticipant ? 'You are' : shares[0].p.name + ' is'} presenting`} />
+              <VideoTile screen track={shares[0].pub.track} name={shares[0].p.name} label={`${shares[0].p === lp ? 'You are' : shares[0].p.name + ' is'} presenting`} />
             </div>
             <div class="strip">{tiles}</div>
           </>
@@ -283,8 +333,8 @@ export default function RoomView({ code }) {
       {fx && (
         <div class="fx-panel" ref={fxPanel}>
           <span class="fx-label">Background</span>
-          {camOf(r.localParticipant)
-            ? <BackdropTiles track={camOf(r.localParticipant)} />
+          {ownCam
+            ? <BackdropTiles track={ownCam} />
             : <p class="fx-note">Turn your camera on to choose a background.</p>}
         </div>
       )}
@@ -294,12 +344,18 @@ export default function RoomView({ code }) {
         {backdrop.supported && (
           <button class={cx('cbtn', (fx || backdrop.choice.value.kind !== 'none') && 'on')} onClick={() => setFx(!fx)} aria-label="Background" title="Background" aria-expanded={fx}><Sparkles size={20} /></button>
         )}
-        <button class={cx('cbtn', r.localParticipant.isScreenShareEnabled && 'on')} onClick={toggleShare} aria-label="Present your screen" title="Present your screen"><MonitorUp size={20} /></button>
+        <button class={cx('cbtn', lp.isScreenShareEnabled && 'on')} onClick={toggleShare} disabled={!connected} aria-label="Present your screen" title="Present your screen"><MonitorUp size={20} /></button>
         <button class="cbtn" onClick={copy} aria-label="Copy invite link" title="Copy invite link"><Link2 size={20} /></button>
         <button class="cbtn leave" onClick={leave} aria-label="Leave" title="Leave"><PhoneOff size={20} /></button>
       </div>
     </div>
   )
+}
+
+// prewarm (run at idle when this chunk loads) fetches the scene pictures, so
+// the lobby's background tiles are drawn with it.
+export function prewarm() {
+  if (backdrop.supported) for (const s of backdrop.scenes) new Image().src = s.url
 }
 
 function PreviewVideo({ track }) {
