@@ -3,10 +3,10 @@
 import {
   Users, FileDown, FileUp, Printer, Pencil, Trash2, Undo2, Redo2, Scissors, Copy, ClipboardPaste, Files, Play, AppWindow, StickyNote,
   Plus, Type, Square, Squircle, Circle, Minus, MoveRight, ImagePlus, Bold, Italic, Underline, List, ListOrdered, BringToFront, SendToBack,
-  ArrowUp, ArrowDown, LayoutTemplate, Sparkles,
+  ArrowUp, ArrowDown, LayoutTemplate, Sparkles, Palette,
 } from 'lucide-preact'
 import { keys } from '../menubar.jsx'
-import { layouts, layoutIds } from './slides-model.js'
+import { layouts, layoutIds, themes, themeIds } from './slides-model.js'
 
 export function slideMenus(a) {
   const deck = a.deck
@@ -103,6 +103,8 @@ export function slideMenus(a) {
         { label: 'Fade', checked: trans === 'fade', onSelect: () => deck.setTransition('fade') },
         { label: 'Slide', checked: trans === 'slide', onSelect: () => deck.setTransition('slide') },
       ] },
+      // The toolbar shows Theme only when nothing is selected; here it always is.
+      { label: 'Theme', icon: Palette, disabled: !can, items: themeIds.map((id) => ({ label: themes[id].name, checked: id === deck?.themeId(), onSelect: () => deck.setTheme(id) })) },
     ] },
   ]
 }

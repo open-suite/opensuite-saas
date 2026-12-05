@@ -124,7 +124,7 @@ const WORDS = ['budget', 'zeppelin', 'roadmap', 'minutes', 'hangar', 'invoice', 
         return performance.now() - t
       }, text))
     }
-    console.log(`info  server results (document text, whole mailbox) merged after ${joins.map((j) => j.toFixed(0)).join(', ')} ms, including the ${110} ms pause before asking`)
+    console.log(`info  server results (document text, whole mailbox) merged after ${joins.map((j) => j.toFixed(0)).join(', ')} ms (the servers are asked at most every 150 ms while typing)`)
     await page.keyboard.press('Escape')
 
     // The full page.

@@ -960,7 +960,8 @@ export default function SlidesView({ id }) {
           {deck && <Stage deck={deck} tick={tick} onMenu={elementMenu} onImage={pickImage} />}
           {deck && notes && (
             <div class="sl-notes">
-              <textarea aria-label="Speaker notes" placeholder="Speaker notes" value={deck.notes()} readOnly={!canEdit} onInput={(e) => deck.setNotes(e.target.value)} />
+              <textarea aria-label="Speaker notes" placeholder="Speaker notes" value={deck.notes()} readOnly={!canEdit} onInput={(e) => deck.setNotes(e.target.value)}
+                onKeyDown={(e) => e.key === 'Escape' && e.currentTarget.blur()} />
             </div>
           )}
         </div>

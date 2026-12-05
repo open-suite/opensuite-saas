@@ -32,7 +32,7 @@ const view = signal(['month', 'week', 'day', 'agenda'].includes(savedView) ? sav
 const cursor = signal(startOfDay(Date.now()))
 const agendaDays = signal(45)
 const editingCal = signal(null) // a calendar being named or coloured
-const reveal = signal(null) // { uid, day }: open this event's card once it is drawn
+const reveal = signal(null) // { uid (an event uid or an occurrence key), day }: open this event's card once it is drawn
 
 function setView(v) {
   view.value = v
@@ -564,7 +564,9 @@ export default function Calendar() {
 
   useEffect(() => {
     // A link such as /calendar?new=1 or ?day=2026-11-25 lands in the right
-    // place; ?day=…&event=<uid> also opens that event.
+    // place; ?day=…&event=<occurrence key or event uid> also opens that
+    // event's card beside it (search and the agenda name the occurrence, an
+    // invitation the event).
     const p = new URLSearchParams(query.value)
     if (p.get('day')) cursor.value = startOfDay(new Date(p.get('day') + 'T12:00').getTime()) || cursor.value
     if (p.get('event')) reveal.value = { uid: p.get('event'), day: cursor.value }
@@ -575,7 +577,7 @@ export default function Calendar() {
   // The event a link asked for, opened beside where it is drawn.
   const r = reveal.value // read here so a link to the day already shown still opens it
   useLayoutEffect(() => {
-    const occ = r && (occs.find((o) => o.ev.uid === r.uid && o.start < r.day + DAY && o.end > r.day) || occs.find((o) => o.ev.uid === r.uid))
+    const occ = r && (occs.find((o) => o.key === r.uid) || occs.find((o) => o.ev.uid === r.uid && o.start < r.day + DAY && o.end > r.day) || occs.find((o) => o.ev.uid === r.uid))
     if (!occ) return
     reveal.value = null
     const el = document.querySelector(`.cal-main [data-key="${CSS.escape(occ.key)}"]`)

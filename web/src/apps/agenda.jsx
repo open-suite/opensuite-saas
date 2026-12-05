@@ -29,7 +29,7 @@ export function AgendaCard() {
         const link = meetingLink(o.inst)
         const live = !o.allDay && o.start <= now + 10 * 60000 && o.end > now
         return (
-          <a class="list-row" href={'/calendar?day=' + dateKey(Math.max(o.start, now))} key={o.key}>
+          <a class="list-row" href={'/calendar?day=' + dateKey(Math.max(o.start, now)) + '&event=' + encodeURIComponent(o.key)} key={o.key}>
             <span class="agenda-time">{o.allDay ? 'All day' : hhmm(o.start)}<i style={{ background: o.color }} /></span>
             <span class="grow" style={{ minWidth: 0 }}>
               <div class="ellipsis" style={{ fontWeight: 600 }}>{o.title}</div>

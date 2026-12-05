@@ -3,8 +3,8 @@
 // Results come from the sources registered in lib/search.js.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
-import { Search as SearchIcon, Clock, X, ArrowRight, FileText, Table2 } from 'lucide-preact'
-import '../lib/search-sources.js'
+import { Search as SearchIcon, Clock, X, ArrowRight } from 'lucide-preact'
+import { docIcon } from '../lib/search-sources.js'
 import './search.css'
 import { providers, Session, parse, pieces } from '../lib/search.js'
 import { docs, user } from '../lib/store.js'
@@ -15,6 +15,7 @@ import { Avatar, Empty } from '../ui.jsx'
 
 const END = '*end' // the row after every group ("See all results")
 const NOQ = parse('')
+const HINT = 'Find people, contacts, documents, presentations, spreadsheets, files, events, mail, chat messages and meetings.'
 
 // Recent searches stay on this device and belong to whoever made them.
 const RECENT = 'os:search:recent'
@@ -144,7 +145,7 @@ function idleGroups(setText) {
   if (latest.length) {
     groups.push({
       id: 'latest', label: 'Recently edited',
-      hits: latest.map((d) => ({ id: d.id, title: d.title || 'Untitled', href: docPath(d), icon: d.kind === 'sheet' ? Table2 : FileText, tone: d.kind, when: d.updated * 1000 })),
+      hits: latest.map((d) => ({ id: d.id, title: d.title || 'Untitled', href: docPath(d), icon: docIcon(d), tone: d.kind, when: d.updated * 1000 })),
     })
   }
   return groups
@@ -251,7 +252,7 @@ function Palette() {
         <div class="search-list" id="search-results" role="listbox" data-q={v.text} data-busy={v.busy ? '1' : undefined} ref={list.listRef} onPointerLeave={() => palette.anchor(list.active && list.active.key !== list.rows[0]?.key ? list.active.group : null)}>
           <Groups groups={groups} list={list} q={searching ? v.q : NOQ} onPick={pick} />
           {searching && !found && !v.busy && <div class="search-none">Nothing found for “{text.trim()}”.</div>}
-          {!searching && !found && <div class="search-none">Find people, documents, spreadsheets, mail, chat messages and meetings.</div>}
+          {!searching && !found && <div class="search-none">{HINT}</div>}
           {all && (
             <div class={cx('sr-row sr-all', list.active?.key === END && 'on')} id={'sr-' + (list.rows.length - 1)} role="option" aria-selected={list.active?.key === END} onPointerMove={() => list.point(list.rows[list.rows.length - 1])}>
               <a class="sr-main" href={all.href} tabIndex={-1} onClick={(e) => pick(all, e)}>
@@ -367,7 +368,7 @@ export function SearchPage() {
                   </div>
                 ))}
               </section>
-              : <Empty icon={SearchIcon} title="Search Open Suite" text="Find people, documents, spreadsheets, mail, chat messages and meetings." />
+              : <Empty icon={SearchIcon} title="Search Open Suite" text={HINT} />
           )}
         </div>
       </div>
