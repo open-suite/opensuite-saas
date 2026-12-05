@@ -146,7 +146,7 @@ export class Sheet {
     this.mine = [] // our diffs not yet confirmed, send order
     this.cells = new Map()
     this.peers = new Map()
-    this.online = false
+    this.offline = false
     this.canEdit = true
     this.R = 0
     this.C = 0
@@ -307,8 +307,8 @@ export class Sheet {
         this.onChange()
       },
       title: (t) => this.onTitle?.(t),
-      status: (online) => {
-        this.online = online
+      offline: (off) => {
+        this.offline = off
         this.onChange()
       },
     }, since, whenCreated(this.id), pending)

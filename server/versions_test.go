@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 func (c *client) getBody(path string) (int, []byte) {
@@ -196,6 +199,35 @@ func TestVersionAccessAndCommentRole(t *testing.T) {
 	share(doc.ID, "edit")
 	if code := carol.do("GET", "/api/docs/"+doc.ID+"/versions", nil, nil); code != 200 {
 		t.Errorf("an editor reading history: %d", code)
+	}
+
+	// A change of role reaches an open editor: the connection, whose right to
+	// write was fixed when it opened, is closed, and the next hello names the
+	// new role.
+	roleIn := func(conn *websocket.Conn) byte {
+		msg := next(t, conn, msgHello)
+		_, n := readVarint(msg)
+		return msg[n+2]
+	}
+	open := dial(t, carol, "/api/docs/"+doc.ID+"/sync")
+	if r := roleIn(open); r != 'e' {
+		t.Errorf("an editor's hello says role %q", r)
+	}
+	next(t, open, msgSynced)
+	share(doc.ID, "comment")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		if _, _, err := open.Read(ctx); err != nil {
+			if ctx.Err() != nil {
+				t.Fatal("the editor's connection stayed open after the role changed")
+			}
+			break
+		}
+	}
+	again := dial(t, carol, "/api/docs/"+doc.ID+"/sync")
+	if r := roleIn(again); r != 'c' {
+		t.Errorf("after the change the hello says role %q, want c", r)
 	}
 }
 

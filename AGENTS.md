@@ -58,7 +58,15 @@ sheet or tab while offline or reconnecting loses nothing; panels register
 half-typed text in `Sheet.beforeClose`.
 
 Sync message 10 is plain text from a client with edit rights, for the search
-index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
+index. The hello message is `peer, may write, index fresh, role` (role is
+one letter: o, e, c, v). A connection's right to write is fixed when it
+opens, so changing a document's sharing closes everyone else's connection
+(`Hub.rejoin`); they reconnect and the editor follows the new role. 11 to 15
+are free.
+
+The editors say "Offline" only when `DocSocket` has had no connection for
+4 s or the browser reports no network (`offline` handler); connecting and a
+quick reconnect are not offline.
 
 ## File names and the PDF viewer (added 2026-12-04)
 

@@ -13,16 +13,21 @@ import { readThreads, addThread, addReply, editEntry, removeReply, removeThread,
 const safe = (id) => /^[a-z0-9]{4,32}$/.test(id || '')
 const clip = (s, n = 90) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s)
 
+// Replies being written, by thread. A thread someone else resolves while a
+// reply to it is half written stays where it is, with the draft, marked
+// resolved; sending the reply reopens it.
+const drafts = new Map()
+
 // reviewItems is everything the rail lists, for the count on its button too.
 export function reviewItems(editor, ydoc) {
   const ranges = commentRanges(editor.state.doc)
   const threads = readThreads(ydoc).map((t) => ({ kind: 'comment', ...t, range: ranges.get(t.id) || null }))
-  const open = threads.filter((t) => !t.resolved)
+  const open = threads.filter((t) => !t.resolved || drafts.has(t.id))
   const sugg = suggestions(editor.state.doc).map((s) => ({ kind: 'suggestion', ...s }))
   const pos = (x) => (x.kind === 'comment' ? x.range?.from ?? Infinity : x.from)
   return {
     open: [...open, ...sugg].sort((a, b) => pos(a) - pos(b) || a.at - b.at),
-    resolved: threads.filter((t) => t.resolved).sort((a, b) => b.resolved.at - a.resolved.at),
+    resolved: threads.filter((t) => t.resolved && !drafts.has(t.id)).sort((a, b) => b.resolved.at - a.resolved.at),
     suggestions: sugg.length,
   }
 }
@@ -94,7 +99,7 @@ function Text({ text, mentions }) {
 }
 
 // A text box that offers colleagues after "@".
-function Composer({ initial = '', initialMentions = [], placeholder, action, onSubmit, onCancel, focus = true }) {
+function Composer({ initial = '', initialMentions = [], placeholder, action, onSubmit, onCancel, onText, focus = true }) {
   const [text, setText] = useState(initial)
   const [mentions, setMentions] = useState(initialMentions)
   const [pick, setPick] = useState(null) // { q, start, i }
@@ -142,7 +147,7 @@ function Composer({ initial = '', initialMentions = [], placeholder, action, onS
   return (
     <div class="rv-compose">
       <textarea ref={box} class="textarea" rows={1} placeholder={placeholder} value={text}
-        onInput={(e) => { setText(e.target.value); look(e.target) }} onKeyDown={keys} onBlur={() => setTimeout(() => setPick(null), 150)} />
+        onInput={(e) => { setText(e.target.value); onText?.(e.target.value); look(e.target) }} onKeyDown={keys} onBlur={() => setTimeout(() => setPick(null), 150)} />
       {pick && found.length > 0 && (
         <div class="menu rv-people" role="listbox">
           {found.map((p, i) => (
@@ -200,14 +205,20 @@ function Thread({ t, me, on, canComment, canManage, ydoc, editor, onPick }) {
       <Entry e={t} me={me} canManage={canManage} onEdit={(text, m) => editEntry(ydoc, t.id, null, text, m)} onDelete={drop} deleteLabel={t.replies.length ? 'Delete thread' : 'Delete'} extra={canComment && (
         t.resolved
           ? <IconButton icon={RotateCcw} label="Reopen" size={16} class="side-icon" onClick={(e) => { e.stopPropagation(); setResolved(ydoc, t.id, me, false) }} />
-          : <IconButton icon={Check} label="Resolve" size={16} class="side-icon" onClick={(e) => { e.stopPropagation(); setResolved(ydoc, t.id, me, true) }} />
+          : <IconButton icon={Check} label="Resolve" size={16} class="side-icon" onClick={(e) => { e.stopPropagation(); drafts.delete(t.id); setResolved(ydoc, t.id, me, true) }} />
       )} />
       {t.replies.map((r) => (
         <Entry key={r.id} e={r} me={me} canManage={canManage} onEdit={(text, m) => editEntry(ydoc, t.id, r.id, text, m)} onDelete={() => removeReply(ydoc, t.id, r.id)} />
       ))}
       {t.resolved && <div class="rv-note">Resolved by {t.resolved.name} · {when(t.resolved.at)}</div>}
-      {canComment && on && !t.resolved && (
-        <Composer key={t.id + t.replies.length} placeholder="Reply, or @ a colleague" action="Reply" focus={false} onSubmit={(text, m) => addReply(ydoc, t.id, me, text, m)} />
+      {canComment && (drafts.has(t.id) || (on && !t.resolved)) && (
+        <Composer key={t.id + t.replies.length} placeholder="Reply, or @ a colleague" action={t.resolved ? 'Reply and reopen' : 'Reply'} focus={false}
+          initial={drafts.get(t.id)} onText={(text) => (text ? drafts.set(t.id, text) : drafts.delete(t.id))}
+          onSubmit={(text, m) => {
+            drafts.delete(t.id)
+            if (t.resolved) setResolved(ydoc, t.id, me, false)
+            addReply(ydoc, t.id, me, text, m)
+          }} />
       )}
     </div>
   )
@@ -258,10 +269,11 @@ export function Review({ editor, ydoc, me, role, items, active, onActive, pendin
     document.querySelector(kind === 'comment' ? `.paper .cmt[data-c="${id}"]` : `.paper [data-s="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }
   const total = items.open.length
+  const heading = !items.suggestions ? 'Comments' : items.suggestions === total ? 'Suggestions' : 'Comments and suggestions'
   return (
     <aside class="review" aria-label="Comments and suggestions">
       <header class="side-top">
-        <h2>Comments{total > 0 && <span class="badge">{total}</span>}</h2>
+        <h2>{heading}{total > 0 && <span class="badge">{total}</span>}</h2>
         <span class="grow" />
         {canEdit && items.suggestions > 0 && (
           <Menu align="right" trigger={<IconButton icon={CheckCheck} label="All suggestions" />} items={[

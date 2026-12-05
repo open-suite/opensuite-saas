@@ -167,7 +167,7 @@ func TestSearchBackfillFlag(t *testing.T) {
 		conn := dial(t, a, path)
 		defer conn.CloseNow()
 		hello := next(t, conn, msgHello)
-		return hello[len(hello)-1]
+		return hello[len(hello)-2] // before the role
 	}
 	if fresh() != 1 {
 		t.Error("an empty document should not be asked for its text")

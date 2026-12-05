@@ -155,7 +155,7 @@ export class Deck {
     this.color = colorFor(me.id)
     this.awareness.setLocalStateField('user', { name: me.name, color: this.color, id: me.id })
 
-    this.state = { online: false, canEdit: true }
+    this.state = { offline: false, canEdit: true }
     this.cur = null // slide on the stage
     this.picked = new Set() // slides selected in the strip
     this.sel = new Set() // elements selected on the stage
@@ -299,8 +299,8 @@ export class Deck {
         const d = findDoc(id)
         if (d && d.title !== title) upsertDoc({ ...d, title })
       },
-      status: (online) => {
-        this.state.online = online
+      offline: (off) => {
+        this.state.offline = off
         this.changed()
       },
     }, 0, whenCreated(id))

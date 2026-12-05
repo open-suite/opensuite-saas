@@ -28,7 +28,9 @@ export async function importFile(folder = '') {
 // html is a document's conversion when it has been made already.
 export async function importBlob(file, folder = '', html = null) {
   const ext = file.name.split('.').pop().toLowerCase()
-  const title = file.name.replace(/\.[^.]+$/, '')
+  // "Staff-handbook.docx" is "Staff handbook"; a document's own first
+  // heading wins over its file name.
+  const title = file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim()
   try {
     if (ext === 'pptx') {
       const { importDeck } = await import('./slides-core.js')
@@ -43,7 +45,8 @@ export async function importBlob(file, folder = '', html = null) {
       navigate(docPath(doc))
     } else {
       html ??= await (await convert(ext === 'markdown' ? 'md' : ext, 'html', file)).text()
-      const { doc } = createDoc('doc', { title, folder })
+      const heading = new DOMParser().parseFromString(html, 'text/html').querySelector('h1')?.textContent.replace(/\s+/g, ' ').trim()
+      const { doc } = createDoc('doc', { title: heading || title, folder })
       sessionStorage.setItem('os:import:' + doc.id, html)
       navigate(docPath(doc))
     }

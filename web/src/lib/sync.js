@@ -5,6 +5,9 @@
 
 const UPDATE = 1, AWARENESS = 2, SNAPSHOT = 3, SYNCED = 4, ACK = 5, BASE = 6, LEAVE = 7, HELLO = 8, TITLE = 9
 const TEXT = 10 // the document's plain text, for the server's search index
+// The hello's last byte: the role this connection was opened with.
+const roles = { 111: 'owner', 101: 'edit', 99: 'comment', 118: 'view' }
+const OFFLINE_AFTER = 4000 // ms without a connection before the editors say "Offline"
 
 function writeVarint(n) {
   const out = []
@@ -56,8 +59,8 @@ async function fetchFrames(url) {
 
 export class DocSocket {
   // handlers: base(seq, bytes), update(seq, bytes, mine), synced(seq),
-  //           awareness(peer, bytes), leave(peer), hello(peer, canEdit),
-  //           title(text), status(online)
+  //           awareness(peer, bytes), leave(peer), hello(peer, canEdit, role),
+  //           title(text), offline(bool)
   // pending: update frames a previous session sent (or meant to send) but
   // never saw confirmed, kept on the device; they are sent again with their
   // original ids, so the server stores each only once.
@@ -69,9 +72,13 @@ export class DocSocket {
     this.synced = false
     this.closed = false
     this.retry = 0
+    this.offline = false
+    this.waiting()
     ready.then(() => this.connect())
     this.onOnline = () => this.ws?.readyState > 1 && this.connect()
     addEventListener('online', this.onOnline)
+    this.onOffline = () => this.setOffline(true)
+    addEventListener('offline', this.onOffline)
     this.onHide = () => this.sendText() // a tab closed mid-thought still gets indexed
     addEventListener('pagehide', this.onHide)
   }
@@ -84,13 +91,31 @@ export class DocSocket {
     ws.binaryType = 'arraybuffer'
     this.ws = ws
     this.synced = false
+    this.waiting()
     ws.onmessage = (e) => this.receive(new Uint8Array(e.data))
     ws.onclose = () => {
       if (this.ws !== ws || this.closed) return
       this.synced = false
-      this.h.status?.(false)
+      if (!navigator.onLine) this.setOffline(true)
+      else this.waiting()
       this.timer = setTimeout(() => this.connect(), Math.min(8000, 300 * 2 ** this.retry++))
     }
+  }
+
+  // "Offline" means the server has been out of reach for a while, or the
+  // browser has no network. Connecting, and the quick reconnect after a
+  // dropped connection, are not offline: everything is on the device anyway.
+  waiting() {
+    if (this.offline || this.offTimer) return
+    this.offTimer = setTimeout(() => this.setOffline(true), OFFLINE_AFTER)
+  }
+
+  setOffline(off) {
+    clearTimeout(this.offTimer)
+    this.offTimer = null
+    if (this.offline === off || this.closed) return
+    this.offline = off
+    this.h.offline?.(off)
   }
 
   receive(m) {
@@ -119,7 +144,7 @@ export class DocSocket {
       for (const frame of this.pending.values()) this.ws.send(frame)
       if (this.textStale || this.textDirty) this.textSoon(1500)
       this.h.synced?.(seq)
-      this.h.status?.(true)
+      this.setOffline(false)
     } else if (type === AWARENESS) {
       const [peer, p] = readVarint(m, 1)
       this.h.awareness?.(peer, m.subarray(p))
@@ -130,7 +155,7 @@ export class DocSocket {
       this.peer = peer
       this.canEdit = m[p] === 1
       this.textStale = m[p + 1] === 0
-      this.h.hello?.(peer, m[p] === 1)
+      this.h.hello?.(peer, m[p] === 1, roles[m[p + 2]])
     } else if (type === TITLE) {
       this.h.title?.(new TextDecoder().decode(m.subarray(1)))
     }
@@ -205,7 +230,9 @@ export class DocSocket {
     this.sendText()
     this.closed = true
     clearTimeout(this.timer)
+    clearTimeout(this.offTimer)
     removeEventListener('online', this.onOnline)
+    removeEventListener('offline', this.onOffline)
     removeEventListener('pagehide', this.onHide)
     this.ws?.close()
   }

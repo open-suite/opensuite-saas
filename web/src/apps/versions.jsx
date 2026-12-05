@@ -11,27 +11,54 @@ import { fetchVersion } from '../lib/sync.js'
 import { cx, clock, dayLabel } from '../lib/util.js'
 import { Button, IconButton, Menu, Modal } from '../ui.jsx'
 
+// The list last seen for each document, shown at once when the panel opens
+// again while the server is asked for news.
+const lists = new Map()
+// Past versions never change, so each is fetched once: ahead of the click
+// (the newest few when the list arrives, any other when pointed at).
+const states = new Map() // doc id/version id -> Promise of its frames
+
+function fetchAhead(docId, versionId) {
+  const key = docId + '/' + versionId
+  if (!states.has(key)) {
+    states.set(key, fetchVersion(docId, versionId).catch((e) => {
+      states.delete(key)
+      throw e
+    }))
+    if (states.size > 16) states.delete(states.keys().next().value)
+  }
+  return states.get(key)
+}
+
 export default function Versions({ doc, viewing, onView, onRestore, onClose }) {
-  const [list, setList] = useState(null)
+  const [list, setList] = useState(() => lists.get(doc.id) || null)
+  const [opening, setOpening] = useState(null) // the version clicked, while it arrives
   const [naming, setNaming] = useState(null) // { id | null, name }
   const base = `/api/docs/${doc.id}/versions`
-  const load = () => get(base).then(setList).catch((e) => { setList([]); toast(e.message, 'error') })
+  const load = () => get(base).then((l) => {
+    lists.set(doc.id, l)
+    setList(l)
+    for (const v of l.slice(0, 3)) fetchAhead(doc.id, v.id).catch(() => {})
+  }).catch((e) => { setList((l) => l || []); toast(e.message, 'error') })
   // Again whenever a past version is left: restoring files a new one.
   useEffect(() => { load() }, [doc.id, viewing])
 
   const open = async (v) => {
+    setOpening(v.id)
     try {
-      onView(v, await fetchVersion(doc.id, v.id))
+      onView(v, await fetchAhead(doc.id, v.id))
     } catch {
       toast("That version couldn't be opened.", 'error')
     }
+    setOpening(null)
   }
   const saveName = async (e) => {
     e?.preventDefault()
     const name = naming.name.trim()
+    if (!naming.id && !name) return
     try {
       if (naming.id) await patch(`${base}/${naming.id}`, { name })
-      else if (name) await post(base, { name })
+      else await post(base, { name })
       setNaming(null)
       load()
     } catch (err) {
@@ -40,7 +67,7 @@ export default function Versions({ doc, viewing, onView, onRestore, onClose }) {
   }
   const restore = async (v) => {
     try {
-      await onRestore(v, await fetchVersion(doc.id, v.id))
+      await onRestore(v, await fetchAhead(doc.id, v.id))
       toast('Version restored')
       load()
     } catch (err) {
@@ -58,7 +85,7 @@ export default function Versions({ doc, viewing, onView, onRestore, onClose }) {
         <IconButton icon={X} label="Close version history" onClick={onClose} />
       </header>
       <div class="ver-list">
-        <button type="button" class={cx('ver-row', !viewing && 'on')} onClick={() => onView(null)}>
+        <button type="button" class={cx('ver-row', !viewing && !opening && 'on')} onClick={() => onView(null)}>
           <span class="ver-dot now" />
           <span class="grow">
             <span class="ver-title">Current version</span>
@@ -78,7 +105,8 @@ export default function Versions({ doc, viewing, onView, onRestore, onClose }) {
           return (
             <>
               {head && <div class="ver-day" key={'d' + v.id}>{head}</div>}
-              <div class={cx('ver-row', viewing === v.id && 'on')} key={v.id} role="button" tabIndex={0} onClick={() => open(v)} onKeyDown={(e) => e.key === 'Enter' && open(v)}>
+              <div class={cx('ver-row', (opening || viewing) === v.id && 'on')} key={v.id} role="button" tabIndex={0} onClick={() => open(v)} onKeyDown={(e) => e.key === 'Enter' && open(v)}
+                onPointerEnter={() => fetchAhead(doc.id, v.id).catch(() => {})}>
                 <span class={cx('ver-dot', !v.auto && 'named')} />
                 <span class="grow">
                   <span class="ver-title ellipsis">{v.name || clock(v.created * 1000)}</span>
@@ -96,7 +124,7 @@ export default function Versions({ doc, viewing, onView, onRestore, onClose }) {
         })}
       </div>
       {naming && (
-        <Modal title={naming.id ? 'Name this version' : 'Name the current version'} onClose={() => setNaming(null)} footer={<><Button onClick={() => setNaming(null)}>Cancel</Button><Button kind="primary" onClick={saveName}>Save</Button></>}>
+        <Modal title={naming.id ? 'Name this version' : 'Name the current version'} onClose={() => setNaming(null)} footer={<><Button onClick={() => setNaming(null)}>Cancel</Button><Button kind="primary" disabled={!naming.id && !naming.name.trim()} onClick={saveName}>Save</Button></>}>
           <form onSubmit={saveName}>
             <input class="input" autofocus placeholder="For example: Sent to the board" value={naming.name} onInput={(e) => setNaming({ ...naming, name: e.target.value })} />
           </form>
