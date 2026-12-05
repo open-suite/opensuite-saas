@@ -170,6 +170,7 @@ kbd { font: 11px var(--mono); color: var(--faint); margin-left: auto; padding-le
 .menu-left { left: 0; }
 .menu-right { right: 0; }
 .menu-up { top: auto; bottom: calc(100% + 4px); left: 0; }
+.menu-fixed { position: fixed; }
 .menu-item {
   display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px;
   border: 0; border-radius: 6px; background: transparent; text-align: left; white-space: nowrap;
