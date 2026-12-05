@@ -94,6 +94,11 @@ quick reconnect are not offline.
   behind the mail copy's large writes); the device write waits for idle;
   `keepPdf` puts the top-of-inbox PDFs on the device and draws the newest two
   ahead; the viewer draws neighbouring pages only after page 1's frame.
+  A PDF uploaded from this device is parsed and drawn from its own bytes
+  while it uploads (`holdPdf`, under a `local:` key renamed to the file's
+  key when the server answers), so it opens at once the moment it lands. A
+  page still being drawn ahead is in `ahead` as a promise; an opening waits
+  for it instead of drawing the same page beside it.
 - **Mail attachments** (2026-12-05) are cards (`apps/attachments.jsx`, the
   only attachment code in `mail.jsx` is one `<Attachments>` line): fixed
   width, fixed-height thumbnail (picture, PDF page 1 via `pdfThumb`, else the
@@ -185,7 +190,10 @@ quick reconnect are not offline.
   hover) is what the preview shows. `GET /api/files/events` tells an open
   Files screen that its organisation's drive changed (`s.drive.changed` on
   every node and document write); it then lists again. "Open as …" and the
-  Word/OpenDocument preview share one fetch-and-convert (`prepare`).
+  Word/OpenDocument preview share one fetch-and-convert (`prepare`); it is
+  run on hover and, for the first two such files in a folder, at idle, so
+  the preview has its text in the first frame (conversions are rate
+  limited to 30 a minute per person, so do not warm more).
 - **Calendar and contacts** (`server/calendar.go`, `lib/calendar.js`,
   `lib/contacts.js`). They live in the mail engine and go through
   `/api/mail/jmap` with the same account pinning. `Principal/*` stays

@@ -154,6 +154,50 @@ const files = [
     await A.keyboard.press('Escape')
     ok('previews: image, PDF, Markdown and text; an uploaded page shows as text')
 
+    // A PDF clicked the moment its upload ends opens from the bytes this
+    // device just sent: nothing is fetched for it (t06.1).
+    const asked = []
+    const count = (route) => { asked.push(route.request().url()); return route.continue() }
+    await A.route('**/api/files/*/content*', count)
+    await A.setInputFiles('input[type=file][multiple]', [{ name: 'fresh.pdf', mimeType: 'application/pdf', buffer: pdf }])
+    const freshMs = await A.evaluate(async () => {
+      const row = () => [...document.querySelectorAll('a.drive-row')].find((a) => a.querySelector('.name')?.textContent === 'fresh.pdf')
+      while (!row() || document.querySelector('.upl')) await new Promise((r) => setTimeout(r, 5))
+      const t = performance.now()
+      row().click()
+      while (!document.querySelector('.pdf-pages[data-ready] canvas')) await new Promise((r) => setTimeout(r, 5))
+      return performance.now() - t
+    })
+    await A.unroute('**/api/files/*/content*', count)
+    const freshId = A.url().split('/').pop()
+    if (asked.some((u) => u.includes('/' + freshId + '/'))) throw new Error('a PDF just uploaded was fetched again')
+    await A.keyboard.press('Escape')
+    await A.waitForSelector('.preview', { state: 'detached' })
+    ok(`a PDF clicked as its upload ends draws from the uploaded bytes (${Math.round(freshMs)} ms)`)
+
+    // A Word file in the folder is converted while the folder shows, so its
+    // preview has the text in the first frame after the click (t06.16).
+    const docx = Buffer.from(await A.evaluate(async () => {
+      const res = await fetch('/api/convert?from=html&to=docx', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: '<h1>Winter menu</h1><p>Pumpkin soup</p>' })
+      return [...new Uint8Array(await res.arrayBuffer())]
+    }))
+    const converted = A.waitForResponse((r) => r.url().includes('/api/convert?from=docx'))
+    await A.setInputFiles('input[type=file][multiple]', [{ name: 'menu.docx', mimeType: '', buffer: docx }])
+    await A.waitForSelector(`a${row('menu.docx')}`)
+    await converted
+    await A.waitForTimeout(100)
+    const firstFrame = await A.evaluate(async () => {
+      const a = [...document.querySelectorAll('a.drive-row')].find((x) => x.querySelector('.name')?.textContent === 'menu.docx')
+      a.click()
+      await new Promise((r) => requestAnimationFrame(r))
+      return !!document.querySelector('.preview .preview-frame')
+    })
+    if (!firstFrame) throw new Error('the Word preview was empty in its first frame')
+    await A.frameLocator('.preview iframe').locator('text=Pumpkin soup').waitFor()
+    await A.keyboard.press('Escape')
+    await A.waitForSelector('.preview', { state: 'detached' })
+    ok('a Word file converted while its folder showed previews in the first frame')
+
     // Opened directly, an uploaded page is still only text.
     const evilId = await A.evaluate(async () => (await (await fetch('/api/files')).json()).nodes.find((x) => x.name === 'evil.html').id)
     const direct = await A.evaluate(async (id) => {
@@ -181,7 +225,9 @@ const files = [
     await A.fill('.modal input.input', 'launch-notes.md')
     await A.keyboard.press('Enter')
     await A.waitForSelector(row('launch-notes.md'))
-    await A.focus(row('photo.png'))
+    // The first row, so there is always one below it (upload order decides
+    // where photo.png lands).
+    await A.focus('.drive-row')
     await A.keyboard.press('Space')
     await A.waitForSelector('.selbar >> text=1 selected')
     await A.keyboard.press('Shift+ArrowDown')

@@ -127,7 +127,7 @@ const check = (ok, what) => {
     check(await page.$eval('.attc:nth-child(1) .attc-actions', (a) => getComputedStyle(a).opacity === '0'), 'the other cards keep them hidden')
     await page.hover('.attc:nth-child(4)')
     await page.click('.attc:nth-child(4) [aria-label="Save to Files"]')
-    await page.waitForFunction((r) => document.body.textContent.includes(`Saved "notes-${r}.txt" to Files`), run)
+    await page.waitForFunction((r) => document.body.textContent.includes(`Saved "notes-${r}.txt" to My files`), run)
     check(true, 'Save to Files on a card saves it')
     saved = await page.evaluate((r) => fetch("/api/files").then((res) => res.json()).then((l) => l.nodes.filter((n) => n.name === `notes-${r}.txt`).map((n) => n.id)), run)
 
@@ -186,7 +186,8 @@ const check = (ok, what) => {
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('ArrowRight')
     await page.waitForFunction(() => document.querySelector('.pdf-overlay .preview-count')?.textContent.trim() === '3 of 4')
-    check(!!(await page.$('.pdf-overlay .preview-stage .btn-primary[download]')), 'the Word file, stepped to, offers its download')
+    // Download floats over every attachment in the viewer (the stage itself has none).
+    check(!!(await page.$('.pdf-overlay .preview-float a[download]')), 'the Word file, stepped to, offers its download')
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('.pdf-overlay'))
     check(true, 'Esc closes the viewer')

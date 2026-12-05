@@ -26,10 +26,15 @@ const options = {
   enableXfa: false,
 }
 
+// One worker for every document, handed to each getDocument: a task given its
+// worker never destroys it, so freeing one document cannot break the opening
+// of another ("the worker is being destroyed").
 let worker = null
 function start() {
-  worker ??= pdfjs.GlobalWorkerOptions.workerPort = new PdfWorker({ name: 'pdf' })
+  worker ??= new pdfjs.PDFWorker({ port: new PdfWorker({ name: 'pdf' }) })
+  return worker
 }
+const open = (data) => pdfjs.getDocument({ ...options, worker: start(), data })
 
 // --- open documents -------------------------------------------------------------
 //
@@ -39,14 +44,13 @@ function start() {
 const docs = new Map() // key -> { p: Promise<PDFDocumentProxy>, users }
 
 function entry(key, bytes) {
-  start()
   let e = docs.get(key)
   if (e) docs.delete(key)
   else {
     // pdf.js takes ownership of the buffer it is given; the cache keeps its own.
-    const task = pdfjs.getDocument({ ...options, data: bytes.slice() })
-    e = { p: task.promise.then(async (doc) => { await doc.getPage(1); return doc }), users: 0 }
-    e.p.catch(() => docs.delete(key))
+    const task = open(bytes.slice())
+    e = { key, p: task.promise.then(async (doc) => { await doc.getPage(1); return doc }), users: 0 }
+    e.p.catch(() => docs.get(e.key) === e && docs.delete(e.key))
   }
   docs.set(key, e)
   for (const [k, old] of docs) {
@@ -78,24 +82,50 @@ function paint(page, scale) {
 }
 
 // First pages drawn ahead, at the size a full-window view will show them;
-// used once, by the next opening of that document.
-const ahead = new Map() // key -> { scale, canvas }
+// used once, by the next opening of that document. One still being drawn is
+// there too: a click soon after a hover waits for it rather than drawing the
+// same page a second time beside it.
+const ahead = new Map() // key -> { scale, canvas: Promise<canvas | null> }
 
 // preopen parses a document likely to be opened next and draws its first page.
+// The entry's key is read after each wait: a held upload is renamed meanwhile.
 export function preopen(key, bytes) {
   const e = entry(key, bytes)
   e.p.then(async (doc) => {
     // Already open on screen (clicked before the bytes came): it draws its own.
-    if (ahead.has(key) || e.users) return
+    if (ahead.has(e.key) || e.users) return
     const page = await doc.getPage(1)
     if (e.users) return
+    if (ahead.has(e.key) || e.users) return
     const scale = fitZoom(page.getViewport({ scale: 1 }), innerWidth) * UNIT
     const { canvas, task } = paint(page, scale)
-    await task.promise
-    if (!docs.has(key)) return
-    ahead.set(key, { scale, canvas })
-    for (const k of ahead.keys()) if (ahead.size > 3) ahead.delete(k)
+    const pre = { scale, canvas: task.promise.then(() => canvas, () => null) }
+    keepAhead(e.key, pre)
+    if (!(await pre.canvas) && ahead.get(e.key) === pre) ahead.delete(e.key)
   }).catch(() => {})
+}
+
+function keepAhead(key, pre) {
+  ahead.set(key, pre)
+  for (const k of ahead.keys()) if (ahead.size > 3) ahead.delete(k)
+}
+
+// rename moves a parsed document, and its page drawn ahead, to another key
+// (lib/pdf.js holdPdf); to null lets it go.
+export function rename(from, to) {
+  const e = docs.get(from)
+  const pre = ahead.get(from)
+  docs.delete(from)
+  ahead.delete(from)
+  if (!to) {
+    if (e && !e.users) e.p.then((d) => d.loadingTask.destroy(), () => {})
+    return
+  }
+  if (e) {
+    e.key = to
+    docs.set(to, e)
+  }
+  if (pre) ahead.set(to, pre)
 }
 
 // thumbnail draws a document's first page `width` CSS pixels wide and returns
@@ -137,8 +167,7 @@ let warmed = null
 // warm starts the worker and draws a tiny document once, off screen.
 export function warm() {
   warmed ??= (async () => {
-    start()
-    const task = pdfjs.getDocument({ ...options, data: tinyPdf() })
+    const task = open(tinyPdf())
     const page = await (await task.promise).getPage(1)
     const viewport = page.getViewport({ scale: 2 })
     const canvas = document.createElement('canvas')
@@ -176,8 +205,10 @@ class Pages {
     this.size()
     const pre = ahead.get(key)
     ahead.delete(key)
-    if (pre && Math.abs(pre.scale - this.scale) < 1e-6) {
-      this.els[0].append(pre.canvas)
+    const canvas = pre && Math.abs(pre.scale - this.scale) < 1e-6 && (await pre.canvas)
+    if (this.stopped) return
+    if (canvas) {
+      this.els[0].append(canvas)
       this.els[0].drawn = this.scale
     } else await this.draw(0)
     // The pages around it are drawn once the first is on screen, so the frame
@@ -335,10 +366,7 @@ class Pages {
     // The first page is kept for the next opening, which is often soon.
     const first = this.els[0]
     const canvas = first?.drawn === this.scale && first.querySelector('canvas')
-    if (canvas && this.zoom === null) {
-      ahead.set(key, { scale: this.scale, canvas })
-      for (const k of ahead.keys()) if (ahead.size > 3) ahead.delete(k)
-    }
+    if (canvas && this.zoom === null) keepAhead(key, { scale: this.scale, canvas: Promise.resolve(canvas) })
     this.io?.disconnect()
     this.ro?.disconnect()
     this.scroller.removeEventListener('scroll', this.onScroll)
