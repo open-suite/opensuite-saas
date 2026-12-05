@@ -526,7 +526,9 @@ export function Mail() {
 
   useEffect(() => {
     const onKey = (e) => {
-      if (pdfOpen.value || help || forever || e.target.closest('input,textarea,select,[contenteditable],.modal') || e.metaKey || e.ctrlKey || e.altKey) return
+      // defaultPrevented: the key was another's, as the viewer's Escape that
+      // closed it a moment ago (and left pdfOpen empty).
+      if (e.defaultPrevented || pdfOpen.value || help || forever || e.target.closest('input,textarea,select,[contenteditable],.modal') || e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === 'c') { e.preventDefault(); startCompose() }
       else if (e.key === '?') setHelp(true)
       else if (e.key === 'Escape' && openId) setOpenId(null)
