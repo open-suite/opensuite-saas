@@ -41,13 +41,19 @@ const heavy = {
   contacts: () => import('./apps/contacts.jsx'),
 }
 const loaded = signal({})
+const loading = new Set()
+// load fetches a heavy chunk once. Opening one by its address asks for it
+// before the idle-time load of all of them; without the guard both calls
+// went through, and the chunk's prewarm ran twice at once, each fetching
+// and building the same documents.
 function load(name) {
-  if (loaded.value[name]) return
+  if (loading.has(name)) return
+  loading.add(name)
   heavy[name]().then((m) => {
     loaded.value = { ...loaded.value, [name]: m.default }
     // Editors read their most recent documents into memory while idle.
     idle(() => m.prewarm?.())
-  })
+  }, () => loading.delete(name)) // asked for again on the next visit
 }
 
 function Heavy({ name, ...props }) {

@@ -15,7 +15,7 @@ import { Avatar, Button, Empty, IconButton, Menu, Popover, Swatches, inkColors, 
 import { MenuBar } from '../menubar.jsx'
 import { ShareDialog } from './docs.jsx'
 import { Sheet, colName, prewarmSheets } from './sheet-core.js'
-import { addSheet as appendSheet, extent, values } from './sheet-data.js'
+import { addSheet as appendSheet, extent, values, sheetNameProblem } from './sheet-data.js'
 import { formats, fonts, sizes } from './sheet-format.js'
 import { sheetMenus } from './sheet-menus.jsx'
 import { setFilter, removeFilter, dataBlock, pivotOn } from './sheet-meta.js'
@@ -282,14 +282,22 @@ export default function SheetView({ id }) {
     live.useSheet(index())
   }
   // keep: Enter or leaving the field keeps the name; Escape drops it. Runs
-  // once per edit, since moving focus away blurs the field again.
-  const renameSheet = (keep) => {
+  // once per edit, since moving focus away blurs the field again. A name
+  // that cannot be used is explained; Enter then leaves the field open to
+  // correct it, leaving the field keeps the old name.
+  const renameSheet = (keep, stay = false) => {
     const r = renaming
     if (!r || tabDone.current) return
+    const name = r.name.trim()
+    const change = keep && name && name !== live.sheets[r.i]?.name
+    const problem = change && sheetNameProblem(live.model, r.i, name)
+    if (problem) {
+      toast(problem, 'error')
+      if (stay) return
+    }
     tabDone.current = true
     setRenaming(null)
-    const name = r.name.trim()
-    if (keep && name && name !== live.sheets[r.i]?.name) live.act((m) => m.renameSheet(r.i, name))
+    if (change && !problem) live.act((m) => m.renameSheet(r.i, name))
     focusGrid()
   }
 
@@ -422,9 +430,10 @@ export default function SheetView({ id }) {
             {sheets.map((sh, i) => sh.state === 'visible' && (renaming?.i === i ? (
               <input key={sh.sheet_id} class="sheet-tab sheet-tab-name" aria-label="Sheet name" ref={tabInput} value={renaming.name}
                 size={Math.max(4, renaming.name.length)}
+                aria-invalid={!!sheetNameProblem(live.model, i, renaming.name.trim())}
                 onInput={(e) => setRenaming({ i, name: e.target.value })}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') { e.preventDefault(); renameSheet(true) }
+                  if (e.key === 'Enter') { e.preventDefault(); renameSheet(true, true) }
                   else if (e.key === 'Escape') { e.preventDefault(); renameSheet(false) }
                 }}
                 onBlur={() => renameSheet(true)} />

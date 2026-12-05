@@ -216,7 +216,10 @@ quick reconnect are not offline.
   server by swapping the log. `Hub.room` and `Hub.release` must be paired.
 - **Charts** (`apps/sheet-charts.js`) are rows in a hidden sheet of the
   workbook, so they sync, version and undo like cells. Anything that walks
-  worksheets must skip the hidden ones.
+  worksheets must skip the hidden ones. The engine selects every sheet that
+  is added (a colleague's diff and Undo included) and its copy and paste act
+  on the selected sheet, so `Sheet.keepSheet` puts the open sheet back after
+  every change.
 
 - **Call backgrounds** (`lib/backdrop.js`, `lib/matte.js`,
   `apps/backdrop.jsx`, added 2026-11-23). Blur and replacement run in the
