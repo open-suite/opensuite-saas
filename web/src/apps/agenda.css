@@ -8,8 +8,10 @@
 
 /* Bottom left, beside the rail (on a phone just above it): the apps keep
    their main actions at the top and on the right (Share, Present, Send, the
-   calendar views, New event). */
-.reminders { position: fixed; bottom: 16px; left: calc(var(--rail-w) + 16px); z-index: 150; display: flex; flex-direction: column; gap: 8px; width: 360px; max-width: calc(100vw - 24px); }
+   calendar views, New event). Anything opened on top (a menu, the mail
+   being written, an event's card, a dialog) covers the reminder rather
+   than the other way round. */
+.reminders { position: fixed; bottom: 16px; left: calc(var(--rail-w) + 16px); z-index: 45; display: flex; flex-direction: column; gap: 8px; width: 360px; max-width: calc(100vw - 24px); }
 .reminder { display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 14px; background: var(--bg); border: 1px solid var(--line); border-left: 4px solid var(--brand); border-radius: 10px; box-shadow: var(--shadow-2); }
 .reminder > svg { flex: none; color: var(--brand); }
 .reminder .sub { color: var(--muted); font-size: 12.5px; }
