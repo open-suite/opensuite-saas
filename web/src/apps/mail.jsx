@@ -338,7 +338,9 @@ function Compose({ init, onClose, onFail }) {
     d.timer = setTimeout(keep, 2000)
   }
 
-  useEffect(() => {
+  // Before the first paint, so the window opens with its text (a reply's
+  // quote, a resumed draft) rather than blank for a frame.
+  useLayoutEffect(() => {
     if (init.saving) {
       const d = draft.current
       d.chain = init.saving.then((id) => id && Object.assign(d, { id, box: init.box })).catch(() => {})
