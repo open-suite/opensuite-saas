@@ -336,6 +336,19 @@ table.table { width: 100%; border-collapse: collapse; }
   .rail-logo, .rail-spacer { display: none; }
   .page-inner { padding: 18px 14px 32px; }
   .save-state { display: none; }
+  /* The avatar ends the bottom bar, so its menu opens towards the left. */
+  .rail .menu-up { left: auto; right: 0; }
+  /* Editors: title, presence and Share on the first line, the menus on a
+     line of their own below, so Share never covers them. Every menu opens
+     from the left edge of that line, so none runs off the screen. */
+  .doc-bar.with-menus { flex-wrap: wrap; height: auto; padding: 6px 10px 4px; row-gap: 2px; }
+  .doc-bar.with-menus .doc-head { display: contents; }
+  .doc-bar.with-menus .doc-head-top { flex: 1 1 0; }
+  .doc-bar.with-menus .menubar { order: 1; flex-basis: 100%; flex-wrap: wrap; height: auto; margin-left: 0; position: relative; }
+  .menubar .mb-top { position: static; }
+  .menubar .mb-btn { padding: 0 6px; }
+  .menubar .mb-drop { max-width: calc(100vw - 20px); }
+  .mb-search { width: calc(100vw - 20px); }
 }
 
 @media print {

@@ -112,6 +112,7 @@ Check a deployment:
 OS_BASE=https://office.example.com OS_E2E_USER=... OS_E2E_PASS=... node tests/e2e.cjs
 OS_BASE=https://office.example.com OS_E2E_USER=... OS_E2E_PASS=... OS_E2E_COLLEAGUE_PASS=... node tests/e2e-groups.cjs
 OS_BASE=https://office.example.com OS_E2E_USER=... OS_E2E_PASS=... OS_E2E_BOUNCE_TO=<an address that refuses mail> node tests/e2e-delivery.cjs
+OS_BASE=https://office.example.com OS_E2E_USER=... OS_E2E_PASS=... node tests/e2e-phone.cjs
 OS_BASE=https://office.example.com OS_E2E_USER=... OS_E2E_PASS=... node tests/perf.cjs
 OS_BASE=https://office.example.com OS_E2E_USER=... OS_E2E_PASS=... MCP_SDK=.../node_modules/@modelcontextprotocol/sdk node tests/e2e-api.cjs
 ```

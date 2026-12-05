@@ -329,7 +329,9 @@ function GuestField({ guests, onChange }) {
 }
 
 // Availability: one bar per person for the day of the event, 7:00 to 21:00,
-// with the proposed time laid over it.
+// with the proposed time laid over it. The scale names four hours, hour
+// only and centred, so the labels never collide on a phone's narrow track.
+const hourLabel = new Intl.DateTimeFormat(undefined, { hour: 'numeric' })
 function Availability({ form, startMs, endMs, self }) {
   const [busy, setBusy] = useState({})
   const day = startOfDay(startMs)
@@ -360,7 +362,7 @@ function Availability({ form, startMs, endMs, self }) {
           </span>
         </div>
       ))}
-      <div class="avail-row scale"><span class="who" /><span class="track">{[7, 10, 13, 16, 19].map((h) => <i key={h} style={{ left: ((h - 7) / 14) * 100 + '%' }}>{hhmm(day + h * 3600000)}</i>)}</span></div>
+      <div class="avail-row scale"><span class="who" /><span class="track">{[9, 12, 15, 18].map((h) => <i key={h} style={{ left: ((h - 7) / 14) * 100 + '%' }}>{hourLabel.format(day + h * 3600000)}</i>)}</span></div>
       <div class={cx('avail-note', blocked.length && 'warn')}>{blocked.length ? `${blocked.join(' and ')} ${blocked.length > 1 || blocked[0] === 'You' ? 'are' : 'is'} busy at this time.` : 'Everyone is free at this time.'}</div>
     </div>
   )
