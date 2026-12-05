@@ -23,7 +23,7 @@ import { navigate } from '../lib/router.js'
 import { api, post, refreshBoot } from '../lib/api.js'
 import { DocSocket, fetchState } from '../lib/sync.js'
 import { findDoc, renameDoc, trashDoc, convert, whenCreated, isFresh } from '../lib/docs.js'
-import { colorFor, cx, debounce, download as saveFile, pickFile, newId } from '../lib/util.js'
+import { colorFor, cx, debounce, download as saveFile, pickFile, newId, idle } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu, Modal, Popover, Swatches, inkColors, markColors, keepFocus } from '../ui.jsx'
 import { MenuBar } from '../menubar.jsx'
 import { ShareDialog } from './docs.jsx'
@@ -542,15 +542,7 @@ const COUNT_KEY = 'os:doc-wordcount'
 // made opening a document measurably slower.
 function WordFoot({ editor, tick, onClick }) {
   const [words, setWords] = useState(null)
-  useEffect(() => {
-    const run = () => setWords(editor.storage.characterCount.words())
-    if (!window.requestIdleCallback) {
-      const t = setTimeout(run, 100)
-      return () => clearTimeout(t)
-    }
-    const t = requestIdleCallback(run, { timeout: 500 })
-    return () => cancelIdleCallback(t)
-  }, [editor, tick])
+  useEffect(() => idle(() => setWords(editor.storage.characterCount.words())), [editor, tick])
   if (words == null) return null
   return <button type="button" class="doc-foot" onClick={onClick}>{words} words</button>
 }
@@ -605,10 +597,7 @@ export default function EditorView({ id }) {
 
   // The version panel's code is fetched while the browser is idle, so the
   // first "Version history" opens at once.
-  useEffect(() => {
-    const t = (window.requestIdleCallback || setTimeout)(() => import('./versions.jsx'), { timeout: 3000 })
-    return () => (window.cancelIdleCallback || clearTimeout)(t)
-  }, [])
+  useEffect(() => idle(() => import('./versions.jsx')), [])
 
   // A role changed by the owner (or corrected by the server after the device's
   // copy) takes effect in the open document at once.
@@ -645,11 +634,12 @@ export default function EditorView({ id }) {
   const items = useMemo(() => (editor ? reviewItems(editor, s.ydoc) : null), [editor?.state.doc, s?.state.rev])
   // The rail opens by itself when there is something in it, and then stays
   // open until it is closed by hand: a colleague resolving the last thread
-  // must not pull it (and the page) out from under the reader.
-  const autoRail = rail === null && !!items && items.open.length > 0 && matchMedia('(min-width: 1101px)').matches
-  useEffect(() => {
-    if (autoRail) setRail(true)
-  }, [autoRail])
+  // must not pull it (and the page) out from under the reader. Kept in a ref,
+  // not state: setting state here drew the whole document view a second time
+  // right after every open.
+  const autoOpened = useRef(false)
+  if (rail === null && !autoOpened.current && items?.open.length > 0 && matchMedia('(min-width: 1101px)').matches) autoOpened.current = true
+  const autoRail = rail === null && autoOpened.current
 
   if (!doc) {
     return (

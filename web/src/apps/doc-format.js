@@ -3,6 +3,7 @@
 // (web/scripts/demo-seed.mjs) builds documents from the same schema, and the
 // server's headless engine (src/headless/) reads and writes them with it.
 import StarterKit from '@tiptap/starter-kit'
+import { Link } from '@tiptap/extension-link'
 import TextAlign from '@tiptap/extension-text-align'
 import Highlight from '@tiptap/extension-highlight'
 import { TextStyle, Color, FontFamily, FontSize } from '@tiptap/extension-text-style'
@@ -12,9 +13,16 @@ import { Review } from './doc-marks.js'
 import { layoutExtensions, INDENT_PX } from './doc-layout.js'
 import { pageMeta, printCSS } from './doc-page.js'
 
+// The link mark, except that closing an editor leaves the link finder as it
+// is: the stock one resets it, and the next document opened then rebuilt it
+// from scratch (5 to 100 ms of every open). No custom protocols are added,
+// so there is nothing to reset.
+const KeptLink = Link.extend({ onDestroy() {} })
+
 export function formatExtensions(who) {
   return [
-    StarterKit.configure({ undoRedo: false, link: { openOnClick: false, autolink: true } }),
+    StarterKit.configure({ undoRedo: false, link: false }),
+    KeptLink.configure({ openOnClick: false, autolink: true }),
     TextAlign.configure({ types: ['heading', 'paragraph'], alignments: ['left', 'center', 'right', 'justify'] }),
     Highlight.configure({ multicolor: true }),
     TextStyle, Color, FontFamily, FontSize,
