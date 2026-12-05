@@ -130,7 +130,9 @@ export const inkColors = ['#102033', '#617385', '#c8321f', '#c2410c', '#a16207',
 export const markColors = ['#fff3a3', '#ffd6a5', '#ffc9c9', '#d3f9d8', '#c5f6fa', '#d0ebff', '#e5dbff', '#fcc2d7', '#e9ecef', '#b2f2bb', '#a5d8ff', '#ffec99']
 
 export function Modal({ title, onClose, children, footer, width = 460 }) {
-  useEffect(() => {
+  // Listening from the first paint: Escape pressed the moment the dialog
+  // shows closes it (an effect can run a frame or more later).
+  useLayoutEffect(() => {
     const key = (e) => e.key === 'Escape' && onClose?.()
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
