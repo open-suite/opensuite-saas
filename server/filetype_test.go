@@ -256,6 +256,13 @@ func TestMailAttachmentsGetExtensions(t *testing.T) {
 		if n.Name != "Department Performance_20261204.pdf" || n.Mime != "application/pdf" || n.Size != int64(len(pdfBytes)) {
 			t.Errorf("%s: saved as %q %q %d", declared, n.Name, n.Mime, n.Size)
 		}
+		// Saved again: told apart from the first copy by a number.
+		for _, want := range []string{"Department Performance_20261204 (2).pdf", "Department Performance_20261204 (3).pdf"} {
+			var again Node
+			if code := a.do("POST", "/api/files/from-mail", map[string]any{"blobId": "b-report", "name": "Department Performance_20261204", "type": declared}, &again); code != 200 || again.Name != want {
+				t.Errorf("%s: saved again as %q (%d), want %q", declared, again.Name, code, want)
+			}
+		}
 		engine.Close()
 	}
 }

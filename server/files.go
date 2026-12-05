@@ -13,6 +13,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -422,7 +423,26 @@ func (s *Server) handleFolderCreate(w http.ResponseWriter, r *http.Request, u *U
 
 // storeFile streams a body to disk and records it as a new file. The caller
 // has already checked the destination and reserved limit bytes of quota.
-func (s *Server) storeFile(u *User, id, parent, name, ctype string, body io.Reader, limit int64) (*Node, int, string) {
+// freeName returns name, or name with the first number that no file in the
+// folder (the person's own top level when parent is empty) has yet.
+func (s *Server) freeName(u *User, parent, name string) string {
+	stem, ext := name, ""
+	if i := strings.LastIndex(name, "."); i > 0 {
+		stem, ext = name[:i], name[i:]
+	}
+	for n := 2; ; n++ {
+		var x int
+		if s.r.QueryRow(`SELECT 1 FROM nodes WHERE org_id = ? AND parent_id = ? AND name = ? AND trashed = 0 AND (parent_id != '' OR owner_id = ?) LIMIT 1`,
+			u.OrgID, parent, name, u.ID).Scan(&x) != nil {
+			return name
+		}
+		name = fmt.Sprintf("%s (%d)%s", stem, n, ext)
+	}
+}
+
+// distinct: a name already in the folder gets a number ("photo (2).jpg"),
+// for copies made without a person choosing the name (Save to Files).
+func (s *Server) storeFile(u *User, id, parent, name, ctype string, body io.Reader, limit int64, distinct bool) (*Node, int, string) {
 	if !validID(id) {
 		id = newID(14)
 	}
@@ -450,6 +470,9 @@ func (s *Server) storeFile(u *User, id, parent, name, ctype string, body io.Read
 		return nil, 413, "That file is too large."
 	}
 	name = cleanName(name)
+	if distinct {
+		name = s.freeName(u, parent, name)
+	}
 	t := now()
 	if _, err := s.w.Exec(`INSERT INTO nodes(id, org_id, owner_id, parent_id, kind, name, mime, size, created, updated) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 		id, u.OrgID, u.ID, parent, "file", name, ctype, size, t, t); err != nil {
@@ -493,7 +516,7 @@ func (s *Server) handleFileUpload(w http.ResponseWriter, r *http.Request, u *Use
 		return
 	}
 	defer s.release(u.OrgID, size)
-	n, code, msg := s.storeFile(u, q.Get("id"), parent, q.Get("name"), r.Header.Get("Content-Type"), r.Body, size)
+	n, code, msg := s.storeFile(u, q.Get("id"), parent, q.Get("name"), r.Header.Get("Content-Type"), r.Body, size, false)
 	if code != 0 {
 		fail(w, code, msg)
 		return
@@ -890,7 +913,7 @@ func (s *Server) copyFromMail(w http.ResponseWriter, r *http.Request, u *User, b
 		return
 	}
 	defer s.release(u.OrgID, hold)
-	n, code, msg := s.storeFile(u, id, parent, name, ctype, res.Body, hold)
+	n, code, msg := s.storeFile(u, id, parent, name, ctype, res.Body, hold, true)
 	if code != 0 {
 		fail(w, code, msg)
 		return

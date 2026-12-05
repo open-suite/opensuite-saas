@@ -738,9 +738,8 @@ export function PreviewBody({ item, src, download, turnPages = false }) {
   }
   return (
     <div class="preview-stage">
-      <Empty icon={typeIcons[type] || FileIcon} title="No preview for this kind of file" text={`${bytes(item.size)}${item.mime ? ' · ' + item.mime : ''}`}>
-        <a class="btn btn-primary" href={download} download={item.name}><Download size={16} /> Download</a>
-      </Empty>
+      {/* Every view of a file has Download in its bar; the type is shown only when it says something. */}
+      <Empty icon={typeIcons[type] || FileIcon} title="No preview for this kind of file" text={`${bytes(item.size)}${item.mime && item.mime !== 'application/octet-stream' ? ' · ' + item.mime : ''}`} />
     </div>
   )
 }

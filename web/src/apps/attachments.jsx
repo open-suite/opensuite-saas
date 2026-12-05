@@ -9,8 +9,9 @@ import { Download, FolderDown } from 'lucide-preact'
 import './attachments.css'
 import { saveAttachment, fileType } from '../lib/files.js'
 import { attachmentURL, zipURL } from '../lib/mail.js'
-import { isPdf, openPreview, pdfKey, prefetchPdf, pdfThumb, pdfThumbNow } from '../lib/pdf.js'
+import { closePdf, isPdf, openPreview, pdfKey, prefetchPdf, pdfThumb, pdfThumbNow } from '../lib/pdf.js'
 import { toast } from '../lib/store.js'
+import { navigate } from '../lib/router.js'
 import { bytes, cx } from '../lib/util.js'
 import { IconButton } from '../ui.jsx'
 import { ItemIcon, typeTint } from './files.jsx'
@@ -33,7 +34,12 @@ export function splitName(name) {
   return [stem.slice(0, stem.length - keep), stem.slice(stem.length - keep) + ext, ext.slice(1).toUpperCase()]
 }
 
-const saveToFiles = (a, group) => saveAttachment(a, group).then((n) => toast(`Saved "${n.name}" to Files`), (e) => toast(e.message, 'error'))
+// The copy goes to the top of My files; a name already there gets a number
+// (server freeName), and the toast opens the copy.
+const saveToFiles = (a, group) => saveAttachment(a, group).then(
+  (n) => toast(`Saved "${n.name}" to My files`, 'info', { label: 'Open', run: () => { closePdf(); navigate('/files/file/' + n.id) } }),
+  (e) => toast(e.message, 'error'),
+)
 
 function Thumb({ a, group }) {
   // The picture itself, at high priority: the viewer shows it from the cache.
