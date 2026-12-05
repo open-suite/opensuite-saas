@@ -23,6 +23,9 @@ const SHOTS = process.env.OS_SHOTS
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true })
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
 const live = '.doc-live .paper'
+// A checklist item as the editor draws it: TaskItem's node view sets
+// data-checked but not data-type, so it is found under its task list.
+const task = (checked) => `ul[data-type="taskList"] > li[data-checked="${checked}"]`
 
 // A small picture to insert: a 40 × 30 PNG, two colours.
 function png() {
@@ -299,7 +302,7 @@ async function menu(page, ...path) {
     await importText('Christmas-specials.md', 'text/markdown', '# Christmas specials 2026\n\n| Dish | Price |\n|---|---|\n| Soup | 7.50 |\n\n- [ ] Print menus\n- [x] Order crackers\n\nBook at [our site](https://example.org/book).\n')
     const imported = '/api/docs/' + A.url().split('/').pop()
     if ((await A.inputValue('.doc-title')) !== 'Christmas specials 2026') throw new Error('an imported document is not titled by its heading: ' + (await A.inputValue('.doc-title')))
-    if (!(await A.$(live + ' li[data-type="taskItem"][data-checked="true"]')) || !(await A.$(live + ' li[data-type="taskItem"][data-checked="false"]'))) throw new Error('a Markdown checklist did not import as a checklist')
+    if (!(await A.$(live + ' ' + task(true))) || !(await A.$(live + ' ' + task(false)))) throw new Error('a Markdown checklist did not import as a checklist')
     const download = async (label) => {
       await A.evaluate(() => {
         window.__saved = null
@@ -320,7 +323,7 @@ async function menu(page, ...path) {
     const word = await A.evaluate(async () => { let s = ''; for (const b of new Uint8Array(await window.__saved.arrayBuffer())) s += String.fromCharCode(b); return btoa(s) })
     await importText('Christmas-specials.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', word, true)
     const wordCopy = '/api/docs/' + A.url().split('/').pop()
-    if (!(await A.$(live + ' table th')) || !(await A.$(live + ' li[data-type="taskItem"][data-checked="true"]'))) throw new Error('a Word file did not import with its table heading and checklist')
+    if (!(await A.$(live + ' table th')) || !(await A.$(live + ' ' + task(true)))) throw new Error('a Word file did not import with its table heading and checklist')
     for (const p of [imported, wordCopy]) await A.evaluate((p) => fetch(p, { method: 'DELETE' }), p)
     ok('Markdown and Word import and export keep tables, checklists and links')
     await A.goto(BASE + created.replace('/api/docs/', '/d/'))
