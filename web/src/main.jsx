@@ -22,7 +22,7 @@ import { warmPdf } from './lib/pdf.js'
 import { PublicLink } from './apps/public.jsx'
 import { startFiles } from './lib/files.js'
 import { Mail } from './apps/mail.jsx'
-import { Chat } from './apps/chat.jsx'
+import { Chat, lastChat } from './apps/chat.jsx'
 import { MeetHome } from './apps/meet.jsx'
 import { Admin } from './apps/admin.jsx'
 import { Account, Connect, loadConnect } from './apps/account.jsx'
@@ -75,7 +75,7 @@ function Rail({ section }) {
       {link('/', 'home', HomeIcon, 'Home')}
       {link('/mail', 'mail', MailIcon, 'Mail', unread.value.mail)}
       {link('/calendar', 'calendar', CalendarDays, 'Calendar')}
-      {link('/chat', 'chat', MessageSquare, 'Chat', unread.value.chat)}
+      {link(section !== 'chat' && lastChat.value ? '/chat/' + encodeURIComponent(lastChat.value) : '/chat', 'chat', MessageSquare, 'Chat', unread.value.chat)}
       {link('/meet', 'meet', Video, 'Meet')}
       {link('/files', 'docs', FolderOpen, 'Files')}
       <span class="rail-wide">{link('/contacts', 'contacts', Users, 'Contacts')}</span>

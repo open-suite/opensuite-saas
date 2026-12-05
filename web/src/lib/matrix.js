@@ -5,7 +5,7 @@ import { signal } from '@preact/signals'
 import { boot, patchBoot, peopleByMx, unread } from './store.js'
 import { post } from './api.js'
 import { kvGet, kvSet } from './idb.js'
-import { debounce } from './util.js'
+import { debounce, idle } from './util.js'
 
 // { [roomId]: room } where room = { id, name, members, timeline, unread, prev, typing, ts }
 export const rooms = signal({})
@@ -43,7 +43,8 @@ export async function mx(method, path, body, raw) {
 const persist = debounce(() => {
   const slim = {}
   for (const [id, r] of Object.entries(rooms.value)) {
-    slim[id] = { ...r, timeline: r.timeline.filter((e) => !e.pending).slice(-KEEP), typing: [] }
+    if (r.draft) continue
+    slim[id] ={ ...r, timeline: r.timeline.filter((e) => !e.pending).slice(-KEEP), typing: [] }
   }
   kvSet('chat', { since, rooms: slim, user: me() })
 }, 800)
@@ -84,6 +85,7 @@ function toEvent(ev) {
   }
   if (ev.type === 'm.room.member' && ev.state_key) {
     const prev = ev.unsigned?.prev_content?.membership
+    if (c.membership === 'invite' && prev !== 'invite' && prev !== 'join') return { ...out, kind: 'note', who: ev.state_key, by: ev.sender, body: 'added' }
     if (c.membership === 'join' && prev !== 'join') return { ...out, kind: 'note', who: ev.state_key, body: 'joined' }
     if (c.membership === 'leave' && prev === 'join') return { ...out, kind: 'note', who: ev.state_key, body: 'left' }
     return null
@@ -186,6 +188,7 @@ async function loop() {
       if (since) q.set('since', since)
       const data = await mx('GET', '/sync?' + q)
       if (!running) return
+      if (!since) idle(warmMedia) // a first visit: nothing was on the device to warm from
       since = data.next_batch
       applySync(data)
       chatReady.value = true
@@ -207,6 +210,7 @@ export async function startChat() {
     rooms.value = saved.rooms
     unread.value = { ...unread.value, chat: Object.values(saved.rooms).reduce((n, r) => n + (r.unread || 0), 0) }
     chatReady.value = true
+    idle(warmMedia)
   }
   loop()
 }
@@ -216,45 +220,57 @@ export function stopChat() {
   abort?.abort()
 }
 
-function echo(roomId, event) {
-  const room = rooms.value[roomId]
-  if (!room) return
-  commit({ ...rooms.value, [roomId]: { ...room, timeline: [...room.timeline, event], ts: event.ts } })
-}
-
 function settle(roomId, txnId, patch) {
   const room = rooms.value[roomId]
   if (!room) return
   commit({ ...rooms.value, [roomId]: { ...room, timeline: room.timeline.map((e) => (e.txn === txnId && e.pending ? { ...e, ...patch } : e)) } })
 }
 
-async function sendContent(roomId, content, local) {
+// sendContent shows the message at once and sends it behind. make() returns
+// the content to send (a file is uploaded first); a draft conversation gets
+// its room created on the way.
+async function sendContent(roomId, local, make) {
   const txnId = 'os' + Date.now() + '.' + txn++
   echo(roomId, { id: '~' + txnId, txn: txnId, sender: me(), ts: Date.now(), pending: true, ...local })
+  let at = roomId
   try {
-    const res = await mx('PUT', `/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${txnId}`, content)
-    settle(roomId, txnId, { id: res.event_id, pending: false })
+    const [id, [content, patch]] = await Promise.all([realRoom(roomId), make()])
+    at = id
+    const res = await mx('PUT', `/rooms/${encodeURIComponent(id)}/send/m.room.message/${txnId}`, content)
+    settle(id, txnId, { ...patch, id: res.event_id, pending: false })
   } catch {
-    settle(roomId, txnId, { failed: true })
+    settle(at, txnId, { failed: true })
   }
 }
 
 export function sendText(roomId, body) {
   typingAt = 0
-  mx('PUT', `/rooms/${encodeURIComponent(roomId)}/typing/${encodeURIComponent(me())}`, { typing: false }).catch(() => {})
-  return sendContent(roomId, { msgtype: 'm.text', body }, { kind: 'text', body })
+  if (!isDraft(roomId)) mx('PUT', `/rooms/${encodeURIComponent(roomId)}/typing/${encodeURIComponent(me())}`, { typing: false }).catch(() => {})
+  return sendContent(roomId, { kind: 'text', body }, async () => [{ msgtype: 'm.text', body }])
 }
 
-export async function sendFile(roomId, file) {
-  const up = await mx('POST', '/_matrix/media/v3/upload?filename=' + encodeURIComponent(file.name), file, true)
+// sendFile shows the file from the device while it uploads; a picture keeps
+// that copy, so nothing reloads or changes size when the server confirms it.
+export function sendFile(roomId, file) {
   const image = file.type.startsWith('image/')
-  const content = { msgtype: image ? 'm.image' : 'm.file', body: file.name, url: up.content_uri, info: { mimetype: file.type, size: file.size } }
-  return sendContent(roomId, content, { kind: image ? 'image' : 'file', body: file.name, url: up.content_uri, size: file.size })
+  const local = URL.createObjectURL(file)
+  return sendContent(roomId, { kind: image ? 'image' : 'file', body: file.name, size: file.size, local }, async () => {
+    const [up, size] = await Promise.all([
+      mx('POST', '/_matrix/media/v3/upload?filename=' + encodeURIComponent(file.name), file, true),
+      image ? createImageBitmap(file).then((b) => { const size = { w: b.width, h: b.height }; b.close(); return size }, () => ({})) : {},
+    ])
+    const url = up.content_uri
+    for (const key of [url, url + ':t']) {
+      shown.set(key, local)
+      media.set(key, Promise.resolve(local))
+    }
+    return [{ msgtype: image ? 'm.image' : 'm.file', body: file.name, url, info: { mimetype: file.type, size: file.size, ...size } }, { url, ...size }]
+  })
 }
 
 export async function markRead(roomId) {
   const room = rooms.value[roomId]
-  if (!room) return
+  if (!room || room.draft) return
   const last = [...room.timeline].reverse().find((e) => !e.pending && e.id?.startsWith('$'))
   if (room.unread) commit({ ...rooms.value, [roomId]: { ...room, unread: 0 } })
   if (last && room.readUpTo !== last.id) {
@@ -265,7 +281,7 @@ export async function markRead(roomId) {
 
 let typingAt = 0
 export function sendTyping(roomId) {
-  if (Date.now() - typingAt < 4000) return
+  if (isDraft(roomId) || Date.now() - typingAt < 4000) return
   typingAt = Date.now()
   mx('PUT', `/rooms/${encodeURIComponent(roomId)}/typing/${encodeURIComponent(me())}`, { typing: true, timeout: 6000 }).catch(() => {})
 }
@@ -282,13 +298,58 @@ export async function loadOlder(roomId) {
   return !!data.end && older.length > 0
 }
 
-// openDirect returns the room for a one-to-one conversation, creating it the
-// first time.
-export async function openDirect(mxid) {
+// A conversation with someone not written to yet is a draft, addressed by
+// their user id ('@…') instead of a room id ('!…'). It opens at once and
+// costs nothing: the room is made, and the person invited, only when the
+// first message is sent.
+export const isDraft = (id) => !!id?.startsWith('@')
+
+// directRoom is where a one-to-one conversation lives: its room, or the draft.
+export function directRoom(mxid) {
   for (const r of Object.values(rooms.value)) if (directPeer(r) === mxid) return r.id
-  const res = await mx('POST', '/createRoom', { preset: 'trusted_private_chat', is_direct: true, invite: [mxid] })
-  seed(res.room_id, '', [mxid])
-  return res.room_id
+  return mxid
+}
+
+export function draftRoom(mxid) {
+  return { id: mxid, name: '', members: { [me()]: { name: '', in: true }, [mxid]: { name: '', in: true } }, timeline: [], unread: 0, typing: [], ts: Date.now(), draft: true }
+}
+
+function echo(roomId, event) {
+  const room = rooms.value[roomId] || (isDraft(roomId) ? draftRoom(roomId) : null)
+  if (!room) return
+  commit({ ...rooms.value, [roomId]: { ...room, timeline: [...room.timeline, event], ts: event.ts } })
+}
+
+// realRoom resolves to the room a message goes to, making a draft's room the
+// first time (once, however many messages are queued behind it).
+const making = new Map()
+function realRoom(id) {
+  if (!isDraft(id)) return Promise.resolve(id)
+  if (!making.has(id)) {
+    const p = mx('POST', '/createRoom', { preset: 'trusted_private_chat', is_direct: true, invite: [id] }).then((res) => {
+      adopt(id, res.room_id)
+      return res.room_id
+    })
+    p.catch(() => making.delete(id))
+    making.set(id, p)
+  }
+  return making.get(id)
+}
+
+// adopt moves a draft into its new room, merged with whatever the sync has
+// already shown of it (often only our own join: the invite comes after).
+function adopt(draftId, roomId) {
+  const draft = rooms.value[draftId] || draftRoom(draftId)
+  const synced = rooms.value[roomId]
+  const next = { ...rooms.value }
+  delete next[draftId]
+  next[roomId] = {
+    ...draft, ...synced, id: roomId, draft: false,
+    members: { ...draft.members, ...synced?.members },
+    timeline: [...(synced?.timeline || []), ...draft.timeline],
+    ts: Math.max(draft.ts, synced?.ts || 0),
+  }
+  commit(next)
 }
 
 export async function createRoom(name, mxids) {
@@ -307,15 +368,29 @@ function seed(id, name, mxids) {
 
 export const inviteTo = (roomId, mxid) => mx('POST', `/rooms/${encodeURIComponent(roomId)}/invite`, { user_id: mxid })
 
+// leaveRoom takes the room off the list at once and puts it back if the
+// server refuses.
 export async function leaveRoom(roomId) {
-  await mx('POST', `/rooms/${encodeURIComponent(roomId)}/leave`, {})
+  const room = rooms.value[roomId]
   const next = { ...rooms.value }
   delete next[roomId]
   commit(next)
+  try {
+    await mx('POST', `/rooms/${encodeURIComponent(roomId)}/leave`, {})
+  } catch (e) {
+    if (room) commit({ ...rooms.value, [roomId]: room })
+    throw e
+  }
 }
 
-// Media needs the token, so images are fetched and handed over as object URLs.
-const media = new Map()
+// Media needs the token, so pictures are fetched and handed over as object
+// URLs. Thumbnails are kept on the device (Cache API, keyed by their path),
+// so a returning person's photos never wait for the network, and `shown`
+// holds the ones in memory so a timeline paints them in its first frame.
+const media = new Map() // key -> promise of an object URL
+export const shown = new Map() // key -> object URL, once ready
+const MEDIA_CACHE = 'os-chat-media' // wiped on sign-out by wipeDevice
+
 export function mediaUrl(mxc, thumb) {
   const key = mxc + (thumb ? ':t' : '')
   if (!media.has(key)) {
@@ -323,7 +398,29 @@ export function mediaUrl(mxc, thumb) {
     const path = thumb
       ? `/_matrix/client/v1/media/thumbnail/${server}/${id}?width=640&height=480&method=scale`
       : `/_matrix/client/v1/media/download/${server}/${id}`
-    media.set(key, mx('GET', path, undefined, 'blob').then((b) => URL.createObjectURL(b)))
+    const box = thumb && globalThis.caches ? caches.open(MEDIA_CACHE).catch(() => null) : Promise.resolve(null)
+    const p = box
+      .then(async (c) => {
+        const hit = await c?.match(path)
+        if (hit) return hit.blob()
+        const blob = await mx('GET', path, undefined, 'blob')
+        c?.put(path, new Response(blob, { headers: { 'Content-Type': blob.type } })).catch(() => {})
+        return blob
+      })
+      .then((b) => {
+        const url = URL.createObjectURL(b)
+        shown.set(key, url)
+        return url
+      })
+    p.catch(() => media.delete(key)) // a failure is tried again next time
+    media.set(key, p)
   }
   return media.get(key)
+}
+
+// warmMedia readies the pictures of the most recent conversations while the
+// device is idle, so opening one paints them at once.
+export function warmMedia() {
+  const recent = Object.values(rooms.value).sort((a, b) => b.ts - a.ts).slice(0, 10)
+  for (const r of recent) for (const e of r.timeline) if (e.kind === 'image' && e.url) mediaUrl(e.url, true).catch(() => {})
 }
