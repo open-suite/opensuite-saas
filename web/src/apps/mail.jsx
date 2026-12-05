@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   Inbox, Send, FileEdit, Archive, Trash2, ShieldAlert, Folder, PenSquare, Search, Reply, ReplyAll, Forward, Star,
   MailOpen, Paperclip, X, ArrowLeft, Image as ImageIcon, Bold, Italic, List, Mail as MailIcon, FolderOpen,
@@ -11,11 +11,11 @@ import './mail.css'
 import './groups.css'
 import { toast, boot, user, peopleById } from '../lib/store.js'
 import { query, navigate } from '../lib/router.js'
-import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled } from '../lib/mail.js'
+import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled, notCalendar } from '../lib/mail.js'
 import { mayManage } from '../lib/groups.js'
 import { cx, when, whenFull, bytes, escapeHtml, debounce } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu } from '../ui.jsx'
-import { Invitation, notCalendar } from './agenda.jsx'
+import { Invitation } from './agenda.jsx'
 import { GroupSettings } from './groups.jsx'
 import { addressBook } from '../lib/contacts.js'
 
@@ -86,29 +86,27 @@ function buildFrame(email, showRemote, group) {
   return { page, blocked }
 }
 
+// MessageBody writes the message into its frame before the first paint and
+// sizes the frame to it then, so a conversation appears whole in one frame
+// (a srcdoc frame loads a task later, blank and at a default height until
+// then). The frame stays sandboxed: no scripts run in it, and the page's own
+// Content-Security-Policy applies as it is parsed.
 function MessageBody({ email, group }) {
   const [remote, setRemote] = useState(false)
   const ref = useRef()
   const { page, blocked } = useMemo(() => buildFrame(email, remote, group), [email.id, !!email.bodyValues, remote])
-  const fit = () => {
+  useLayoutEffect(() => {
     const f = ref.current
-    const d = f?.contentDocument
-    if (d?.documentElement) f.style.height = Math.max(40, d.documentElement.scrollHeight) + 'px'
-  }
-  useEffect(() => {
-    const f = ref.current
-    if (!f) return
-    const onLoad = () => {
-      fit()
-      const ro = new ResizeObserver(fit)
-      if (f.contentDocument?.body) ro.observe(f.contentDocument.body)
-      f._ro = ro
-    }
-    f.addEventListener('load', onLoad)
-    return () => {
-      f.removeEventListener('load', onLoad)
-      f._ro?.disconnect()
-    }
+    const d = f.contentDocument
+    d.open()
+    d.write(page)
+    d.close()
+    const fit = () => (f.style.height = Math.max(40, d.documentElement.scrollHeight) + 'px')
+    fit()
+    // Pictures arriving later make it taller.
+    const ro = new ResizeObserver(fit)
+    ro.observe(d.body)
+    return () => ro.disconnect()
   }, [page])
   return (
     <>
@@ -120,7 +118,7 @@ function MessageBody({ email, group }) {
         </div>
       )}
       <div class="msg-body">
-        <iframe ref={ref} title="Message" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcdoc={page} />
+        <iframe ref={ref} title="Message" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" />
       </div>
     </>
   )
@@ -230,11 +228,10 @@ const saveDraft = debounce((d) => {
 // are a user or a group admin.
 const senders = () => [own, ...myGroups.value.filter((g) => g.role !== 'viewer').map(boxFor)]
 
-function Compose({ init, onClose }) {
+function Compose({ init, onClose, onFail }) {
   const [f, setF] = useState(init)
   const [showCc, setShowCc] = useState(!!(init.cc || init.bcc))
-  const [files, setFiles] = useState([])
-  const [busy, setBusy] = useState(false)
+  const [files, setFiles] = useState(init.files || [])
   const body = useRef()
   const fileInput = useRef()
   const from = senders().find((b) => (b.group?.id || '') === (f.from || '')) || own
@@ -278,7 +275,7 @@ function Compose({ init, onClose }) {
     setFiles([])
     again.forEach((source) => upload(source, box))
   }
-  const submit = async () => {
+  const submit = () => {
     let to, cc, bcc
     try {
       to = parseAddrs(f.to)
@@ -289,18 +286,21 @@ function Compose({ init, onClose }) {
     }
     if (!to.length && !cc.length && !bcc.length) return toast('Add at least one recipient.', 'error')
     if (files.some((x) => x.uploading)) return toast('Wait for attachments to finish uploading.', 'error')
-    setBusy(true)
-    try {
-      const html = body.current.innerHTML
-      // Only a reply sent from the group it came to marks who answered it.
-      const answers = from.group && from.group.id === init.from ? init.answers : undefined
-      await from.send({ to, cc, bcc, subject: f.subject, html: `<div>${html}</div>`, text: body.current.innerText, attachments: files, inReplyTo: f.inReplyTo, references: f.references, answers })
-      toast('Sent')
-      close(true)
-    } catch (e) {
-      toast(e.message, 'error')
-      setBusy(false)
-    }
+    // The window closes at once and the message shows as being sent; if the
+    // server refuses it, the window comes back as it was, with the reason.
+    const html = body.current.innerHTML
+    const again = { ...f, html, files }
+    // Only a reply sent from the group it came to marks who answered it.
+    const answers = from.group && from.group.id === init.from ? init.answers : undefined
+    const text = body.current.innerText
+    close(true)
+    from.send({ to, cc, bcc, subject: f.subject, html: `<div>${html}</div>`, text, attachments: files, inReplyTo: f.inReplyTo, references: f.references, answers, threadId: f.threadId })
+      .then(() => toast('Sent'))
+      .catch((e) => {
+        toast(e.message, 'error')
+        saveDraft.flush({ ...again, files: undefined }) // the text is kept, should Mail have been left meanwhile
+        onFail(again)
+      })
   }
   const cmd = (c) => () => {
     body.current.focus()
@@ -341,7 +341,7 @@ function Compose({ init, onClose }) {
         </div>
       )}
       <footer>
-        <Button kind="primary" icon={Send} busy={busy} onClick={submit}>Send</Button>
+        <Button kind="primary" icon={Send} onClick={submit}>Send</Button>
         <IconButton icon={Bold} label="Bold" onClick={cmd('bold')} />
         <IconButton icon={Italic} label="Italic" onClick={cmd('italic')} />
         <IconButton icon={List} label="Bulleted list" onClick={cmd('insertUnorderedList')} />
@@ -382,7 +382,7 @@ function draftFor(mode, email, box) {
   if (mode === 'forward') return { ...blank(from), subject: re('Fwd', email.subject), html: quote(email) }
   const replyTo = email.replyTo?.length ? email.replyTo : email.from || []
   const all = mode === 'all' ? [...(email.to || []), ...(email.cc || [])].filter((a) => a.email !== me && !replyTo.find((r) => r.email === a.email)) : []
-  return { ...blank(from), to: addrList(replyTo), cc: addrList(all), subject: re('Re', email.subject), html: quote(email), inReplyTo: email.messageId, references: refs, answers: email.id }
+  return { ...blank(from), to: addrList(replyTo), cc: addrList(all), subject: re('Re', email.subject), html: quote(email), inReplyTo: email.messageId, references: refs, answers: email.id, threadId: email.threadId }
 }
 
 // --- the mail screen -----------------------------------------------------
@@ -394,19 +394,24 @@ export function Mail() {
   const box = boxFor(group)
   const inbox = box.byRole('inbox')
   const [boxId, setBoxId] = useState(null)
-  const [search, setSearch] = useState('')
+  // A search shows what matches on the device as it is typed; the server is
+  // asked once typing pauses, and its answer replaces that. An emptied box
+  // goes straight back to the folder.
+  const [search, setSearch] = useState('') // what the server was last asked for
   const [typed, setTyped] = useState('')
+  const words = typed.trim()
   useEffect(() => {
-    const t = setTimeout(() => setSearch(typed.trim()), 250)
+    if (!words) return setSearch('')
+    const t = setTimeout(() => setSearch(words), 250)
     return () => clearTimeout(t)
-  }, [typed])
+  }, [words])
   const [openId, setOpenId] = useState(params.get('open'))
   const [expanded, setExpanded] = useState({})
   const [compose, setCompose] = useState(null)
   const [settings, setSettings] = useState(null) // the group whose settings are open
   const current = boxId || inbox?.id
-  const key = listKey(current, search)
-  const list = box.lists.value[key]
+  const list = box.lists.value[listKey(current, words)]
+  const found = useMemo(() => (words && !list ? box.localSearch(words) : null), [box, words, !list, box.emails.value])
   const folder = box.mailboxes.value.find((m) => m.id === current)
   const writer = box.maySend()
 
@@ -430,15 +435,16 @@ export function Mail() {
     if (current) box.loadList(current, { search }).catch(() => {})
   }, [box, current, search])
 
-  const rows = (list?.ids || []).map((id) => box.emails.value[id]).filter(Boolean)
+  const rows = found || (list?.ids || []).map((id) => box.emails.value[id]).filter(Boolean)
   const threadIds = openId ? box.threads.value[openId] || [] : []
   const thread = threadIds.map((id) => box.emails.value[id]).filter(Boolean)
   const last = thread[thread.length - 1]
 
+  // Also when a message joins the open conversation (a push), for its body.
   useEffect(() => {
     if (!openId) return
     box.loadThread(openId).then(() => box.freshDeliveries(openId)).catch((e) => toast(e.message, 'error'))
-  }, [box, openId])
+  }, [box, openId, threadIds.length])
 
   // A sent message still on its way is looked at again while it is on
   // screen; the engine pushes nothing when a delivery attempt ends. A failure
@@ -455,8 +461,14 @@ export function Mail() {
     if (openId && marked) box.freshDeliveries(openId).catch(() => {})
   }, [box, openId, marked])
 
-  useEffect(() => {
-    // Opening a conversation marks it read; in a group, as read by me.
+  // What was unread when the conversation was opened stays expanded once
+  // opening it has marked it read.
+  const unreadAtOpen = useMemo(() => new Set(), [box, openId])
+  for (const e of thread) if (!e.keywords?.$seen) unreadAtOpen.add(e.id)
+
+  // Opening a conversation marks it read (in a group, as read by me) before
+  // the first paint, so "Read by you" is there from the start.
+  useLayoutEffect(() => {
     const mark = readMark(user.value.id)
     const unseen = thread.filter((e) => !e.keywords?.$draft && (!e.keywords?.$seen || (group && !e.keywords?.[mark]))).map((e) => e.id)
     if (unseen.length) box.markRead(unseen).catch(() => {})
@@ -517,7 +529,7 @@ export function Mail() {
     const Icon = folderIcon[m.role] || Folder
     const n = m.role === 'drafts' ? m.totalEmails : m.unreadEmails
     return (
-      <button key={m.id} class={cx('folder', sub && 'gr-sub', b === box && current === m.id && !search && 'on')} onClick={() => choose(b.group, m.id)} title={label(m)}>
+      <button key={m.id} class={cx('folder', sub && 'gr-sub', b === box && current === m.id && !words && 'on')} onClick={() => choose(b.group, m.id)} title={label(m)}>
         <Icon size={sub ? 15 : 17} /><span class="label">{label(m)}</span>{n > 0 && <span class="n">{n}</span>}
       </button>
     )
@@ -535,7 +547,7 @@ export function Mail() {
           return (
             <div key={g.id}>
               <div class="gr-box">
-                <button class={cx('folder', box === gb && !boxId && !search && 'on')} onClick={() => choose(g)} title={`${g.name} <${g.email}>`}>
+                <button class={cx('folder', box === gb && !boxId && !words && 'on')} onClick={() => choose(g)} title={`${g.name} <${g.email}>`}>
                   <Users size={17} /><span class="label">{g.name}</span>{n > 0 && <span class="n">{n}</span>}
                 </button>
                 {mayManage(g) && <IconButton icon={Settings2} size={15} label={'Manage ' + g.name} onClick={() => setSettings(g.id)} />}
@@ -560,7 +572,7 @@ export function Mail() {
           <input class="input" type="search" placeholder={group ? 'Search ' + group.name : 'Search mail'} value={typed} onInput={(e) => setTyped(e.target.value)} />
         </div>
         <div class="mail-rows">
-          {rows.length === 0 && list && <Empty icon={search ? Search : group ? Users : Inbox} title={search ? 'No results' : 'Nothing here'} text={search ? 'Try different words.' : folder?.role === 'inbox' ? (group ? `Mail to ${group.email} arrives here.` : "You're all caught up.") : ''} />}
+          {rows.length === 0 && list && <Empty icon={words ? Search : group ? Users : Inbox} title={words ? 'No results' : 'Nothing here'} text={words ? 'Try different words.' : folder?.role === 'inbox' ? (group ? `Mail to ${group.email} arrives here.` : "You're all caught up.") : ''} />}
           {rows.map((e) => {
             const count = box.threads.value[e.threadId]?.length || 1
             const who = sentView ? 'To: ' + ((e.to || []).map(person).join(', ') || '(nobody)') : person(e.from?.[0])
@@ -581,7 +593,7 @@ export function Mail() {
               </button>
             )
           })}
-          {list && list.ids.length < list.total && <div class="more-row"><Button onClick={() => box.loadList(current, { search, more: true })}>Load more</Button></div>}
+          {list && list.ids.length < list.total && <div class="more-row"><Button onClick={() => box.loadList(current, { search: words, more: true })}>Load more</Button></div>}
         </div>
       </section>
 
@@ -609,7 +621,7 @@ export function Mail() {
               <h1>{last.subject || '(no subject)'}</h1>
               {group && <Activity thread={thread} />}
               {thread.map((e, i) => {
-                const isOpen = expanded[e.id] ?? (i === thread.length - 1 || !e.keywords?.$seen)
+                const isOpen = expanded[e.id] ?? (i === thread.length - 1 || unreadAtOpen.has(e.id))
                 return <Message key={e.id} email={e} group={group} delivery={deliveries[e.id]} open={isOpen} onToggle={() => setExpanded({ ...expanded, [e.id]: !isOpen })} />
               })}
               <div class="row" style={{ marginTop: 6 }}>
@@ -620,7 +632,7 @@ export function Mail() {
           </>
         )}
       </section>
-      {compose && <Compose key={compose.subject + compose.to + compose.from} init={compose} onClose={() => setCompose(null)} />}
+      {compose && <Compose key={compose.subject + compose.to + compose.from} init={compose} onClose={() => setCompose(null)} onFail={setCompose} />}
       {settings && <GroupSettings id={settings} onClose={() => setSettings(null)} />}
     </div>
   )

@@ -97,10 +97,19 @@ if (!state.colleague?.changed) throw new Error('run tests/e2e.cjs first: it adds
     if ((await A.inputValue('#c-from')) !== group.id) throw new Error('the reply is not from the group')
     await A.click('.compose-body')
     await A.keyboard.type('Yes, the group sees it.')
+    const shown = await A.locator('.msg').count()
     await A.click('.compose >> text=Send')
-    await A.waitForSelector('.compose', { state: 'detached', timeout: 10000 })
+    // Sending is optimistic: the window closes and the answer is in the
+    // conversation at once, before the server has answered.
+    await A.waitForSelector('.compose', { state: 'detached', timeout: 1000 })
+    await A.waitForFunction((n) => document.querySelectorAll('.msg').length > n, shown, { timeout: 1000 })
     await A.waitForSelector(`.gr-activity >> text=Answered by you`, { timeout: 10000 })
-    ok('user answered as the group, and the group sees who did')
+    ok('user answered as the group at once, and the group sees who did')
+
+    // The viewer, still in the conversation, sees the answer by push: the
+    // engine tells only members, the server tells viewers (server/mail.go).
+    await B.waitForSelector(`.gr-activity >> text=Answered by`, { timeout: 8000 })
+    ok('the viewer saw the answer live')
 
     // The answer reaches the colleague from the group's address.
     await B.click('.mail-side button.folder[title="Inbox"]')

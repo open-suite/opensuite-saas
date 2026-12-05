@@ -10,7 +10,7 @@ import { DAY, startOfDay, dateKey, span } from './time.js'
 import { boot, docs, people, peopleById, meetings, user, upsertDoc } from './store.js'
 import { docPath, docKinds } from './docs.js'
 import { navigate } from './router.js'
-import { emails, jmap } from './mail.js'
+import { emails, jmap, own } from './mail.js'
 import { rooms, roomTitle, nameOf, openDirect } from './matrix.js'
 import { searchChatHistory } from './search-chat.js'
 import { addProvider, rank, excerpt } from './search.js'
@@ -160,6 +160,8 @@ function mailHit(e, q, snippet, marked) {
     id: e.threadId, title: e.subject || '(no subject)', sub: from,
     snippet: (from ? from + ' — ' : '') + (snippet || ''), marked,
     when: Date.parse(e.receivedAt) || 0, href: '/mail?open=' + encodeURIComponent(e.threadId), icon: MailIcon, tone: 'mail',
+    // Selected, the conversation is fetched, so Enter opens it whole.
+    warm: () => own.loadThread(e.threadId, true),
   }
 }
 

@@ -11,8 +11,9 @@ import { boot, confirmed, unread, user, toast } from './store.js'
 import { navigate } from './router.js'
 import { api } from './api.js'
 import { kvGet, kvSet } from './idb.js'
-import { debounce, idle } from './util.js'
+import { debounce, idle, newId } from './util.js'
 import { isPdf, keepPdf, pdfKey } from './pdf.js'
+import { parseICS } from './ics.js'
 
 export const mailReady = signal(false)
 
@@ -89,7 +90,7 @@ function makeBox(group) {
     const slim = {}
     let bodies = 0
     for (const [id, e] of Object.entries(box.emails.value)) {
-      if (!keep.has(id)) continue
+      if (!keep.has(id) || isLocal(id)) continue
       slim[id] = e.bodyValues && bodies++ > 40 ? Object.fromEntries(SUMMARY.map((k) => [k, e[k]])) : e
     }
     const deliveries = Object.fromEntries(Object.entries(box.deliveries.value).filter(([id]) => slim[id]))
@@ -134,35 +135,95 @@ function makeBox(group) {
     if (!box.group) unread.value = { ...unread.value, mail: list.find((m) => m.role === 'inbox')?.unreadEmails || 0 }
   }
 
-  function mergeEmails(list) {
+  // A change made on screen (box.update) is applied again to whatever a read
+  // brings in that was asked for before the server had it: otherwise opening
+  // an unread conversation while it is being fetched shows it read, then
+  // unread again, then read once the push arrives.
+  const writes = [] // { ids, local, done: when the server had it, or 0 }
+  function mergeEmails(list, since = Date.now()) {
     const next = { ...box.emails.value }
-    for (const e of list) next[e.id] = { ...next[e.id], ...e }
+    for (const e of list) {
+      let m = { ...next[e.id], ...e }
+      for (const w of writes) if ((!w.done || w.done > since) && w.ids.includes(e.id)) m = w.local(m)
+      next[e.id] = m
+    }
     box.emails.value = next
   }
 
   box.byRole = (role) => box.mailboxes.value.find((m) => m.role === role)
 
+  // listCalls are the three calls that fetch one page of a folder (a mailbox
+  // id) or a search ('q:' + words), their ids tagged with n.
+  const listCalls = (key, n, position = 0) => [
+    ['Email/query', { filter: key.startsWith('q:') ? { text: key.slice(2) } : { inMailbox: key }, sort: [{ property: 'receivedAt', isAscending: false }], collapseThreads: true, position, limit: PAGE, calculateTotal: true }, 'q' + n],
+    ['Email/get', { '#ids': { resultOf: 'q' + n, name: 'Email/query', path: '/ids' }, properties: SUMMARY }, 'g' + n],
+    ['Thread/get', { '#ids': { resultOf: 'g' + n, name: 'Email/get', path: '/list/*/threadId' } }, 't' + n],
+  ]
+
+  // keepList takes in one page of a list. For a list the person has opened
+  // (not one only prefetched) the conversations at its top are warmed so
+  // opening one is instant; their PDFs and invitations are fetched too, in
+  // the background.
+  const opened = new Set()
+  function keepList(key, [q, g, t], since, more = false) {
+    const cur = box.lists.value[key]
+    mergeEmails(g.list || [], since)
+    box.threads.value = { ...box.threads.value, ...Object.fromEntries((t.list || []).map((x) => [x.id, x.emailIds])) }
+    // A message being sent shows until the server lists it (box.send).
+    const sending = key === box.byRole('sent')?.id ? (cur?.ids || []).filter(isLocal) : []
+    const ids = more && cur ? [...cur.ids, ...q.ids.filter((id) => !cur.ids.includes(id))] : [...sending, ...q.ids]
+    box.lists.value = { ...box.lists.value, [key]: { ids, total: q.total ?? ids.length, at: Date.now() } }
+    if (opened.has(key) && !more) warmTop(ids)
+  }
+  const warmTop = (ids) => idle(() => ids.slice(0, 8).map((id) => box.emails.value[id]).forEach((e) => e && box.loadThread(e.threadId, true).then(() => keepThreadFiles(e.threadId))))
+
   // loadList fetches one page of conversations for a folder or a search.
   box.loadList = async (mailboxId, { search = '', more = false } = {}) => {
     const key = listKey(mailboxId, search)
     const cur = box.lists.value[key]
-    const position = more && cur ? cur.ids.length : 0
-    const filter = search ? { text: search } : { inMailbox: mailboxId }
-    const [q, g, t, mb] = await call([
-      ['Email/query', { filter, sort: [{ property: 'receivedAt', isAscending: false }], collapseThreads: true, position, limit: PAGE, calculateTotal: true }, 'q'],
-      ['Email/get', { '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' }, properties: SUMMARY }, 'g'],
-      ['Thread/get', { '#ids': { resultOf: 'g', name: 'Email/get', path: '/list/*/threadId' } }, 't'],
-      ['Mailbox/get', { properties: BOXES }, 'm'],
-    ])
-    mergeEmails(g.list || [])
-    box.threads.value = { ...box.threads.value, ...Object.fromEntries((t.list || []).map((x) => [x.id, x.emailIds])) }
-    if (mb.list) setMailboxes(mb.list)
-    const ids = more && cur ? [...cur.ids, ...q.ids.filter((id) => !cur.ids.includes(id))] : q.ids
-    box.lists.value = { ...box.lists.value, [key]: { ids, total: q.total ?? ids.length, at: Date.now() } }
+    opened.add(key)
+    // A folder fetched ahead has its conversations warmed as it is opened,
+    // not only once the refreshed list is back.
+    if (cur && !more) warmTop(cur.ids)
+    const since = Date.now()
+    const res = await call([...listCalls(key, 0, more && cur ? cur.ids.length : 0), ['Mailbox/get', { properties: BOXES }, 'm']])
+    if (res[3].list) setMailboxes(res[3].list)
+    keepList(key, res, since, more)
     persist()
-    // Warm the conversations at the top of the list so opening one is instant.
-    // Their PDFs are put on the device too, in the background.
-    if (!more) idle(() => (g.list || []).slice(0, 8).forEach((e) => box.loadThread(e.threadId, true).then(() => keepThreadFiles(e.threadId))))
+  }
+
+  // loadLists refreshes the first page of several lists, a few to a request
+  // (the engine takes 16 calls in one).
+  box.loadLists = async (keys) => {
+    for (let i = 0; i < keys.length; i += 5) {
+      const chunk = keys.slice(i, i + 5)
+      const since = Date.now()
+      const res = await call([['Mailbox/get', { properties: BOXES }, 'm'], ...chunk.flatMap((k, n) => listCalls(k, n))])
+      if (res[0].list) setMailboxes(res[0].list)
+      chunk.forEach((k, n) => keepList(k, res.slice(1 + n * 3, 4 + n * 3), since))
+    }
+    persist()
+  }
+
+  // localSearch finds conversations among the messages on the device, at
+  // once, while the server is asked: every word in the sender, recipients,
+  // subject, preview or a body read before. Newest first, one per thread.
+  box.localSearch = (words) => {
+    const terms = words.toLowerCase().split(/\s+/).filter(Boolean)
+    const seen = new Set()
+    const out = []
+    const all = Object.values(box.emails.value).sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : -1))
+    for (const e of all) {
+      if (seen.has(e.threadId)) continue
+      const people = [...(e.from || []), ...(e.to || []), ...(e.cc || [])].map((a) => (a.name || '') + ' ' + a.email).join(' ')
+      const body = Object.values(e.bodyValues || {}).map((v) => v.value.replace(/<[^>]*>/g, ' ')).join(' ')
+      const text = (people + ' ' + (e.subject || '') + ' ' + (e.preview || '') + ' ' + body).toLowerCase()
+      if (terms.every((w) => text.includes(w))) {
+        seen.add(e.threadId)
+        out.push(e)
+      }
+    }
+    return out
   }
 
   // keepThreadFiles fetches a conversation's PDFs and pictures in the
@@ -181,26 +242,34 @@ function makeBox(group) {
     }
   }
 
+  // Invitations show as a card in the person's own mailbox.
+  const keepInvitations = (list) => !box.group && list.forEach((e) => e && loadInvitation(calendarPart(e)))
+
   const loading = new Map()
   const asked = new Set() // conversations whose deliveries were asked for this session
 
   // loadThread fetches every message of a conversation with bodies.
   box.loadThread = (threadId, quiet = false) => {
     const have = box.threads.value[threadId]
-    if (have && have.every((id) => box.emails.value[id]?.bodyValues)) return Promise.resolve()
+    if (have && have.every((id) => box.emails.value[id]?.bodyValues)) {
+      keepInvitations(have.map((id) => box.emails.value[id]))
+      return Promise.resolve()
+    }
     if (loading.has(threadId)) return loading.get(threadId)
     // A group's viewers may not ask what happened to the group's mail.
     if (box.maySend()) asked.add(threadId)
+    const since = Date.now()
     const p = call([
       ['Thread/get', { ids: [threadId] }, 't'],
       ['Email/get', { '#ids': { resultOf: 't', name: 'Thread/get', path: '/list/*/emailIds' }, properties: FULL, fetchHTMLBodyValues: true, fetchTextBodyValues: true, maxBodyValueBytes: 1500000 }, 'g'],
       ...(box.maySend() ? submissionCalls(threadId) : []),
     ])
       .then(([t, g, , sg]) => {
-        mergeEmails(g.list || [])
+        mergeEmails(g.list || [], since)
         mergeDeliveries(sg)
         if (t.list?.[0]) box.threads.value = { ...box.threads.value, [threadId]: t.list[0].emailIds }
         persist()
+        keepInvitations(g.list || [])
       })
       .catch((e) => {
         if (!quiet) throw e
@@ -241,7 +310,15 @@ function makeBox(group) {
     for (const id of ids) if (next[id]) next[id] = local(next[id])
     box.emails.value = next
     persist()
-    await call([['Email/set', { update: Object.fromEntries(ids.map((id) => [id, patch])) }]])
+    const w = { ids, local, done: 0 }
+    writes.push(w)
+    try {
+      await call([['Email/set', { update: Object.fromEntries(ids.map((id) => [id, patch])) }]])
+    } finally {
+      w.done = Date.now()
+      // A read asked for a minute ago has long come back.
+      writes.splice(0, writes.length, ...writes.filter((x) => !x.done || x.done > w.done - 60000))
+    }
     box.refreshCounts()
   }
 
@@ -293,10 +370,12 @@ function makeBox(group) {
     return { blobId: res.blobId, type: file.type || 'application/octet-stream', name: file.name, size: file.size }
   }
 
-  // send stores the message and submits it in one request; the server moves
-  // it from Drafts to Sent once it has been accepted for delivery. A reply
-  // from a group marks the message it answers, so the group sees who did.
-  box.send = async ({ to, cc, bcc, subject, html, text, attachments = [], inReplyTo, references, answers }) => {
+  // send shows the message at once, in its conversation and at the top of
+  // Sent, as being sent. Then it stores and submits it in one request; the
+  // server moves it from Drafts to Sent once it has been accepted for
+  // delivery. A failure takes it away again and is thrown. A reply from a
+  // group marks the message it answers, so the group sees who did.
+  box.send = async ({ to, cc, bcc, subject, html, text, attachments = [], inReplyTo, references, answers, threadId }) => {
     const drafts = box.byRole('drafts')?.id
     const sent = box.byRole('sent')?.id
     const me = box.identity.value
@@ -312,15 +391,58 @@ function makeBox(group) {
     }
     if (inReplyTo) email.inReplyTo = inReplyTo
     if (references) email.references = references
-    const [set, sub] = await call([
-      ['Email/set', { create: { m: email } }],
-      ['EmailSubmission/set', {
-        create: { s: { identityId: me.id, emailId: '#m' } },
-        onSuccessUpdateEmail: { '#s': { ['mailboxIds/' + drafts]: null, ['mailboxIds/' + sent]: true, 'keywords/$draft': null } },
-      }],
-    ])
+
+    const local = 'local-' + newId()
+    const shown = {
+      ...email, id: local, threadId: threadId || local, mailboxIds: { [sent]: true }, keywords: { $seen: true },
+      receivedAt: new Date().toISOString(), preview: text.slice(0, 256), hasAttachment: attachments.length > 0,
+      attachments: attachments.map((a) => ({ blobId: a.blobId, type: a.type, name: a.name, size: a.size, disposition: 'attachment' })),
+    }
+    box.emails.value = { ...box.emails.value, [local]: shown }
+    box.threads.value = { ...box.threads.value, [shown.threadId]: [...(box.threads.value[shown.threadId] || []), local] }
+    const top = box.lists.value[sent]
+    if (top) box.lists.value = { ...box.lists.value, [sent]: { ...top, ids: [local, ...top.ids.filter((id) => box.emails.value[id]?.threadId !== shown.threadId)] } }
+    box.deliveries.value = { ...box.deliveries.value, [local]: { state: 'sending', sentAt: '', recipients: [...to, ...cc, ...bcc].map((a) => ({ email: a.email, state: 'sending' })) } }
+
+    // rename puts the server's id where the local one was, or (null) drops it.
+    const rename = (id, tid) => {
+      const swap = (ids) => [...new Set(ids.flatMap((x) => (x !== local ? [x] : id ? [id] : [])))]
+      const { [local]: _, ...emails } = box.emails.value
+      if (id) emails[id] = { ...shown, ...emails[id], id, threadId: tid }
+      box.emails.value = emails
+      const threads = { ...box.threads.value }
+      const was = (threads[shown.threadId] || []).filter((x) => x !== local)
+      if (was.length) threads[shown.threadId] = was
+      else delete threads[shown.threadId]
+      if (id) threads[tid] = [...(threads[tid] || []).filter((x) => x !== id), id]
+      box.threads.value = threads
+      box.lists.value = Object.fromEntries(Object.entries(box.lists.value).map(([k, l]) => [k, l.ids.includes(local) ? { ...l, ids: swap(l.ids) } : l]))
+      const { [local]: d, ...deliveries } = box.deliveries.value
+      if (id && !deliveries[id]) deliveries[id] = d
+      box.deliveries.value = deliveries
+      persist()
+    }
+    let set, sub
+    try {
+      ;[set, sub] = await call([
+        ['Email/set', { create: { m: email } }],
+        ['EmailSubmission/set', {
+          create: { s: { identityId: me.id, emailId: '#m' } },
+          onSuccessUpdateEmail: { '#s': { ['mailboxIds/' + drafts]: null, ['mailboxIds/' + sent]: true, 'keywords/$draft': null } },
+        }],
+      ])
+    } catch (e) {
+      rename(null)
+      throw e
+    }
     const err = set.notCreated?.m || sub.notCreated?.s
-    if (err) throw new Error(err.description || "That message couldn't be sent.")
+    if (err) {
+      rename(null)
+      throw new Error(err.description || "That message couldn't be sent.")
+    }
+    rename(set.created.m.id, set.created.m.threadId)
+    // "Sending" stays until the server says how the delivery is going.
+    box.loadDeliveries(set.created.m.threadId).catch(() => {})
     if (box.group && answers) box.setKeywords([answers], { $answered: true, [replyMark(user.value.id)]: true }).catch(() => {})
     else box.refreshCounts()
   }
@@ -359,20 +481,48 @@ function makeBox(group) {
     if (!box.group) mailReady.value = true
     const inbox = box.byRole('inbox')
     if (inbox) await box.loadList(inbox.id)
+    // The other standard folders are fetched once the inbox is in, so the
+    // first visit to one is not blank.
+    const others = box.mailboxes.value.filter((m) => m.role && m.role !== 'inbox').map((m) => m.id)
+    idle(() => box.loadLists(others).catch(() => {}))
   }
 
   // changed reloads what a push says is out of date.
   box.changed = debounce(() => {
     box.refreshCounts().catch(() => {})
-    for (const key of Object.keys(box.lists.value)) {
-      if (!key.startsWith('q:') && Date.now() - box.lists.value[key].at < 3600000) box.loadList(key).catch(() => {})
-    }
+    const keys = Object.keys(box.lists.value).filter((key) => !key.startsWith('q:') && Date.now() - box.lists.value[key].at < 3600000)
+    box.loadLists(keys).catch(() => {})
   }, 400)
 
   return box
 }
 
 export const listKey = (mailboxId, search) => (search ? 'q:' + search : mailboxId)
+
+// --- invitations ---------------------------------------------------------------
+
+const isCalendar = (a) => a.type === 'text/calendar' || a.type === 'application/ics' || /\.ics$/i.test(a.name || '')
+export const calendarPart = (email) => (email.attachments || []).find(isCalendar)
+// The invitation card stands for the calendar parts, so they are not listed as files.
+export const notCalendar = (a) => !isCalendar(a)
+
+// invitations holds each calendar part parsed (null for one that is not
+// readable), by blob id. A conversation's are fetched with the conversation,
+// so its card is drawn with the message.
+export const invitations = signal({})
+const asking = new Set()
+export function loadInvitation(part) {
+  if (!part || part.blobId in invitations.value || asking.has(part.blobId)) return
+  asking.add(part.blobId)
+  fetch(`/api/mail/blob/${part.blobId}/invite.ics?type=text%2Fcalendar&dl=1`, { credentials: 'same-origin' })
+    .then((r) => (r.ok ? r.text() : ''))
+    .then((text) => (invitations.value = { ...invitations.value, [part.blobId]: text ? parseICS(text) : null }))
+    .catch(() => {})
+    .finally(() => asking.delete(part.blobId))
+}
+
+// A message being sent has a local id until the server gives it one.
+export const isLocal = (id) => id.startsWith('local-')
 
 // The person's own mailbox. Other parts of the suite (home, calendar, search)
 // work with it through these names.
