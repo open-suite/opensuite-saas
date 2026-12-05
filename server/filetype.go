@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // Files and attachments reach people with the name and type their sender
@@ -35,6 +36,7 @@ var typeExt = map[string]string{
 	"image/svg+xml":                 ".svg",
 	"text/plain":                    ".txt",
 	"text/csv":                      ".csv",
+	"text/tab-separated-values":     ".tsv",
 	"text/html":                     ".html",
 	"text/calendar":                 ".ics",
 	"text/vcard":                    ".vcf",
@@ -72,7 +74,7 @@ var typeExt = map[string]string{
 var extType = func() map[string]string {
 	m := map[string]string{
 		".jpeg": "image/jpeg", ".jpe": "image/jpeg", ".tiff": "image/tiff", ".htm": "text/html",
-		".text": "text/plain", ".log": "text/plain", ".markdown": "text/markdown", ".tsv": "text/tab-separated-values",
+		".text": "text/plain", ".log": "text/plain", ".markdown": "text/markdown",
 		".ical": "text/calendar", ".vcard": "text/vcard", ".tgz": "application/gzip", ".tar": "application/x-tar",
 		".bz2": "application/x-bzip2", ".xz": "application/x-xz", ".flac": "audio/flac", ".aac": "audio/aac",
 		".oga": "audio/ogg", ".ogv": "video/ogg", ".m4v": "video/mp4", ".avi": "video/x-msvideo", ".mkv": "video/x-matroska",
@@ -261,7 +263,64 @@ func sniffType(read func(off, n int) []byte) string {
 	case bytes.HasPrefix(head, []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}):
 		return oleType(read)
 	}
-	return ""
+	return textType(head, len(head) < sniffHead)
+}
+
+// textType tells text from binary content: UTF-8 with no control
+// characters but line breaks, tabs and form feeds. Lines that all hold the
+// same number of commas or semicolons (two lines at least) are a CSV
+// export, tabs a TSV one. whole says head is the entire file; otherwise its
+// last line may be cut and is left out. "" when it is not text.
+func textType(head []byte, whole bool) string {
+	for cut := 0; cut < utf8.UTFMax-1 && !whole && !utf8.Valid(head); cut++ {
+		head = head[:len(head)-1] // a character cut at the end of what was read
+	}
+	if !utf8.Valid(head) {
+		return ""
+	}
+	for _, c := range head {
+		if c < 0x20 && c != '\t' && c != '\n' && c != '\r' && c != '\f' || c == 0x7F {
+			return ""
+		}
+	}
+	lines := strings.Split(strings.TrimRight(string(head), "\r\n"), "\n")
+	if !whole && len(lines) > 1 {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) > 50 {
+		lines = lines[:50]
+	}
+	for _, sep := range []struct {
+		c   byte
+		typ string
+	}{{',', "text/csv"}, {';', "text/csv"}, {'\t', "text/tab-separated-values"}} {
+		if len(lines) >= 2 && sameFields(lines, sep.c) {
+			return sep.typ
+		}
+	}
+	return "text/plain"
+}
+
+// sameFields reports whether every line has the same, non-zero number of
+// separators outside double quotes.
+func sameFields(lines []string, sep byte) bool {
+	want := -1
+	for _, l := range lines {
+		n, quoted := 0, false
+		for i := 0; i < len(l); i++ {
+			switch {
+			case l[i] == '"':
+				quoted = !quoted
+			case l[i] == sep && !quoted:
+				n++
+			}
+		}
+		if n == 0 || want >= 0 && n != want {
+			return false
+		}
+		want = n
+	}
+	return true
 }
 
 // zipType tells the Office and OpenDocument formats from a plain archive by
