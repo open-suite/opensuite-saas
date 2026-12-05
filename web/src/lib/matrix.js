@@ -16,6 +16,10 @@ let since = null
 let running = false
 let abort = null
 let txn = 0
+// known settles once the rooms are known (from the device or the first sync),
+// so a first message to someone never makes a second room with them.
+let knew
+let known = new Promise((r) => (knew = r))
 const KEEP = 60 // events per room kept on the device
 
 const me = () => boot.value?.chat?.userId
@@ -154,9 +158,25 @@ function applySync(data) {
     if (mine?.sender && !members[mine.sender]) members[mine.sender] = { name: '', in: true }
     next[id] = { id, name, members, timeline: [], unread: 1, typing: [], ts: Date.now() }
     joining.add(id)
-    mx('POST', `/join/${encodeURIComponent(id)}`, {}).catch(() => {}).finally(() => joining.delete(id))
+    mx('POST', `/join/${encodeURIComponent(id)}`, {})
+      .then(() => recent(id))
+      .catch(() => {})
+      .finally(() => joining.delete(id))
   }
   commit(next)
+}
+
+// recent fetches what was said in a room before we joined it. The sync only
+// brings what happens after the join: the first message of a new direct
+// conversation is usually sent while its invite is still on the way.
+async function recent(id) {
+  const data = await mx('GET', `/rooms/${encodeURIComponent(id)}/messages?dir=b&limit=40`)
+  const got = (data.chunk || []).map(toEvent).filter(Boolean).reverse()
+  const cur = rooms.value[id]
+  if (!cur || !got.length) return
+  const have = new Set(cur.timeline.map((e) => e.id))
+  const timeline = [...got.filter((e) => !have.has(e.id)), ...cur.timeline].sort((a, b) => a.ts - b.ts)
+  commit({ ...rooms.value, [id]: { ...cur, timeline, prev: data.end || null, ts: Math.max(cur.ts, timeline[timeline.length - 1].ts) } })
 }
 
 const joining = new Set()
@@ -192,6 +212,7 @@ async function loop() {
       if (!since) idle(warmMedia) // a first visit: nothing was on the device to warm from
       since = data.next_batch
       applySync(data)
+      knew()
       chatReady.value = true
       backoff = 1000
     } catch (e) {
@@ -211,6 +232,7 @@ export async function startChat() {
     rooms.value = saved.rooms
     unread.value = { ...unread.value, chat: Object.values(saved.rooms).reduce((n, r) => n + (r.unread || 0), 0) }
     chatReady.value = true
+    knew()
     idle(warmMedia)
   }
   loop()
@@ -219,6 +241,7 @@ export async function startChat() {
 export function stopChat() {
   running = false
   abort?.abort()
+  known = new Promise((r) => (knew = r))
 }
 
 function settle(roomId, txnId, patch) {
@@ -319,7 +342,7 @@ export const isDraft = (id) => !!id?.startsWith('@')
 
 // directRoom is where a one-to-one conversation lives: its room, or the draft.
 export function directRoom(mxid) {
-  for (const r of Object.values(rooms.value)) if (directPeer(r) === mxid) return r.id
+  for (const r of Object.values(rooms.value)) if (!r.draft && directPeer(r) === mxid) return r.id
   return mxid
 }
 
@@ -334,16 +357,23 @@ function echo(roomId, event) {
 }
 
 // realRoom resolves to the room a message goes to, making a draft's room the
-// first time (once, however many messages are queued behind it).
+// first time (once, however many messages are queued behind it). A draft
+// opened before the rooms were known may be with someone there already is a
+// room with: the message goes there instead.
 const making = new Map()
 function realRoom(id) {
   if (!isDraft(id)) return Promise.resolve(id)
   if (!making.has(id)) {
-    const p = mx('POST', '/createRoom', { preset: 'trusted_private_chat', is_direct: true, invite: [id] }).then((res) => {
-      adopt(id, res.room_id)
-      return res.room_id
-    })
-    p.catch(() => making.delete(id))
+    const p = known
+      .then(() => {
+        const have = directRoom(id)
+        return have !== id ? have : mx('POST', '/createRoom', { preset: 'trusted_private_chat', is_direct: true, invite: [id] }).then((res) => res.room_id)
+      })
+      .then((roomId) => {
+        adopt(id, roomId)
+        return roomId
+      })
+    p.finally(() => making.delete(id)).catch(() => {})
     making.set(id, p)
   }
   return making.get(id)
