@@ -112,11 +112,29 @@ export function guestMails(ev, prev, me, zone) {
   const dropped = before.filter((g) => !now.find((n) => n.email === g.email))
   send({ to: dropped, subject: 'Cancelled: ' + (prev?.title || '(no title)'), lead: `${me.name} removed you from this event.`, ev: prev, method: 'CANCEL' })
   // Only what guests can see is worth a new message.
-  const shown = (e) => JSON.stringify([e.title, e.start, e.duration, e.timeZone, e.showWithoutTime, e.recurrenceRule, e.recurrenceOverrides, e.locations, e.virtualLocations, e.description, others(e, me).map((g) => g.email)])
+  const series = (e) => JSON.stringify([e.title, e.start, e.duration, e.timeZone, e.showWithoutTime, e.recurrenceRule, e.locations, e.virtualLocations, e.description, others(e, me).map((g) => g.email)])
+  const shown = (e) => series(e) + JSON.stringify(e.recurrenceOverrides)
   if (prev && before.length && shown(prev) === shown(ev)) return out
   const fresh = !prev || !before.length
+  // A change to one occurrence alone (moved, renamed) is sent as that
+  // occurrence, at its own time (RFC 5546 3.2.2.1), not as the series.
+  const rid = !fresh && series(prev) === series(ev) ? changedOccurrence(prev, ev) : null
+  if (rid) {
+    send({ to: now, subject: 'Updated invitation: ' + (occurrenceOf(ev, rid).title || '(no title)'), lead: `${me.name} changed this occurrence of the event.`, ev, method: 'REQUEST', rid })
+    return out
+  }
   send({ to: now, subject: (fresh ? 'Invitation: ' : 'Updated invitation: ') + (ev.title || '(no title)'), lead: fresh ? `${me.name} invited you to an event.` : `${me.name} changed this event.`, ev, method: 'REQUEST' })
   return out
+}
+
+// changedOccurrence is the one occurrence whose override differs between
+// two versions of a repeating event, unless it was cancelled (that stays an
+// update of the series, which carries it as an EXDATE).
+function changedOccurrence(prev, ev) {
+  const a = prev.recurrenceOverrides || {}
+  const b = ev.recurrenceOverrides || {}
+  const changed = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]))
+  return ev.recurrenceRule && changed.length === 1 && b[changed[0]] && !b[changed[0]].excluded ? changed[0] : null
 }
 
 // replyMails tells the organiser my answer; `ev` already carries it. With

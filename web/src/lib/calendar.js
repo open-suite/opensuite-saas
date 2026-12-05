@@ -74,15 +74,20 @@ async function loadCalendars() {
 }
 
 async function loadAll() {
-  const [q] = await jm([['CalendarEvent/query', { limit: 5000 }]])
+  // The state is taken before the list, so whatever changes while the list
+  // is read (an event made here a moment ago) comes again as a change. Taken
+  // after, such an event was missing from the list and never came back.
+  const [s, q] = await jm([['CalendarEvent/get', { ids: [] }], ['CalendarEvent/query', { limit: 5000 }]])
   const next = {}
-  let state = null
-  for (let i = 0; i < q.ids.length || i === 0; i += 400) {
+  const state = s.state
+  for (let i = 0; i < q.ids.length; i += 400) {
     const [g] = await jm([['CalendarEvent/get', { ids: q.ids.slice(i, i + 400) }]])
     for (const e of g.list || []) next[e.id] = e
-    state = g.state
   }
-  for (const [id, n] of busy) if (n > 0 && events.value[id]) next[id] = events.value[id]
+  for (const [id, n] of busy) {
+    const mine = events.value[id] || events.value[real(id)] // a new event is busy under its temporary id
+    if (n > 0 && mine) next[mine.id] = mine
+  }
   evState = state
   setEvents(next)
 }
@@ -497,7 +502,9 @@ export function checkReminders() {
     for (const [aid, a] of Object.entries(o.inst.alerts || {})) {
       const off = parseDuration(a.trigger?.offset)
       const at = (a.trigger?.relativeTo === 'end' ? o.end : o.start) + off
-      const key = o.key + '|' + aid + '|' + o.start
+      // By uid, not id: an event made here is first held under a temporary
+      // id and then under the server's, and must not remind twice.
+      const key = o.ev.uid + '|' + (o.rid || '') + '|' + aid + '|' + o.start
       if (a.trigger?.['@type'] !== 'OffsetTrigger' || now < at || seen[key]) continue
       seen[key] = now
       changed = true

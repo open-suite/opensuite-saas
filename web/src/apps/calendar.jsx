@@ -2,12 +2,12 @@
 // the device. Nothing here waits on the network to draw.
 import { render } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { signal } from '@preact/signals'
+import { effect, signal } from '@preact/signals'
 import { ChevronLeft, ChevronRight, Plus, MoreHorizontal, CalendarDays, Bell, Video, Repeat as RepeatIcon } from 'lucide-preact'
 import './calendar.css'
 import { toast } from '../lib/store.js'
 import { query, navigate } from '../lib/router.js'
-import { cx } from '../lib/util.js'
+import { cx, idle } from '../lib/util.js'
 import { Button, Empty, Field, IconButton, Menu, Modal } from '../ui.jsx'
 import {
   calendars, events, calReady, COLORS, colorOf, occurrences, visible, blankEvent, changeOccurrence, isOrganizer, saveCalendar, deleteCalendar,
@@ -139,6 +139,14 @@ function lanes(list, days) {
 }
 
 const spansDays = (o) => o.allDay || o.end - o.start >= DAY
+
+// The time on a bar or chip: its start, or, for the part of an event that
+// began in an earlier week, when it ends (an overnight event's Sunday part
+// is not a second event at 10 PM).
+function BarTime({ b }) {
+  if (b.o.allDay || (b.before && b.after)) return null
+  return <span class="t">{b.before ? 'Until ' + hhmm(b.o.end) : hhmm(b.o.start)}</span>
+}
 
 // --- week and day ---------------------------------------------------------------
 
@@ -285,7 +293,7 @@ function TimeGrid({ days, occs }) {
           {bars.map((b) => (
             <button key={b.o.key} class={cx('bar', pending(b.o) && 'pending', declined(b.o) && 'declined', b.before && 'cut-l', b.after && 'cut-r')}
               style={{ gridColumn: `${b.from + 1} / ${b.to + 2}`, top: b.lane * 24 + 3, '--c': b.o.color }} onClick={(e) => openCard(b.o, e)}>
-              {!b.o.allDay && <span class="t">{hhmm(b.o.start)}</span>}<span class="ellipsis">{b.o.title}</span>
+              <BarTime b={b} /><span class="ellipsis">{b.o.title}</span>
             </button>
           ))}
         </div>
@@ -406,7 +414,7 @@ function Month({ from, occs }) {
                     style={{ gridColumn: `${b.from + 1} / ${b.to + 2}`, top: 26 + b.lane * 22, '--c': b.o.color }}
                     onPointerDown={(e) => down(e, b.o)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; setDrop(null) }}
                     onKeyDown={(e) => e.key === 'Enter' && openCard(b.o, e)}>
-                    {!solid && <span class="dot" />}{!b.o.allDay && <span class="t">{hhmm(b.o.start)}</span>}<span class="ellipsis">{b.o.title}</span>
+                    {!solid && <span class="dot" />}<BarTime b={b} /><span class="ellipsis">{b.o.title}</span>
                   </button>
                 )
               })}
@@ -562,11 +570,15 @@ export default function Calendar() {
   const occs = useMemo(() => visible(occurrences(from, to)), [all, cals, from, to])
   const days = useMemo(() => Array.from({ length: Math.round((to - from) / DAY) }, (_, i) => addDays(from, i)), [from, to])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     // A link such as /calendar?new=1 or ?day=2026-11-25 lands in the right
     // place; ?day=…&event=<occurrence key or event uid> also opens that
     // event's card beside it (search and the agenda name the occurrence, an
-    // invitation the event).
+    // invitation the event). In a layout effect, so the day and the card
+    // are in the first frame after the click, not one or two frames later.
+    // The hidden rehearsal (prewarm) runs this too, on another app's page:
+    // that page's query is not ours.
+    if (!location.pathname.startsWith('/calendar')) return
     const p = new URLSearchParams(query.value)
     if (p.get('day')) cursor.value = startOfDay(new Date(p.get('day') + 'T12:00').getTime()) || cursor.value
     if (p.get('event')) reveal.value = { uid: p.get('event'), day: cursor.value }
@@ -641,12 +653,35 @@ export default function Calendar() {
   )
 }
 
-// prewarm draws the screen once off the page while the browser is idle, so
-// the first real open runs on code the browser has already compiled (it
-// took about twice as long as later opens). Effects never run: the copy is
-// gone before the next frame.
+// prewarm draws the screen once, hidden, while the browser is idle, so the
+// first real open (from the rail, a search result or Home's Today) runs on
+// code the browser has already compiled, occurrences already unrolled and
+// text already laid out once (the first layout of the grid was most of the
+// first open). It waits for the events to be on the device: drawn before
+// them it rehearsed only the empty "being prepared" screen. It also opens
+// an event's card, as a link to an event does. Passive effects never run:
+// the copy is gone before the next frame.
 export function prewarm() {
+  let done = false
+  effect(() => {
+    if (done || !calReady.value) return
+    done = true
+    idle(rehearse)
+  })
+}
+
+function rehearse() {
+  if (document.querySelector('.cal')) return // the real screen is up already
+  const [from, to] = range()
+  const occ = visible(occurrences(from, to))[0]
+  if (occ) card.value = { occ, x: 0, y: 0 }
+  const main = document.querySelector('.main')?.getBoundingClientRect()
   const el = document.createElement('div')
+  el.setAttribute('aria-hidden', 'true')
+  el.style.cssText = `position:fixed;left:-20000px;top:0;width:${main?.width || innerWidth}px;height:${main?.height || innerHeight}px;display:flex;flex-direction:column;visibility:hidden;pointer-events:none;contain:strict`
+  document.body.append(el)
   render(<Calendar />, el)
   render(null, el)
+  el.remove()
+  card.value = null
 }

@@ -182,11 +182,11 @@ function App() {
       <main class="main">
         {!online.value && <div class="offline-bar">You're offline. Open Suite keeps working and will sync when you're back.</div>}
         {view}
+        <Reminders />
       </main>
       <FilePicker />
       <AttachmentPreview />
       <SearchPalette />
-      <Reminders />
       <Toasts />
     </div>
   )
