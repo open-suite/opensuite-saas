@@ -14,6 +14,7 @@ import { kvGet, kvSet, kvDel } from '../lib/idb.js'
 import { csvSnapshot } from '../lib/csv.js'
 import { colorFor, debounce } from '../lib/util.js'
 import { blank, applyDiff, loadModel, colName, sheetText, timezone } from './sheet-data.js'
+import { typedCurrency } from './sheet-format.js'
 import { readMeta, refreshPivots, hiddenRows, filterOf, validationAt, listItems, valid, describeRule, clipped, setWrapping as wrapMode, cfFor, cfLook, cellValue } from './sheet-meta.js'
 
 export { colName }
@@ -1181,8 +1182,10 @@ export class Sheet {
     }
     this.draft = null
     if (text !== this.content()) {
+      const money = typedCurrency(text)
       this.act((m) => {
-        m.setUserInput(this.sheet, this.sel.row, this.sel.col, text)
+        m.setUserInput(this.sheet, this.sel.row, this.sel.col, money ? money.value : text)
+        if (money) m.updateRangeStyle({ sheet: this.sheet, row: this.sel.row, column: this.sel.col, width: 1, height: 1 }, 'num_fmt', money.format)
         if (this.cell(this.sel.row, this.sel.col).wrap) this.fitRowsIn(m, this.sel.row, this.sel.row, true)
       })
     }
