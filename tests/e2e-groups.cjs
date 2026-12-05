@@ -54,10 +54,14 @@ if (!state.colleague?.changed) throw new Error('run tests/e2e.cjs first: it adds
     }
     await add(grace, 'viewer')
     await add(me.user, 'user')
-    const group = await find()
-    if (group.members.find((m) => m.id === grace.id)?.role !== 'viewer' || group.members.find((m) => m.id === me.user.id)?.role !== 'user') {
-      throw new Error('members are not as set: ' + JSON.stringify(group.members))
+    // Members show at once and reach the server behind.
+    const as = (g) => g.members.find((m) => m.id === grace.id)?.role === 'viewer' && g.members.find((m) => m.id === me.user.id)?.role === 'user'
+    let group = await find()
+    for (let i = 0; i < 40 && !as(group); i++) {
+      await A.waitForTimeout(250)
+      group = await find()
     }
+    if (!as(group)) throw new Error('members are not as set: ' + JSON.stringify(group.members))
     await A.click('.modal >> text=Done')
     ok(`group ${group.email} made, with a viewer and a user`)
 
