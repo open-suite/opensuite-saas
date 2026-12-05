@@ -70,8 +70,8 @@ async function selectRange(page, a, b) {
     await B.goto(BASE + '/s/' + doc.id)
     await A.waitForSelector('.menubar')
     await B.waitForSelector('.menubar')
-    await until(A, () => window.__sheet?.model && window.__sheet.online, null, 20000)
-    await until(B, () => window.__sheet?.model && window.__sheet.online && window.__sheet.canEdit, null, 20000)
+    await until(A, () => window.__sheet?.model && window.__sheet.sock?.online, null, 20000)
+    await until(B, () => window.__sheet?.model && window.__sheet.sock?.online && window.__sheet.canEdit, null, 20000)
 
     // The menu bar: keyboard and search.
     await A.click('.grid-scroll', { position: cell(1, 1) })
@@ -285,7 +285,7 @@ async function selectRange(page, a, b) {
     for (const [name, page] of Object.entries(pages)) {
       const at = await page.evaluate(() => {
         const s = window.__sheet
-        return { url: location.href, model: !!s?.model, online: s?.online, sel: s?.sel, cf: s?.model?.getConditionalFormattingList(0), toasts: [...document.querySelectorAll('.toast')].map((t) => t.textContent), panel: document.querySelector('.chart-panel')?.getAttribute('aria-label') }
+        return { url: location.href, model: !!s?.model, online: s?.sock?.online, sel: s?.sel, cf: s?.model?.getConditionalFormattingList(0), toasts: [...document.querySelectorAll('.toast')].map((t) => t.textContent), panel: document.querySelector('.chart-panel')?.getAttribute('aria-label') }
       }).catch((x) => x.message)
       console.error(`  ${name}: ${JSON.stringify(at)}`)
     }
