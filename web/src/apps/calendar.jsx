@@ -66,7 +66,11 @@ function step(dir) {
 
 function title() {
   const [from, to] = range()
-  if (view.value === 'day') return new Date(from).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+  if (view.value === 'day') {
+    // "Saturday, December 5, 2026" does not fit beside the buttons on a phone.
+    const w = narrow() ? 'short' : 'long'
+    return new Date(from).toLocaleDateString(undefined, { weekday: w, day: 'numeric', month: w, year: 'numeric' })
+  }
   if (view.value === 'month') return monthTitle(cursor.value)
   const last = addDays(to, -1)
   const a = new Date(from)

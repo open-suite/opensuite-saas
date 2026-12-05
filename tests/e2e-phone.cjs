@@ -2,7 +2,8 @@
 // Nothing may be wider than the screen; Mail has Compose and a picker with
 // every folder (Sent included); the compose sheet covers the width; the
 // account menu is on screen; in a document and a spreadsheet Share does not
-// cover the menu bar and every menu opens on screen. Makes one document and
+// cover the menu bar and every menu opens on screen; the calendar's title is
+// not cut off. Makes one document and
 // one spreadsheet and moves them to the trash at the end. Sends no mail.
 //
 //   OS_BASE=https://office.example OS_E2E_USER=ada OS_E2E_PASS=... node tests/e2e-phone.cjs
@@ -76,6 +77,11 @@ const W = 390
       }
       ok(`${kind}: menus below the title, all on screen`)
     }
+    await page.click('.rail a[href="/calendar"]')
+    await page.waitForSelector('.cal-bar h1')
+    const title = await page.$eval('.cal-bar h1', (h) => ({ text: h.textContent, cut: h.scrollWidth > h.clientWidth }))
+    if (title.cut) throw new Error(`the calendar title "${title.text}" is cut off`)
+    ok(`calendar title "${title.text}" fits`)
     for (const id of made) await page.evaluate((id) => fetch('/api/docs/' + id, { method: 'DELETE' }), id)
   } catch (e) {
     failed = true
