@@ -198,6 +198,9 @@ func TestGroups(t *testing.T) {
 		{"Email/set", map[string]any{"destroy": []string{"x"}}},
 		{"Email/set", map[string]any{"update": map[string]any{"x": map[string]any{"keywords/$flagged": true}}}},
 		{"Email/set", map[string]any{"update": map[string]any{"x": map[string]any{"keywords/" + readMark(o.ids["bob"]): true}}}},
+		// The read state is shared: a viewer may not make the group's mail unread.
+		{"Email/set", map[string]any{"update": map[string]any{"x": map[string]any{"keywords/$seen": nil}}}},
+		{"Email/set", map[string]any{"update": map[string]any{"x": map[string]any{"keywords/$seen": false}}}},
 		{"EmailSubmission/set", map[string]any{"create": map[string]any{"s": map[string]any{"emailId": "x"}}}},
 		{"Identity/get", map[string]any{}},
 	} {
