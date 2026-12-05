@@ -9,7 +9,7 @@ import { cx, copyText } from '../lib/util.js'
 import { Avatar, Button, IconButton, Modal } from '../ui.jsx'
 import {
   calendars, events, COLORS, colorOf, calendarOf, guestsOf, myPart, myAddress, isOrganizer, organizerOf, meetingLink, placeOf,
-  saveEvent, changeOccurrence, deleteOccurrence, rsvp, repeatText, occurrences, busyTimes, joinMeeting, notesOf,
+  saveEvent, changeOccurrence, deleteOccurrence, rsvp, askGuests, repeatText, occurrences, busyTimes, joinMeeting, notesOf,
 } from '../lib/calendar.js'
 import { suggest } from '../lib/contacts.js'
 import { DAY, MIN, localZone, parseWall, formatWall, instantOf, parseDuration, formatDuration, span, hhmm, zoneLabel, zones, startOfDay } from '../lib/time.js'
@@ -58,11 +58,14 @@ const statusText = { accepted: 'Going', declined: 'Not going', tentative: 'Maybe
 const StatusMark = ({ status }) =>
   status === 'accepted' ? <Check size={13} class="st-yes" /> : status === 'declined' ? <X size={13} class="st-no" /> : status === 'tentative' ? <CircleHelp size={13} class="st-maybe" /> : null
 
-export function Rsvp({ ev }) {
-  const mine = myPart(ev)
-  if (!mine || isOrganizer(ev)) return null
+// Rsvp answers for the occurrence shown; for a repeating event it asks
+// whether the answer is for this one or for all of them.
+export function Rsvp({ occ }) {
+  const mine = myPart(occ.inst)
+  if (!mine || isOrganizer(occ.ev)) return null
+  const answer = (status) => scoped(occ, 'Answer repeating event', (scope) => rsvp(events.value[occ.id] || occ.ev, status, scope === 'one' ? occ.rid : null))
   const opt = (status, label) => (
-    <button class={cx('rsvp-btn', mine.status === status && 'on')} aria-pressed={mine.status === status} onClick={() => rsvp(events.value[ev.id] || ev, status)}>{label}</button>
+    <button class={cx('rsvp-btn', mine.status === status && 'on')} aria-pressed={mine.status === status} onClick={() => answer(status)}>{label}</button>
   )
   return (
     <div class="rsvp" role="group" aria-label="Your answer">
@@ -88,6 +91,21 @@ export function ScopeDialog() {
         <Button onClick={() => a.onPick('one')}>This event</Button>
         <Button kind="primary" onClick={() => a.onPick('all')}>All events</Button>
       </div>
+    </Modal>
+  )
+}
+
+// NotifyDialog asks whether guests should get an updated invitation; closing
+// it sends nothing.
+export function NotifyDialog() {
+  const a = askGuests.value
+  if (!a) return null
+  const list = a.names.length > 3 ? [...a.names.slice(0, 2), `${a.names.length - 2} others`] : a.names
+  const who = list.length > 1 ? list.slice(0, -1).join(', ') + ' and ' + list.at(-1) : list[0]
+  return (
+    <Modal title="Tell guests about the change?" width={400} onClose={() => a.answer(false)}
+      footer={<><Button onClick={() => a.answer(false)}>Don't send</Button><Button kind="primary" onClick={() => a.answer(true)}>Send</Button></>}>
+      <p class="muted">Send an updated invitation to {who}.</p>
     </Modal>
   )
 }
@@ -141,7 +159,8 @@ export function EventCard() {
             {guests.map((g) => (
               <div class="guest" key={g.key} title={statusText[g.status] || ''}>
                 <Avatar name={g.name || g.email} id={g.email} size={22} />
-                <span class="ellipsis">{g.name || g.email}{g.email === myAddress() && ' (you)'}</span>
+                <span class="ellipsis">{g.name || g.email}</span>
+                {g.email === myAddress() && <span class="you">(you)</span>}
                 {g.owner && <span class="muted">Organiser</span>}
                 <StatusMark status={g.status} />
               </div>
@@ -151,7 +170,7 @@ export function EventCard() {
       )}
       {notesOf(ev) && <div class="ev-line"><AlignLeft size={16} /><div class="ev-desc">{notesOf(ev)}</div></div>}
       {calendars.value.length > 1 && cal && <div class="ev-line muted"><CalendarDays size={16} /><div>{cal.name}</div></div>}
-      <Rsvp ev={occ.ev} />
+      <Rsvp occ={occ} />
     </Floating>
   )
 }
@@ -241,7 +260,6 @@ function eventOf(f, base) {
   const startWall = parseWall(f.startDate + 'T' + (f.allDay ? '00:00' : f.startTime) + ':00')
   let endWall = parseWall(f.endDate + 'T' + (f.allDay ? '00:00' : f.endTime) + ':00')
   if (f.allDay) endWall = Math.max(endWall, startWall) + DAY
-  else if (endWall <= startWall) endWall = startWall + 30 * MIN
   const me = user.value
   const ev = { ...base, title: f.title.trim(), start: formatWall(startWall), duration: f.allDay ? `P${Math.round((endWall - startWall) / DAY)}D` : formatDuration(endWall - startWall) }
   ev.showWithoutTime = f.allDay || undefined
@@ -315,7 +333,7 @@ function GuestField({ guests, onChange }) {
         {options.length > 0 && (
           <div class="menu menu-left suggest" role="listbox">
             {options.map((o, i) => (
-              <button type="button" key={o.email} role="option" aria-selected={i === pick} class={cx('menu-item', i === pick && 'pick')} onPointerDown={(e) => { e.preventDefault(); add(o) }}>
+              <button type="button" key={o.email} role="option" aria-selected={i === pick} class={cx('menu-item', i === pick && 'hot')} onPointerDown={(e) => { e.preventDefault(); add(o) }}>
                 <Avatar name={o.name || o.email} id={o.email} size={22} />
                 <span class="ellipsis">{o.name || o.email}</span>
                 <span class="muted ellipsis">{o.name ? o.email : ''}</span>
@@ -329,7 +347,9 @@ function GuestField({ guests, onChange }) {
 }
 
 // Availability: one bar per person for the day of the event, 7:00 to 21:00,
-// with the proposed time laid over it.
+// with the proposed time laid over it. The scale names four hours, hour
+// only and centred, so the labels never collide on a phone's narrow track.
+const hourLabel = new Intl.DateTimeFormat(undefined, { hour: 'numeric' })
 function Availability({ form, startMs, endMs, self }) {
   const [busy, setBusy] = useState({})
   const day = startOfDay(startMs)
@@ -341,7 +361,7 @@ function Availability({ form, startMs, endMs, self }) {
     return () => { live = false; clearTimeout(t) }
   }, [emails.join(), day])
   const rows = form.guests.filter((g) => busy[g.email])
-  if (!rows.length || form.allDay) return null
+  if (!rows.length || form.allDay || endMs <= startMs) return null
   const from = day + 7 * 3600000
   const to = day + 21 * 3600000
   const pos = (s, e) => ({ left: Math.max(0, ((s - from) / (to - from)) * 100) + '%', width: Math.max(0.8, ((Math.min(e, to) - Math.max(s, from)) / (to - from)) * 100) + '%' })
@@ -360,7 +380,7 @@ function Availability({ form, startMs, endMs, self }) {
           </span>
         </div>
       ))}
-      <div class="avail-row scale"><span class="who" /><span class="track">{[7, 10, 13, 16, 19].map((h) => <i key={h} style={{ left: ((h - 7) / 14) * 100 + '%' }}>{hhmm(day + h * 3600000)}</i>)}</span></div>
+      <div class="avail-row scale"><span class="who" /><span class="track">{[9, 12, 15, 18].map((h) => <i key={h} style={{ left: ((h - 7) / 14) * 100 + '%' }}>{hourLabel.format(day + h * 3600000)}</i>)}</span></div>
       <div class={cx('avail-note', blocked.length && 'warn')}>{blocked.length ? `${blocked.join(' and ')} ${blocked.length > 1 || blocked[0] === 'You' ? 'are' : 'is'} busy at this time.` : 'Everyone is free at this time.'}</div>
     </div>
   )
@@ -406,8 +426,14 @@ export function EventEditor() {
     const end = formatWall(next + (endWall - startWall))
     set({ startDate: date, startTime: time, endDate: end.slice(0, 10), endTime: end.slice(11, 16) })
   }
+  // An end time at or before the start time is the next day (a late shift),
+  // unless the end date was already set further out.
+  const nextDay = formatWall(parseWall(f.startDate + 'T00:00') + DAY).slice(0, 10)
+  const setEndTime = (time) => set({ endTime: time, endDate: f.endDate > nextDay ? f.endDate : time > f.startTime ? f.startDate : nextDay })
+  const backwards = !f.allDay && endMs <= startMs
   const save = () => {
     if (!f.startDate || !f.endDate) return toast('Choose a date.', 'error')
+    if (backwards) return toast('The event ends before it starts.', 'error')
     if (one) {
       const ev = eventOf(f, d.ev)
       const changes = { title: ev.title, start: ev.start, duration: ev.duration, description: ev.description ?? null, locations: ev.locations ?? null, virtualLocations: ev.virtualLocations ?? null }
@@ -436,7 +462,7 @@ export function EventEditor() {
   const showCustom = custom || preset === 'custom'
   return (
     <Modal title={d.prev ? (one ? 'Edit this event' : 'Edit event') : 'New event'} width={600} onClose={close}
-      footer={<><Button onClick={close}>Cancel</Button><Button kind="primary" onClick={save}>{f.guests.length && !one ? (d.prev ? 'Save and notify' : 'Save and invite') : 'Save'}</Button></>}>
+      footer={<><Button onClick={close}>Cancel</Button><Button kind="primary" onClick={save}>{f.guests.length && !d.prev ? 'Save and invite' : 'Save'}</Button></>}>
       <form class="ev-form" onSubmit={(e) => { e.preventDefault(); save() }}>
         <input ref={titleRef} class="input ev-title" placeholder="Add a title" value={f.title} onInput={on('title')} aria-label="Title" />
 
@@ -446,9 +472,10 @@ export function EventEditor() {
               <input class="input" type="date" value={f.startDate} aria-label="Start date" onChange={(e) => setStart(e.target.value, f.startTime)} />
               {!f.allDay && <input class="input" type="time" value={f.startTime} aria-label="Start time" step="300" onChange={(e) => setStart(f.startDate, e.target.value)} />}
               <span class="muted">to</span>
-              {!f.allDay && <input class="input" type="time" value={f.endTime} aria-label="End time" step="300" onChange={on('endTime')} />}
+              {!f.allDay && <input class="input" type="time" value={f.endTime} aria-label="End time" step="300" onChange={(e) => setEndTime(e.target.value)} />}
               {(f.allDay || f.endDate !== f.startDate) && <input class="input" type="date" value={f.endDate} min={f.startDate} aria-label="End date" onChange={on('endDate')} />}
             </div>
+            {backwards && <div class="avail-note warn" role="alert">The event ends before it starts.</div>}
             <div class="row" style={{ marginTop: 8, flexWrap: 'wrap' }}>
               <label class="check"><input type="checkbox" checked={f.allDay} onChange={on('allDay')} disabled={one} /> All day</label>
               {!f.allDay && !one && (
@@ -503,11 +530,20 @@ export function EventEditor() {
           </div>
         )}
 
-        {!one && (
+        {!one ? (
           <div class="ev-row"><Users size={17} />
             <div class="grow">
               <GuestField guests={f.guests} onChange={(guests) => set({ guests })} />
               <Availability form={f} startMs={startMs} endMs={endMs} self={d.ev.uid} />
+            </div>
+          </div>
+        ) : f.guests.length > 0 && (
+          // Guests belong to the whole series; shown here so it is clear who hears of the change.
+          <div class="ev-row"><Users size={17} />
+            <div class="guest-field ro" aria-label="Guests">
+              {f.guests.map((g) => (
+                <span class="gchip" key={g.email}><Avatar name={g.name || g.email} id={g.email} size={20} /><span class="ellipsis">{g.name || g.email}</span><StatusMark status={g.status} /></span>
+              ))}
             </div>
           </div>
         )}

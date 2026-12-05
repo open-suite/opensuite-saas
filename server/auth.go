@@ -136,13 +136,36 @@ func (s *Server) operator(h authed) http.HandlerFunc {
 	})
 }
 
-// normalizeLogin turns "jane" into "jane@<default mail domain>".
-func (s *Server) normalizeLogin(v string) string {
+// loginAddress completes what someone typed to sign in. A whole address is
+// used as it is. A bare name ("jane") is the person here whose address
+// starts with it, since organisations have their own mail domains; if
+// several do, ambiguous is set and the person must type the whole address.
+// No match gives the name on the shared mail domain, which then fails like
+// any unknown address.
+func (s *Server) loginAddress(v string) (email string, ambiguous bool) {
 	v = strings.ToLower(strings.TrimSpace(v))
-	if v != "" && !strings.Contains(v, "@") {
-		v += "@" + s.cfg.MailDomain
+	if v == "" || strings.Contains(v, "@") {
+		return v, false
 	}
-	return v
+	// A range over the unique index: every address from "jane@" up to, not
+	// including, "jane" followed by the character after "@".
+	rows, err := s.r.Query(`SELECT email FROM users WHERE email >= ? AND email < ? AND kind = 'person' LIMIT 2`, v+"@", v+"A")
+	if err == nil {
+		defer rows.Close()
+		var found []string
+		for rows.Next() {
+			var e string
+			rows.Scan(&e)
+			found = append(found, e)
+		}
+		if len(found) == 1 {
+			return found[0], false
+		}
+		if len(found) > 1 {
+			return "", true
+		}
+	}
+	return v + "@" + s.cfg.MailDomain, false
 }
 
 // addressTaken: people and groups share one space of addresses.
@@ -285,9 +308,18 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "bad request")
 		return
 	}
-	email := s.normalizeLogin(in.Email)
-	if !s.lim.allow("login:"+clientIP(r)+":"+email, 10, 5*time.Minute) {
+	email, ambiguous := s.loginAddress(in.Email)
+	typed := strings.ToLower(strings.TrimSpace(in.Email))
+	key := email
+	if ambiguous {
+		key = typed
+	}
+	if !s.lim.allow("login:"+clientIP(r)+":"+key, 10, 5*time.Minute) {
 		fail(w, 429, "Too many attempts. Wait a few minutes and try again.")
+		return
+	}
+	if ambiguous {
+		fail(w, 400, "More than one person here signs in as "+typed+". Enter your whole email address, with the part after the @.")
 		return
 	}
 	var id, hash, status string
@@ -334,6 +366,16 @@ func (s *Server) handleSetPassword(w http.ResponseWriter, r *http.Request, u *Us
 	s.r.QueryRow(`SELECT pw_hash FROM users WHERE id = ?`, u.ID).Scan(&hash)
 	if !u.MustChange && !checkPassword(hash, in.Current) {
 		fail(w, 403, "Your current password is not correct.")
+		return
+	}
+	// A temporary password has been seen by an administrator, and maybe sent
+	// in plain text: it must not stay in use.
+	if checkPassword(hash, in.Password) {
+		msg := "Choose a password different from your current one."
+		if u.MustChange {
+			msg = "Choose a password different from the temporary one."
+		}
+		fail(w, 400, msg)
 		return
 	}
 	s.w.Exec(`UPDATE users SET pw_hash = ?, must_change = 0 WHERE id = ?`, hashPassword(in.Password), u.ID)

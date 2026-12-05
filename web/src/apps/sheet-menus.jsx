@@ -5,7 +5,7 @@ import {
   Users, History, FileDown, Trash2, Pencil, Undo2, Redo2, Scissors, Copy, ClipboardPaste, Eraser, Bold, Italic, Underline,
   Strikethrough, AlignLeft, AlignCenter, AlignRight, Merge, Grid2x2, ChartColumn, Plus, Rows3, Columns3, TableProperties, Search,
   Replace, Snowflake, ArrowDownAZ, ArrowUpZA, ListFilter, Filter, Eye, ShieldCheck, Palette, Table2, SquareCheck, ChevronDownSquare,
-  Paintbrush, WrapText, MoveHorizontal, MoveVertical, Type, AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
+  Paintbrush, WrapText, ArrowDownToLine, ArrowRightToLine, MoveHorizontal, MoveVertical, Type, AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
 } from 'lucide-preact'
 import { keys } from '../menubar.jsx'
 import { colName } from './sheet-data.js'
@@ -58,6 +58,9 @@ export function sheetMenus(a) {
       { label: 'Cut', icon: Scissors, hint: keys('Mod+X'), disabled: !can, onSelect: () => { a.focusGrid(); document.execCommand('cut') } },
       { label: 'Copy', icon: Copy, hint: keys('Mod+C'), disabled: off, onSelect: () => { a.focusGrid(); document.execCommand('copy') } },
       { label: 'Paste', icon: ClipboardPaste, hint: keys('Mod+V'), disabled: !can, onSelect: act(() => s.pasteFromSystem()) },
+      { divider: true },
+      { label: 'Fill down', icon: ArrowDownToLine, hint: keys('Mod+D'), disabled: !can, onSelect: act(() => s.fill(true)) },
+      { label: 'Fill right', icon: ArrowRightToLine, hint: keys('Mod+R'), disabled: !can, onSelect: act(() => s.fill(false)) },
       { divider: true },
       { label: 'Find and replace', icon: Replace, hint: keys('Mod+H'), disabled: off, onSelect: () => a.dialog(can ? 'replace' : 'find') },
       { divider: true },

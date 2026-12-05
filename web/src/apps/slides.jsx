@@ -307,10 +307,7 @@ function Strip({ deck, onMenu }) {
   const ref = useRef()
   const first = 8
 
-  useEffect(() => {
-    const t = idle(() => setAll(true))
-    return () => (window.cancelIdleCallback ? cancelIdleCallback(t) : clearTimeout(t))
-  }, [])
+  useEffect(() => idle(() => setAll(true)), [])
   useEffect(() => {
     ref.current?.querySelector('.sl-thumb.cur')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [deck.cur])
@@ -828,7 +825,7 @@ export default function SlidesView({ id }) {
   if (!doc) {
     return (
       <div class="page">
-        {confirmed.value && <Empty icon={FileX2} title="This presentation isn't available" text="It may have been deleted, or it hasn't been shared with you."><Button onClick={() => navigate('/docs')}>Back to Docs</Button></Empty>}
+        {confirmed.value && <Empty icon={FileX2} title="This presentation isn't available" text="It may have been deleted, or it hasn't been shared with you."><Button onClick={() => navigate('/docs')}>Back to Files</Button></Empty>}
       </div>
     )
   }
@@ -840,7 +837,7 @@ export default function SlidesView({ id }) {
   const canEdit = !!deck && deck.state.canEdit && doc.role !== 'view'
   // The same person in a second window (the presenter view) is not "someone else".
   const others = deck ? [...new Map(deck.peers().filter((p) => p.user.id !== me.id).map((p) => [p.user.id, p.user])).values()] : []
-  const status = !deck ? '' : !deck.state.online ? 'Offline · saved on this device' : deck.saved() ? 'Saved' : 'Saving…'
+  const status = !deck ? '' : deck.state.offline ? 'Offline · saved on this device' : deck.saved() ? 'Saved' : 'Saving…'
 
   const present = (from, withNotes) => {
     if (!deck) return
@@ -927,7 +924,7 @@ export default function SlidesView({ id }) {
   return (
     <div class={cx('doc-view sl-view', !canEdit && 'readonly')}>
       <div class="doc-bar with-menus">
-        <IconButton icon={ArrowLeft} label="All docs" onClick={() => navigate('/docs')} />
+        <IconButton icon={ArrowLeft} label="Back to Files" onClick={() => navigate('/docs')} />
         <div class="doc-head">
           <div class="doc-head-top">
             <input class="doc-title" aria-label="Title" placeholder="Untitled" value={title} disabled={doc.role === 'view'} ref={titleInput}
@@ -960,7 +957,8 @@ export default function SlidesView({ id }) {
           {deck && <Stage deck={deck} tick={tick} onMenu={elementMenu} onImage={pickImage} />}
           {deck && notes && (
             <div class="sl-notes">
-              <textarea aria-label="Speaker notes" placeholder="Speaker notes" value={deck.notes()} readOnly={!canEdit} onInput={(e) => deck.setNotes(e.target.value)} />
+              <textarea aria-label="Speaker notes" placeholder="Speaker notes" value={deck.notes()} readOnly={!canEdit} onInput={(e) => deck.setNotes(e.target.value)}
+                onKeyDown={(e) => e.key === 'Escape' && e.currentTarget.blur()} />
             </div>
           )}
         </div>

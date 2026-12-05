@@ -9,6 +9,7 @@ import { kvGet, kvSet } from './idb.js'
 import { newId, debounce, bytes } from './util.js'
 import { docPath, renameDoc, shareDoc, trashDoc, deleteDoc, moveDoc } from './docs.js'
 import { groupQuery } from './mail.js'
+import { holdPdf, isPdf, pdfKey } from './pdf.js'
 
 export const nodes = signal([]) // every folder and file this person can reach
 export const filesLoaded = signal(false) // the device copy or the server's answer is in
@@ -41,11 +42,16 @@ function write(promise) {
 }
 
 let refreshing = null
+let rerun = false // asked again while a listing was on its way: it may predate the change
 // refreshFiles reconciles the drive with the server: folders and files here,
 // documents through the boot object they arrive in.
 export function refreshFiles({ withDocs = false } = {}) {
   if (withDocs) refreshBoot()
-  refreshing ??= (async () => {
+  if (refreshing) {
+    rerun = true
+    return refreshing
+  }
+  refreshing = (async () => {
     for (let attempt = 0; attempt < 6; attempt++) {
       const started = performance.now()
       let fresh
@@ -70,7 +76,13 @@ export function refreshFiles({ withDocs = false } = {}) {
       }
       await new Promise((r) => setTimeout(r, 300))
     }
-  })().finally(() => (refreshing = null))
+  })().finally(() => {
+    refreshing = null
+    if (rerun) {
+      rerun = false
+      refreshFiles()
+    }
+  })
   return refreshing
 }
 
@@ -135,7 +147,9 @@ export function trail(id) {
 }
 
 export const itemHref = (i) => (i.type === 'folder' ? '/files/folder/' + i.id : i.type === 'file' ? '/files/file/' + i.id : docPath(i.ref))
-export const contentUrl = (id, dl) => `/api/files/${id}/content${dl ? '?dl=1' : ''}`
+// A file's content, named by its version so the browser keeps it (the server
+// sends it cacheable when v matches).
+export const contentUrl = (file, dl) => `/api/files/${file.id}/content?v=${file.updated}${dl ? '&dl=1' : ''}`
 export const publicUrl = (token) => `${location.origin}/f/${token}`
 // A link that opens a file for colleagues who already have access to it.
 export const fileLink = (node) => `${location.origin}/files/file/${node.id}`
@@ -276,6 +290,9 @@ function pump() {
 }
 
 function send(file, node) {
+  // A PDF opens from the bytes on this device, drawn while it uploads. One
+  // the server recognises only by its content (no extension) is taken then.
+  const pdf = isPdf(file) ? holdPdf(file) : null
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest()
     const q = new URLSearchParams({ id: node.id, name: node.name, parent: node.parent })
@@ -288,6 +305,7 @@ function send(file, node) {
       const { [node.id]: _, ...rest } = uploads.value
       uploads.value = rest
       if (error) {
+        pdf?.as(null)
         removeNode(node.id)
         toast(`${node.name}: ${error}`, 'error')
       }
@@ -299,6 +317,8 @@ function send(file, node) {
         body = JSON.parse(xhr.responseText)
       } catch {}
       if (xhr.status !== 200) return done(body.error || 'The upload failed.')
+      if (isPdf(body)) (pdf || holdPdf(file)).as(pdfKey(contentUrl(body), body.updated))
+      else pdf?.as(null)
       upsertNode(body)
       if (storage.value) storage.value = { ...storage.value, usage: storage.value.usage + body.size }
       done()
@@ -393,7 +413,8 @@ export async function fetchText(url, limit = 1 << 20) {
   return res.text()
 }
 
-export async function fetchFile(node) {
-  const res = await api('GET', contentUrl(node.id, true), undefined, { raw: true })
+// fetchFile reads a file into memory; src is where its content comes from.
+export async function fetchFile(node, src = contentUrl(node)) {
+  const res = await api('GET', src, undefined, { raw: true })
   return new File([await res.blob()], node.name, { type: node.mime })
 }

@@ -10,15 +10,18 @@ package main
 // it, and the owner of a folder owns its contents.
 
 import (
+	"archive/zip"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +68,7 @@ const (
 	maxMailCopy  = 50 << 20 // what the mail engine accepts as one attachment
 	maxNodeDepth = 32
 	maxNodes     = 20000 // sent to one device
+	zipMaxPublic = 2000  // files in one public "Download all"
 )
 
 type Node struct {
@@ -311,6 +315,7 @@ func (s *Server) release(orgID string, n int64) {
 
 func (s *Server) routesFiles(m *http.ServeMux) {
 	m.HandleFunc("GET /api/files", s.auth(s.handleFileList))
+	m.HandleFunc("GET /api/files/events", s.auth(s.handleDriveEvents))
 	m.HandleFunc("POST /api/files/folders", s.auth(s.handleFolderCreate))
 	m.HandleFunc("POST /api/files/upload", s.auth(s.handleFileUpload))
 	m.HandleFunc("POST /api/files/from-mail", s.auth(s.handleFileFromMail))
@@ -321,6 +326,7 @@ func (s *Server) routesFiles(m *http.ServeMux) {
 	// Public links: no account needed, the token is the permission.
 	m.HandleFunc("GET /api/public/{token}", s.handlePublicInfo)
 	m.HandleFunc("GET /api/public/{token}/content/{id}", s.handlePublicContent)
+	m.HandleFunc("GET /api/public/{token}/zip", s.handlePublicZip)
 }
 
 func (s *Server) handleFileList(w http.ResponseWriter, r *http.Request, u *User) {
@@ -417,12 +423,32 @@ func (s *Server) handleFolderCreate(w http.ResponseWriter, r *http.Request, u *U
 	if in.Parent != "" {
 		n.Role, _, _ = s.nodeRole(u, id)
 	}
+	s.drive.changed(u.OrgID)
 	ok(w, n)
 }
 
 // storeFile streams a body to disk and records it as a new file. The caller
 // has already checked the destination and reserved limit bytes of quota.
-func (s *Server) storeFile(u *User, id, parent, name, ctype string, body io.Reader, limit int64) (*Node, int, string) {
+// freeName returns name, or name with the first number that no file in the
+// folder (the person's own top level when parent is empty) has yet.
+func (s *Server) freeName(u *User, parent, name string) string {
+	stem, ext := name, ""
+	if i := strings.LastIndex(name, "."); i > 0 {
+		stem, ext = name[:i], name[i:]
+	}
+	for n := 2; ; n++ {
+		var x int
+		if s.r.QueryRow(`SELECT 1 FROM nodes WHERE org_id = ? AND parent_id = ? AND name = ? AND trashed = 0 AND (parent_id != '' OR owner_id = ?) LIMIT 1`,
+			u.OrgID, parent, name, u.ID).Scan(&x) != nil {
+			return name
+		}
+		name = fmt.Sprintf("%s (%d)%s", stem, n, ext)
+	}
+}
+
+// distinct: a name already in the folder gets a number ("photo (2).jpg"),
+// for copies made without a person choosing the name (Save to Files).
+func (s *Server) storeFile(u *User, id, parent, name, ctype string, body io.Reader, limit int64, distinct bool) (*Node, int, string) {
 	if !validID(id) {
 		id = newID(14)
 	}
@@ -450,6 +476,9 @@ func (s *Server) storeFile(u *User, id, parent, name, ctype string, body io.Read
 		return nil, 413, "That file is too large."
 	}
 	name = cleanName(name)
+	if distinct {
+		name = s.freeName(u, parent, name)
+	}
 	t := now()
 	if _, err := s.w.Exec(`INSERT INTO nodes(id, org_id, owner_id, parent_id, kind, name, mime, size, created, updated) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 		id, u.OrgID, u.ID, parent, "file", name, ctype, size, t, t); err != nil {
@@ -467,6 +496,7 @@ func (s *Server) storeFile(u *User, id, parent, name, ctype string, body io.Read
 	if parent != "" {
 		n.Role, _, _ = s.nodeRole(u, id)
 	}
+	s.drive.changed(u.OrgID)
 	return n, 0, ""
 }
 
@@ -493,7 +523,7 @@ func (s *Server) handleFileUpload(w http.ResponseWriter, r *http.Request, u *Use
 		return
 	}
 	defer s.release(u.OrgID, size)
-	n, code, msg := s.storeFile(u, q.Get("id"), parent, q.Get("name"), r.Header.Get("Content-Type"), r.Body, size)
+	n, code, msg := s.storeFile(u, q.Get("id"), parent, q.Get("name"), r.Header.Get("Content-Type"), r.Body, size, false)
 	if code != 0 {
 		fail(w, code, msg)
 		return
@@ -586,6 +616,7 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request, u *Use
 		return
 	}
 	s.nodeShares(fresh)
+	s.drive.changed(u.OrgID)
 	ok(w, fresh)
 }
 
@@ -625,6 +656,7 @@ func (s *Server) handleNodeDelete(w http.ResponseWriter, r *http.Request, u *Use
 		return
 	}
 	s.purgeNode(id)
+	s.drive.changed(u.OrgID)
 	ok(w, map[string]bool{"ok": true})
 }
 
@@ -718,7 +750,14 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, n *Node) {
 	} else {
 		h.Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'")
 	}
-	h.Set("Cache-Control", "private, no-cache")
+	// A file's content never changes under one version (?v= its updated
+	// time, as the app asks), so the browser may keep it: a picture or PDF
+	// fetched ahead of the click is then the one the preview shows.
+	if v := r.URL.Query().Get("v"); v != "" && v == strconv.FormatInt(n.Updated, 10) {
+		h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		h.Set("Cache-Control", "private, no-cache")
+	}
 	http.ServeContent(w, r, "", time.Unix(n.Updated, 0), f)
 }
 
@@ -794,7 +833,8 @@ func (s *Server) handlePublicInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	root, at := s.publicNode(r.PathValue("token"), r.URL.Query().Get("at"))
 	if root == nil {
-		fail(w, 404, "This link is not available. It may have been switched off.")
+		// The page's title already says the link isn't available; this is why.
+		fail(w, 404, "It may have been switched off by the person who shared it.")
 		return
 	}
 	var orgName string
@@ -841,6 +881,74 @@ func (s *Server) handlePublicContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.serveFile(w, r, at)
+}
+
+// handlePublicZip is "Download all" on a public folder page: the folder
+// (?at= one inside the linked one) with everything in it, as one zip,
+// stored and streamed like the mail attachments' (handleMailZip).
+func (s *Server) handlePublicZip(w http.ResponseWriter, r *http.Request) {
+	if !s.lim.allow("public:"+clientIP(r), 600, time.Minute) {
+		fail(w, 429, "Too many requests. Try again in a minute.")
+		return
+	}
+	_, at := s.publicNode(r.PathValue("token"), r.URL.Query().Get("at"))
+	if at == nil || at.Kind != "folder" {
+		http.NotFound(w, r)
+		return
+	}
+	// Collected first, so the zip never holds a database read open.
+	type entry struct {
+		path string
+		n    *Node
+	}
+	var files []entry
+	var walk func(id, dir string, depth int)
+	walk = func(id, dir string, depth int) {
+		rows, err := s.r.Query(`SELECT `+nodeCols+` FROM nodes n WHERE n.parent_id = ? AND n.trashed = 0 ORDER BY n.kind DESC, n.name COLLATE NOCASE`, id)
+		if err != nil {
+			return
+		}
+		var sub []*Node
+		for rows.Next() {
+			if n, err := scanNode(rows); err == nil {
+				if n.Kind == "folder" {
+					sub = append(sub, n)
+				} else if len(files) < zipMaxPublic {
+					files = append(files, entry{dir, n})
+				}
+			}
+		}
+		rows.Close()
+		for _, f := range sub {
+			if depth < maxNodeDepth {
+				walk(f.ID, dir+f.Name+"/", depth+1)
+			}
+		}
+	}
+	walk(at.ID, "", 0)
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Type", "application/zip")
+	h.Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(at.Name+".zip"))
+	h.Set("X-Content-Type-Options", "nosniff")
+	zw := zip.NewWriter(w)
+	used := map[string]bool{}
+	for _, e := range files {
+		f, err := os.Open(s.filePath(e.n.ID))
+		if err != nil {
+			continue
+		}
+		name, _ := fileIdentity(e.n.Name, e.n.Mime, nil)
+		zf, err := zw.CreateHeader(&zip.FileHeader{Name: freeZipName(used, e.path+name), Method: zip.Store, Modified: time.Unix(e.n.Updated, 0)})
+		if err == nil {
+			_, err = io.Copy(zf, f)
+		}
+		f.Close()
+		if err != nil {
+			return // the zip is cut short; the browser reports a failed download
+		}
+	}
+	zw.Close()
 }
 
 // --- mail -----------------------------------------------------------------
@@ -890,7 +998,7 @@ func (s *Server) copyFromMail(w http.ResponseWriter, r *http.Request, u *User, b
 		return
 	}
 	defer s.release(u.OrgID, hold)
-	n, code, msg := s.storeFile(u, id, parent, name, ctype, res.Body, hold)
+	n, code, msg := s.storeFile(u, id, parent, name, ctype, res.Body, hold, true)
 	if code != 0 {
 		fail(w, code, msg)
 		return

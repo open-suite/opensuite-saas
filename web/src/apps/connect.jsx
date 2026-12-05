@@ -46,7 +46,13 @@ function TokenRow({ t, onRevoke }) {
 function useTokens(base) {
   const [items, setItems] = useState(null)
   const load = () => get(base).then((r) => setItems(r.items || [])).catch((e) => toast(e.message, 'error'))
-  useEffect(() => { load() }, [base])
+  // Tokens are used from elsewhere (a script, another app): coming back to
+  // the page reads their "last used" again.
+  useEffect(() => {
+    load()
+    addEventListener('focus', load)
+    return () => removeEventListener('focus', load)
+  }, [base])
   const revoke = async (t) => {
     try {
       await del(base + '/' + t.id)

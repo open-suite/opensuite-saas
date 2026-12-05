@@ -1,7 +1,9 @@
 export const cx = (...a) => a.filter(Boolean).join(' ')
 
+// Words that start with punctuation, like "(FOH)" or "-", are not part of
+// anyone's initials.
 export function initials(name = '') {
-  const p = name.trim().split(/\s+/).filter(Boolean)
+  const p = name.trim().split(/\s+/).filter((w) => /^[\p{L}\p{N}]/u.test(w))
   if (!p.length) return '?'
   return ((p[0][0] || '') + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase()
 }
@@ -19,6 +21,11 @@ const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2
 const dayFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
 const yearFmt = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 const fullFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+// Made once: toLocaleDateString with options builds a new formatter on every
+// call (about a millisecond each), and a mail list or a document's comments
+// call this for every row on every render.
+const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short' })
+const longDayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
 
 // when formats a timestamp (ms) the way a mail list does: time today, date
 // this year, full date before that.
@@ -27,7 +34,7 @@ export function when(ms) {
   const d = new Date(ms)
   const now = new Date()
   if (d.toDateString() === now.toDateString()) return timeFmt.format(d)
-  if (now - d < 6 * dayMs && now > d) return d.toLocaleDateString(undefined, { weekday: 'short' })
+  if (now - d < 6 * dayMs && now > d) return weekdayFmt.format(d)
   if (d.getFullYear() === now.getFullYear()) return dayFmt.format(d)
   return yearFmt.format(d)
 }
@@ -40,7 +47,7 @@ export function dayLabel(ms) {
   const now = new Date()
   if (d.toDateString() === now.toDateString()) return 'Today'
   if (new Date(now - dayMs).toDateString() === d.toDateString()) return 'Yesterday'
-  return d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
+  return longDayFmt.format(d)
 }
 
 export function bytes(n) {
@@ -65,13 +72,19 @@ export function debounce(fn, ms) {
 
 export function download(blob, name) {
   const url = URL.createObjectURL(blob)
+  saveUrl(url, name)
+  setTimeout(() => URL.revokeObjectURL(url), 10000)
+}
+
+// saveUrl downloads what an object URL already holds, with no fetch (the
+// page's connect-src does not allow blob:).
+export function saveUrl(url, name) {
   const a = document.createElement('a')
   a.href = url
   a.download = name
   document.body.append(a)
   a.click()
   a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 10000)
 }
 
 export function pickFile(accept) {
@@ -108,5 +121,38 @@ export async function copyText(text) {
   }
 }
 
-// idle runs low-priority work without competing with input.
-export const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 2500 }) : setTimeout(fn, 400))
+// idle runs low-priority work without competing with input. A browser idle
+// callback can still land between a click and the frame that shows its
+// result (one past its timeout runs as an ordinary task), so work that comes
+// due within QUIET ms of a click or a key waits until that much time has
+// passed without one: the screen the input asked for is painted first.
+const QUIET = 300
+let lastInput = -Infinity
+if (globalThis.addEventListener) {
+  for (const type of ['pointerdown', 'keydown', 'click']) addEventListener(type, () => (lastInput = performance.now()), { capture: true, passive: true })
+}
+const whenIdle = (f) => (globalThis.requestIdleCallback ? requestIdleCallback(f, { timeout: 2500 }) : setTimeout(f, 400))
+const unIdle = (id) => (globalThis.cancelIdleCallback ? cancelIdleCallback(id) : clearTimeout(id))
+
+// It returns a function that cancels the work if it has not run yet.
+export function idle(fn) {
+  let id = 0
+  let timer = 0
+  let over = false
+  const run = (deadline) => {
+    if (over) return
+    const since = performance.now() - lastInput
+    if (since < QUIET) {
+      timer = setTimeout(() => (id = whenIdle(run)), QUIET - since)
+      return
+    }
+    over = true
+    fn(deadline)
+  }
+  id = whenIdle(run)
+  return () => {
+    over = true
+    unIdle(id)
+    clearTimeout(timer)
+  }
+}

@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // groupEngine stands in for the mail engine in the group tests: accounts are
@@ -16,6 +19,7 @@ type groupEngine struct {
 	mu    sync.Mutex
 	n     int
 	calls []engineCall
+	state int // every /get answers with this state
 }
 
 type engineCall struct {
@@ -24,6 +28,14 @@ type engineCall struct {
 }
 
 func (f *groupEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/jmap/eventsource/") {
+		// Like the engine: nothing about accounts the caller only views.
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		return
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	user, _, _ := r.BasicAuth()
@@ -42,7 +54,7 @@ func (f *groupEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.Unmarshal(c[1], &args)
 		json.Unmarshal(args["accountId"], &account)
 		f.calls = append(f.calls, engineCall{user, name, args})
-		res := map[string]any{}
+		res := map[string]any{"state": "s" + itoa(f.state)}
 		switch name {
 		case "x:Account/set", "Email/set", "Mailbox/set", "SieveScript/set":
 			created := map[string]any{}
@@ -198,6 +210,9 @@ func TestGroups(t *testing.T) {
 		{"Email/set", map[string]any{"destroy": []string{"x"}}},
 		{"Email/set", map[string]any{"update": map[string]any{"x": map[string]any{"keywords/$flagged": true}}}},
 		{"Email/set", map[string]any{"update": map[string]any{"x": map[string]any{"keywords/" + readMark(o.ids["bob"]): true}}}},
+		// The read state is shared: a viewer may not make the group's mail unread.
+		{"Email/set", map[string]any{"update": map[string]any{"x": map[string]any{"keywords/$seen": nil}}}},
+		{"Email/set", map[string]any{"update": map[string]any{"x": map[string]any{"keywords/$seen": false}}}},
 		{"EmailSubmission/set", map[string]any{"create": map[string]any{"s": map[string]any{"emailId": "x"}}}},
 		{"Identity/get", map[string]any{}},
 	} {
@@ -442,5 +457,49 @@ func TestGroupReservedNames(t *testing.T) {
 	}
 	if code := o.alice.do("POST", "/api/admin/users", map[string]string{"name": "Info", "username": "info"}, nil); code != 400 {
 		t.Errorf("person named info on the shared domain: %d, want 400", code)
+	}
+}
+
+// The engine pushes nothing to a group's viewers, so the server tells them
+// when the group's mail changes, in the engine's own format.
+func TestViewerFeed(t *testing.T) {
+	viewerFeedEvery = 20 * time.Millisecond // left so: the feed of this test outlives it
+	o := newGroupOrg(t)
+	var sales Group
+	o.alice.do("POST", "/api/v1/groups", map[string]string{"name": "Sales", "username": "sales"}, &sales)
+	o.alice.do("PUT", "/api/v1/groups/"+sales.ID+"/members/"+o.ids["carol"], map[string]string{"role": "viewer"}, nil)
+	var acct string
+	o.s.r.QueryRow(`SELECT mail_id FROM mail_groups WHERE id = ?`, sales.ID).Scan(&acct)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", o.ts.URL+"/api/mail/events", nil)
+	res, err := o.carol.http.Do(req)
+	if err != nil || res.StatusCode != 200 {
+		t.Fatalf("viewer's events: %v %v", err, res)
+	}
+	defer res.Body.Close()
+	time.Sleep(100 * time.Millisecond) // the feed has learnt the group's state
+	o.engine.mu.Lock()
+	o.engine.state++
+	o.engine.mu.Unlock()
+	br := bufio.NewReader(res.Body)
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("no change for the viewer: %v", err)
+		}
+		if strings.HasPrefix(line, "data: ") {
+			if want := `"changed":{"` + acct + `":{"Email":"s1","Mailbox":"s1"}}`; !strings.Contains(line, want) {
+				t.Fatalf("change = %s, want %s", line, want)
+			}
+			break
+		}
+	}
+	// Only the group's account is asked about, as the engine administrator.
+	for _, c := range o.engine.take() {
+		if c.name == "Email/get" && (c.user != "admin" || string(c.args["accountId"]) != `"`+acct+`"`) {
+			t.Errorf("feed asked %s for %s", c.user, c.args["accountId"])
+		}
 	}
 }

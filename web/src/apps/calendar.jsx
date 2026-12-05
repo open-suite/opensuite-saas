@@ -1,12 +1,13 @@
 // The calendar screen: month, week, day and agenda over the events held on
 // the device. Nothing here waits on the network to draw.
+import { render } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { signal } from '@preact/signals'
+import { effect, signal } from '@preact/signals'
 import { ChevronLeft, ChevronRight, Plus, MoreHorizontal, CalendarDays, Bell, Video, Repeat as RepeatIcon } from 'lucide-preact'
 import './calendar.css'
 import { toast } from '../lib/store.js'
 import { query, navigate } from '../lib/router.js'
-import { cx } from '../lib/util.js'
+import { cx, idle } from '../lib/util.js'
 import { Button, Empty, Field, IconButton, Menu, Modal } from '../ui.jsx'
 import {
   calendars, events, calReady, COLORS, colorOf, occurrences, visible, blankEvent, changeOccurrence, isOrganizer, saveCalendar, deleteCalendar,
@@ -16,7 +17,7 @@ import {
   DAY, MIN, localZone, addDays, addMonths, startOfDay, startOfWeek, startOfMonth, sameDay, hhmm, monthTitle, weekdayName, dayLong,
   wallIn, formatWall, formatDuration, parseWall, instantOf, parseDuration, weekdayMonth,
 } from '../lib/time.js'
-import { card, quick, draft, closeAll, scoped, join, EventCard, QuickCreate, EventEditor, ScopeDialog } from './calendar-event.jsx'
+import { card, quick, draft, closeAll, scoped, join, EventCard, QuickCreate, EventEditor, ScopeDialog, NotifyDialog } from './calendar-event.jsx'
 
 const HOUR = 48 // pixels per hour in the time grid
 const hourLabel = new Intl.DateTimeFormat(undefined, { hour: 'numeric' })
@@ -31,6 +32,7 @@ const view = signal(['month', 'week', 'day', 'agenda'].includes(savedView) ? sav
 const cursor = signal(startOfDay(Date.now()))
 const agendaDays = signal(45)
 const editingCal = signal(null) // a calendar being named or coloured
+const reveal = signal(null) // { uid (an event uid or an occurrence key), day }: open this event's card once it is drawn
 
 function setView(v) {
   view.value = v
@@ -66,7 +68,11 @@ function step(dir) {
 
 function title() {
   const [from, to] = range()
-  if (view.value === 'day') return new Date(from).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+  if (view.value === 'day') {
+    // "Saturday, December 5, 2026" does not fit beside the buttons on a phone.
+    const w = narrow() ? 'short' : 'long'
+    return new Date(from).toLocaleDateString(undefined, { weekday: w, day: 'numeric', month: w, year: 'numeric' })
+  }
   if (view.value === 'month') return monthTitle(cursor.value)
   const last = addDays(to, -1)
   const a = new Date(from)
@@ -134,6 +140,14 @@ function lanes(list, days) {
 
 const spansDays = (o) => o.allDay || o.end - o.start >= DAY
 
+// The time on a bar or chip: its start, or, for the part of an event that
+// began in an earlier week, when it ends (an overnight event's Sunday part
+// is not a second event at 10 PM).
+function BarTime({ b }) {
+  if (b.o.allDay || (b.before && b.after)) return null
+  return <span class="t">{b.before ? 'Until ' + hhmm(b.o.end) : hhmm(b.o.start)}</span>
+}
+
 // --- week and day ---------------------------------------------------------------
 
 function columns(items) {
@@ -173,11 +187,12 @@ function TimeGrid({ days, occs }) {
     const t = setInterval(() => setNow(Date.now()), 60000)
     return () => clearInterval(t)
   }, [])
-  // Open on the working day rather than at midnight.
+  // Open on the working day rather than at midnight, with the first hour's
+  // label whole (labels are centred on their line).
   useLayoutEffect(() => {
     const today = days.find((d) => sameDay(d, Date.now()))
     const hour = today ? Math.max(0, new Date().getHours() - 2) : 7
-    scroll.current.scrollTop = Math.min(hour, 7.5) * HOUR
+    scroll.current.scrollTop = Math.max(0, Math.min(hour, 7.5) * HOUR - 10)
   }, [])
 
   const bars = lanes(occs.filter(spansDays), days)
@@ -278,7 +293,7 @@ function TimeGrid({ days, occs }) {
           {bars.map((b) => (
             <button key={b.o.key} class={cx('bar', pending(b.o) && 'pending', declined(b.o) && 'declined', b.before && 'cut-l', b.after && 'cut-r')}
               style={{ gridColumn: `${b.from + 1} / ${b.to + 2}`, top: b.lane * 24 + 3, '--c': b.o.color }} onClick={(e) => openCard(b.o, e)}>
-              {!b.o.allDay && <span class="t">{hhmm(b.o.start)}</span>}<span class="ellipsis">{b.o.title}</span>
+              <BarTime b={b} /><span class="ellipsis">{b.o.title}</span>
             </button>
           ))}
         </div>
@@ -395,11 +410,11 @@ function Month({ from, occs }) {
                 if (b.lane >= shown) return null
                 const solid = spansDays(b.o)
                 return (
-                  <button key={b.o.key} class={cx(solid ? 'bar' : 'chip', pending(b.o) && 'pending', declined(b.o) && 'declined', b.before && 'cut-l', b.after && 'cut-r')}
+                  <button key={b.o.key} data-key={b.o.key} class={cx(solid ? 'bar' : 'chip', pending(b.o) && 'pending', declined(b.o) && 'declined', b.before && 'cut-l', b.after && 'cut-r')}
                     style={{ gridColumn: `${b.from + 1} / ${b.to + 2}`, top: 26 + b.lane * 22, '--c': b.o.color }}
                     onPointerDown={(e) => down(e, b.o)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; setDrop(null) }}
                     onKeyDown={(e) => e.key === 'Enter' && openCard(b.o, e)}>
-                    {!solid && <span class="dot" />}{!b.o.allDay && <span class="t">{hhmm(b.o.start)}</span>}<span class="ellipsis">{b.o.title}</span>
+                    {!solid && <span class="dot" />}<BarTime b={b} /><span class="ellipsis">{b.o.title}</span>
                   </button>
                 )
               })}
@@ -431,7 +446,7 @@ function Agenda({ from, to, occs }) {
           </button>
           <div class="ag-list">
             {list.map((o) => (
-              <button class={cx('ag-row', pending(o) && 'pending', declined(o) && 'declined')} key={o.key + d} onClick={(e) => openCard(o, e)}>
+              <button class={cx('ag-row', pending(o) && 'pending', declined(o) && 'declined')} key={o.key + d} data-key={o.key} onClick={(e) => openCard(o, e)}>
                 <span class="dot" style={{ background: o.color }} />
                 <span class="time">{o.allDay ? 'All day' : o.start < d ? 'Until ' + hhmm(o.end) : `${hhmm(o.start)} – ${hhmm(o.end)}`}</span>
                 <span class="grow ellipsis ttl">{o.title}</span>
@@ -555,13 +570,33 @@ export default function Calendar() {
   const occs = useMemo(() => visible(occurrences(from, to)), [all, cals, from, to])
   const days = useMemo(() => Array.from({ length: Math.round((to - from) / DAY) }, (_, i) => addDays(from, i)), [from, to])
 
-  useEffect(() => {
-    // A link such as /calendar?new=1 or ?day=2026-11-25 lands in the right place.
+  useLayoutEffect(() => {
+    // A link such as /calendar?new=1 or ?day=2026-11-25 lands in the right
+    // place; ?day=…&event=<occurrence key or event uid> also opens that
+    // event's card beside it (search and the agenda name the occurrence, an
+    // invitation the event). In a layout effect, so the day and the card
+    // are in the first frame after the click, not one or two frames later.
+    // The hidden rehearsal (prewarm) runs this too, on another app's page:
+    // that page's query is not ours.
+    if (!location.pathname.startsWith('/calendar')) return
     const p = new URLSearchParams(query.value)
     if (p.get('day')) cursor.value = startOfDay(new Date(p.get('day') + 'T12:00').getTime()) || cursor.value
+    if (p.get('event')) reveal.value = { uid: p.get('event'), day: cursor.value }
     if (p.get('new')) newEvent()
-    if (p.get('day') || p.get('new')) navigate('/calendar', { replace: true })
+    if (p.get('day') || p.get('new') || p.get('event')) navigate('/calendar', { replace: true })
   }, [query.value])
+
+  // The event a link asked for, opened beside where it is drawn.
+  const r = reveal.value // read here so a link to the day already shown still opens it
+  useLayoutEffect(() => {
+    const occ = r && (occs.find((o) => o.key === r.uid) || occs.find((o) => o.ev.uid === r.uid && o.start < r.day + DAY && o.end > r.day) || occs.find((o) => o.ev.uid === r.uid))
+    if (!occ) return
+    reveal.value = null
+    const el = document.querySelector(`.cal-main [data-key="${CSS.escape(occ.key)}"]`)
+    el?.scrollIntoView({ block: 'nearest' })
+    const box = el?.getBoundingClientRect()
+    openCard(occ, { currentTarget: el, clientX: box ? box.right : innerWidth / 2, clientY: box ? box.top : 120 })
+  })
 
   useEffect(() => {
     const onKey = (e) => {
@@ -612,7 +647,41 @@ export default function Calendar() {
       <QuickCreate />
       <EventEditor />
       <ScopeDialog />
+      <NotifyDialog />
       <CalendarForm />
     </div>
   )
+}
+
+// prewarm draws the screen once, hidden, while the browser is idle, so the
+// first real open (from the rail, a search result or Home's Today) runs on
+// code the browser has already compiled, occurrences already unrolled and
+// text already laid out once (the first layout of the grid was most of the
+// first open). It waits for the events to be on the device: drawn before
+// them it rehearsed only the empty "being prepared" screen. It also opens
+// an event's card, as a link to an event does. Passive effects never run:
+// the copy is gone before the next frame.
+export function prewarm() {
+  let done = false
+  effect(() => {
+    if (done || !calReady.value) return
+    done = true
+    idle(rehearse)
+  })
+}
+
+function rehearse() {
+  if (document.querySelector('.cal')) return // the real screen is up already
+  const [from, to] = range()
+  const occ = visible(occurrences(from, to))[0]
+  if (occ) card.value = { occ, x: 0, y: 0 }
+  const main = document.querySelector('.main')?.getBoundingClientRect()
+  const el = document.createElement('div')
+  el.setAttribute('aria-hidden', 'true')
+  el.style.cssText = `position:fixed;left:-20000px;top:0;width:${main?.width || innerWidth}px;height:${main?.height || innerHeight}px;display:flex;flex-direction:column;visibility:hidden;pointer-events:none;contain:strict`
+  document.body.append(el)
+  render(<Calendar />, el)
+  render(null, el)
+  el.remove()
+  card.value = null
 }

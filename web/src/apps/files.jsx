@@ -1,7 +1,7 @@
 // Files: the drive. Folders, uploaded files and documents of every kind in
 // one place. Everything on this screen is drawn from what the device already
 // holds (lib/files.js), and every change shows before the server answers.
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   Folder, FolderPlus, FolderUp, FolderInput, File as FileIcon, FileText, FileImage, FileVideo, FileAudio, FileArchive, FileSpreadsheet,
   Presentation, Plus, Upload, MoreHorizontal, Trash2, Users, Pencil, RotateCcw, Search, Download, Share2, Link2, Clock, HardDrive,
@@ -11,7 +11,7 @@ import {
 import './files.css'
 import { user, peopleById, toast } from '../lib/store.js'
 import { parts, navigate } from '../lib/router.js'
-import { docKinds, openNew } from '../lib/docs.js'
+import { docKinds, openNew, convert } from '../lib/docs.js'
 import {
   nodes, filesLoaded, storage, uploads, items, folders, itemByKey, listing, trail, itemHref, contentUrl, publicUrl, fileLink, fileType, opensAs,
   startFiles, refreshFiles, createFolder, uploadFiles, uploadDropped, cancelUpload, renameItem, moveItem, trashItem, deleteItem, shareItem,
@@ -19,9 +19,9 @@ import {
 } from '../lib/files.js'
 import { markdownToHtml } from '../lib/markdown.js'
 import { viewer, loadViewer, pdfKey, prefetchPdf, isPdf, pdfOpen, closePdf } from '../lib/pdf.js'
-import { cx, when, whenFull, bytes, copyText } from '../lib/util.js'
-import { Button, Empty, IconButton, Menu, Modal, keepFocus } from '../ui.jsx'
-import { KindIcon, kindIcons, ShareDialog, RenameDialog, importFile, importBlob } from './docs.jsx'
+import { cx, when, whenFull, bytes, copyText, idle } from '../lib/util.js'
+import { Button, Empty, Field, IconButton, Menu, Modal, keepFocus } from '../ui.jsx'
+import { KindIcon, kindIcons, ShareDialog, importFile, importBlob } from './docs.jsx'
 
 const typeIcons = {
   image: FileImage, picture: FileImage, video: FileVideo, film: FileVideo, audio: FileAudio, sound: FileAudio, pdf: FileText,
@@ -62,10 +62,107 @@ function sorted(list, { sort, dir }, keepOrder) {
   })
 }
 
+// fold makes a name comparable the way people type it: no case, no accents
+// ("muller" finds "Müller").
+const fold = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
 const isShared = (i) => i.access === 'org' || i.shares?.length > 0 || !!i.link
 
-// A PDF pointed at is fetched ahead of the click, so it opens at once.
-const warmFile = (i) => i.type === 'file' && !i.uploading && isPdf(i) && prefetchPdf(pdfKey(contentUrl(i.id), i.updated), contentUrl(i.id), i.size)
+// --- fetched ahead of the click ---------------------------------------------
+//
+// A file likely to be opened next is fetched before the click, so its preview
+// needs no network: a PDF parsed with its first page drawn (lib/pdf.js), a
+// picture decoded. Content is cacheable by version (contentUrl), so what is
+// fetched here is what the preview shows. src is where the content comes from
+// (the drive, or a public link).
+
+const PICTURE_MAX = 12 << 20
+const pictures = new Map() // src -> decoded Image, oldest first
+function warmPicture(src) {
+  if (pictures.has(src)) return
+  const img = new Image()
+  img.src = src
+  img.decode().catch(() => pictures.delete(src))
+  pictures.set(src, img)
+  for (const k of pictures.keys()) if (pictures.size > 24) pictures.delete(k)
+}
+
+// warmFile fetches a file that is about to be opened: pointed at, or next
+// to the one in the preview. how is prefetchPdf's: { draw, priority }.
+export function warmFile(i, src = contentUrl(i), how) {
+  if (i.type !== 'file' || i.uploading) return
+  if (isPdf(i)) prefetchPdf(pdfKey(src, i.updated), src, i.size, how)
+  else if (fileType(i) === 'image' && i.size < PICTURE_MAX) warmPicture(src)
+  else if (shownConverted(i) && how?.convert !== false) {
+    prepare(i, src).catch(() => {})
+    keepFrameProcess()
+  }
+}
+
+// The browser runs sandboxed frames in a process of their own and ends it a
+// few seconds after the last one closes; starting it again costs about
+// 150 ms, which a converted document's first frame would show as a blank
+// page. One empty sandboxed frame, made when such a file is about to be
+// opened, keeps that process for the session.
+const FRAME_SANDBOX = 'allow-popups allow-popups-to-escape-sandbox'
+let frameProcess = null
+function keepFrameProcess() {
+  if (frameProcess) return
+  frameProcess = document.createElement('iframe')
+  frameProcess.setAttribute('sandbox', FRAME_SANDBOX)
+  frameProcess.setAttribute('aria-hidden', 'true')
+  frameProcess.tabIndex = -1
+  frameProcess.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden'
+  frameProcess.srcdoc = framed('')
+  document.body.append(frameProcess)
+}
+
+// warmList fetches what a folder on screen holds while the browser is idle,
+// so a first click is as quick as a hover-and-click: pictures, PDFs with the
+// first two drawn ahead, and the first two Word or OpenDocument files
+// converted (each conversion is a server run, and they are rate limited).
+const listed = new Set() // src already asked for
+export function warmList(list, srcOf = contentUrl) {
+  idle(() => {
+    let drawn = 0
+    let converted = 0
+    for (const i of list.slice(0, 40)) {
+      if (i.type !== 'file' || i.uploading) continue
+      const src = srcOf(i)
+      if (listed.has(src)) continue
+      listed.add(src)
+      warmFile(i, src, { draw: isPdf(i) && drawn++ < 2, priority: 'low', convert: shownConverted(i) && converted++ < 2 })
+    }
+  })
+}
+
+// A Word or OpenDocument file shows as the document it converts to, which
+// needs the signed-in converter (not on a public link).
+const shownConverted = (i) => fileType(i) === 'document' && !!user.value && ['docx', 'odt'].includes(extOf(i.name))
+
+// What "Open as …" needs is made ready while the file's preview shows, so the
+// click opens the new document, spreadsheet or presentation at once: the
+// file and, for a text document, the conversion the editor starts from
+// (which is also its preview, ConvertedView).
+const converts = new Set(['docx', 'odt', 'md', 'markdown'])
+const prepared = new Map() // src -> Promise<{ file, html }>, oldest first
+// Conversions that are done, so a preview shows one in its first frame.
+const preparedNow = (src) => prepared.get(src)?.done
+function prepare(item, src) {
+  let p = prepared.get(src)
+  if (!p) {
+    p = (async () => {
+      const file = await fetchFile(item, src)
+      const e = item.name.split('.').pop().toLowerCase()
+      const html = converts.has(e) ? await (await convert(e === 'markdown' ? 'md' : e, 'html', file)).text() : null
+      return (p.done = { file, html })
+    })()
+    p.catch(() => prepared.delete(src))
+    prepared.set(src, p)
+    for (const k of prepared.keys()) if (prepared.size > 6) prepared.delete(k)
+  }
+  return p
+}
 
 // What is being dragged inside the drive right now (the browser hides drag
 // data until the drop, and a drop target must decide before that).
@@ -77,15 +174,22 @@ export function Drive() {
   useEffect(() => {
     startFiles()
     refreshFiles({ withDocs: true })
-    // Colleagues change things too: look again when the window comes back.
-    let last = Date.now()
+    // Colleagues change things too: the server says when something in the
+    // organisation's drive changed, and the list is read again. It is read
+    // on every reconnection too, so nothing missed while away is lost.
+    let timer = 0
+    let opened = false
     const again = () => {
-      if (document.visibilityState !== 'visible' || Date.now() - last < 10000) return
-      last = Date.now()
-      refreshFiles({ withDocs: true })
+      clearTimeout(timer)
+      timer = setTimeout(() => refreshFiles({ withDocs: true }), 150)
     }
-    addEventListener('focus', again)
-    return () => removeEventListener('focus', again)
+    const events = new EventSource('/api/files/events')
+    events.addEventListener('open', () => (opened ? again() : (opened = true)))
+    events.addEventListener('files', again)
+    return () => {
+      events.close()
+      clearTimeout(timer)
+    }
   }, [])
 
   // Where we are.
@@ -93,13 +197,18 @@ export function Drive() {
   const openFile = fileId ? items.value.find((i) => i.type === 'file' && i.id === fileId) : null
   let view = ['shared', 'recent', 'trash'].includes(p[1]) ? p[1] : 'mine'
   let folderId = p[1] === 'folder' ? p[2] : ''
-  if (openFile && folders.value[openFile.parent]) folderId = openFile.parent
+  if (openFile?.trashed) view = 'trash'
+  else if (openFile && folders.value[openFile.parent]) folderId = openFile.parent
   else if (openFile && openFile.owner !== me) view = 'shared'
   const folder = folderId ? folders.value[folderId] : null
   if (folderId) view = 'folder'
   const crumbs = folder ? trail(folderId) : []
   const canAdd = view === 'mine' || (view === 'folder' && folder && folder.role !== 'view')
   const dest = view === 'folder' ? folderId : ''
+  // Two files or folders of one name in one place cannot be told apart
+  // (documents have titles, which may repeat).
+  const nameTaken = (parent, name, except) =>
+    listing(parent ? 'folder' : 'mine', parent).some((i) => i.type !== 'doc' && i.key !== except?.key && i.name.toLowerCase() === name.toLowerCase())
 
   const [prefs, setPrefsState] = useState(loadPrefs)
   const setPrefs = (change) => {
@@ -125,13 +234,24 @@ export function Drive() {
     setQ('')
   }, [where])
 
-  const needle = q.trim().toLowerCase()
+  const needle = fold(q.trim())
+  // While files are uploading, rows keep the places they had: each one
+  // finishing would otherwise move under the pointer as its time and name
+  // become the server's. The list settles when the last one is in.
+  const busy = Object.keys(uploads.value).length > 0
+  const placed = useRef(null) // { order, at: key -> index } of the last list drawn
   const rows = useMemo(() => {
     const base = view === 'folder' && !folder ? [] : listing(view, folderId)
-    const found = needle ? base.filter((i) => i.name.toLowerCase().includes(needle)) : base
-    return sorted(found, prefs, view === 'recent')
-  }, [items.value, where, needle, prefs.sort, prefs.dir, !!folder])
+    const found = needle ? base.filter((i) => fold(i.name).includes(needle)) : base
+    let list = sorted(found, prefs, view === 'recent')
+    const order = where + prefs.sort + prefs.dir + needle
+    const at = busy && placed.current?.order === order && placed.current.at
+    if (at) list = list.map((i, n) => [at.has(i.key) ? at.get(i.key) : -1, n, i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((e) => e[2])
+    placed.current = { order, at: new Map(list.map((i, n) => [i.key, n])) }
+    return list
+  }, [items.value, where, needle, prefs.sort, prefs.dir, !!folder, busy])
   const chosen = rows.filter((i) => sel.has(i.key))
+  useEffect(() => warmList(rows), [rows])
 
   // A long folder is drawn a screenful at a time; more rows are added as the
   // end of the list comes near, so opening it costs the same however big it is.
@@ -176,7 +296,10 @@ export function Drive() {
     if (!mine.length) return toast('Only the owner can move this to the trash.', 'error')
     mine.forEach((i) => trashItem(i))
     setSel(new Set())
-    toast(mine.length === 1 ? `"${mine[0].name}" moved to the trash` : `${mine.length} items moved to the trash`)
+    toast(mine.length === 1 ? `"${mine[0].name}" moved to the trash` : `${mine.length} items moved to the trash`, 'info', {
+      label: 'Undo',
+      run: () => mine.forEach((i) => trashItem(i, false)),
+    })
   }
   const move = (list, to) => {
     if (!canMoveInto(list, to)) return
@@ -186,7 +309,7 @@ export function Drive() {
   const download = (list) => {
     for (const i of list.filter((x) => x.type === 'file' && !x.uploading)) {
       const a = document.createElement('a')
-      a.href = contentUrl(i.id, true)
+      a.href = contentUrl(i, true)
       a.download = i.name
       document.body.append(a)
       a.click()
@@ -196,7 +319,8 @@ export function Drive() {
   const copyLink = async (i) => toast((await copyText(i.type === 'file' ? fileLink(i) : location.origin + itemHref(i))) ? 'Link copied' : "The link couldn't be copied.")
   const openAs = async (i) => {
     try {
-      await importBlob(await fetchFile(i.ref), i.parent && folders.value[i.parent]?.role !== 'view' ? i.parent : '')
+      const { file, html } = await prepare(i, contentUrl(i))
+      await importBlob(file, i.parent && folders.value[i.parent]?.role !== 'view' ? i.parent : '', html)
     } catch (e) {
       toast(e.message, 'error')
     }
@@ -210,7 +334,7 @@ export function Drive() {
     i.type === 'file' && opensAs(i) && { label: 'Open as ' + docKinds[opensAs(i)].name.toLowerCase(), icon: FileInput, onSelect: () => openAs(i) },
     i.role !== 'view' && { label: 'Rename', icon: Pencil, hint: 'F2', onSelect: () => setDialog({ type: 'rename', item: i }) },
     i.role !== 'view' && { label: 'Move to…', icon: FolderInput, onSelect: () => setDialog({ type: 'move', items: [i] }) },
-    { label: 'Share', icon: Share2, onSelect: () => setDialog({ type: 'share', key: i.key }) },
+    i.role === 'owner' ? { label: 'Share', icon: Share2, onSelect: () => setDialog({ type: 'share', key: i.key }) } : { label: 'Who has access', icon: Users, onSelect: () => setDialog({ type: 'share', key: i.key }) },
     { label: 'Copy link', icon: Link2, onSelect: () => copyLink(i) },
     { label: sel.has(i.key) ? 'Deselect' : 'Select', icon: Check, onSelect: () => toggle(i.key) },
     i.role === 'owner' && { divider: true },
@@ -400,7 +524,9 @@ export function Drive() {
                 </>
               ) : title}
             </h1>
-            {view === 'folder' && folder && <IconButton icon={Share2} label="Share this folder" onClick={() => setDialog({ type: 'share', key: 'n:' + folder.id })} />}
+            {view === 'folder' && folder && (folder.role === 'owner'
+              ? <IconButton icon={Share2} label="Share this folder" onClick={() => setDialog({ type: 'share', key: 'n:' + folder.id })} />
+              : <IconButton icon={Users} label="Who has access" onClick={() => setDialog({ type: 'share', key: 'n:' + folder.id })} />)}
             {canAdd && <Button icon={Upload} class="upload-btn" onClick={() => uploadInput.current.click()}>Upload</Button>}
             {canAdd && <Menu align="right" trigger={<Button kind="primary" icon={Plus}>New</Button>} items={newItems} />}
             <input ref={uploadInput} type="file" multiple hidden onChange={pickUpload} />
@@ -459,12 +585,12 @@ export function Drive() {
         {dropping === 'here' && <div class="drop-hint"><Upload size={16} /> Drop to upload to {view === 'folder' ? `"${folder?.name}"` : 'My files'}</div>}
       </section>
 
-      {dialog?.type === 'folder' && <NameDialog title="New folder" action="Create" initial="" placeholder="Folder name" onClose={() => setDialog(null)} onSave={(name) => createFolder(name, dest)} />}
-      {dialog?.type === 'rename' && <RenameDialog doc={{ title: dialog.item.name }} save={(name) => renameItem(dialog.item, name)} onClose={() => setDialog(null)} />}
+      {dialog?.type === 'folder' && <NameDialog title="New folder" action="Create" initial="" placeholder="Folder name" taken={(name) => nameTaken(dest, name)} onClose={() => setDialog(null)} onSave={(name) => createFolder(name, dest)} />}
+      {dialog?.type === 'rename' && <NameDialog title="Rename" action="Rename" initial={dialog.item.name} file={dialog.item.type === 'file'} taken={(name) => dialog.item.type !== 'doc' && nameTaken(dialog.item.parent, name, dialog.item)} onClose={() => setDialog(null)} onSave={(name) => renameItem(dialog.item, name)} />}
       {dialog?.type === 'move' && <MoveDialog items={dialog.items} onClose={() => setDialog(null)} onMove={(to) => { move(dialog.items, to); setDialog(null) }} />}
       {dialog?.type === 'delete' && (
         <Modal title="Delete for ever?" onClose={() => setDialog(null)} footer={<><Button onClick={() => setDialog(null)}>Cancel</Button><Button kind="danger" icon={Trash2} onClick={() => { dialog.items.forEach(deleteItem); setSel(new Set()); setDialog(null) }}>Delete for ever</Button></>}>
-          <p>{dialog.items.length === 1 ? `"${dialog.items[0].name}"` : `${dialog.items.length} items`} will be removed for everyone, along with anything inside. This can't be undone.</p>
+          <p>{dialog.items.length === 1 ? `"${dialog.items[0].name}"` : `${dialog.items.length} items`} will be removed for everyone{dialog.items.some((i) => i.type === 'folder') ? ', along with anything inside' : ''}. This can't be undone.</p>
         </Modal>
       )}
       {shareTarget && <ShareItem item={shareTarget} onClose={() => setDialog(null)} />}
@@ -508,7 +634,7 @@ function RowMenu({ item, menu }) {
 
 function Row({ item, me, picked, drop, onPick, onClick, menu, drag }) {
   const owner = peopleById.value[item.owner]
-  const Tag = item.trashed || item.uploading ? 'div' : 'a'
+  const Tag = item.uploading || (item.trashed && item.type !== 'file') ? 'div' : 'a' // a file in the trash can still be looked at
   return (
     <Tag class={cx('list-row drive-row hover', picked && 'picked', drop && 'drop')} href={Tag === 'a' ? itemHref(item) : undefined} data-key={item.key} tabIndex={Tag === 'a' ? undefined : 0} onClick={onClick} onPointerEnter={() => warmFile(item)} {...drag}>
       <Pick picked={picked} onPick={onPick} name={item.name} />
@@ -524,12 +650,12 @@ function Row({ item, me, picked, drop, onPick, onClick, menu, drag }) {
 }
 
 function Tile({ item, picked, drop, onPick, onClick, menu, drag }) {
-  const Tag = item.trashed || item.uploading ? 'div' : 'a'
+  const Tag = item.uploading || (item.trashed && item.type !== 'file') ? 'div' : 'a' // a file in the trash can still be looked at
   const thumb = item.type === 'file' && !item.uploading && fileType(item) === 'image' && item.size < 6 << 20
   return (
     <Tag class={cx('ftile', picked && 'picked', drop && 'drop')} href={Tag === 'a' ? itemHref(item) : undefined} data-key={item.key} tabIndex={Tag === 'a' ? undefined : 0} onClick={onClick} onPointerEnter={() => warmFile(item)} {...drag}>
       <span class="ftile-art">
-        {thumb ? <img src={contentUrl(item.id)} alt="" loading="lazy" draggable={false} /> : <ItemIcon item={item} size={30} />}
+        {thumb ? <img src={contentUrl(item)} alt="" loading="lazy" draggable={false} /> : <ItemIcon item={item} size={30} />}
         <Pick picked={picked} onPick={onPick} name={item.name} />
       </span>
       <span class="ftile-foot">
@@ -543,12 +669,38 @@ function Tile({ item, picked, drop, onPick, onClick, menu, drag }) {
   )
 }
 
-function NameDialog({ title, action, initial, placeholder, onSave, onClose }) {
+const extOf = (name) => (/\.([a-z0-9]{1,8})$/i.exec(name)?.[1] || '').toLowerCase()
+
+// NameDialog names a new folder or renames an item. For a file only the
+// name before its extension is selected, as in other file managers, and
+// changing the extension is pointed out; a name already used in the same
+// place (taken) is refused.
+function NameDialog({ title, action, initial, placeholder, file = false, taken = () => false, onSave, onClose }) {
   const [name, setName] = useState(initial)
-  const submit = (e) => { e.preventDefault(); if (name.trim()) { onSave(name.trim()); onClose() } }
+  const input = useRef()
+  const was = file && extOf(initial)
+  useLayoutEffect(() => {
+    input.current.focus()
+    input.current.setSelectionRange(0, was ? initial.length - was.length - 1 : initial.length)
+  }, [])
+  const clean = name.trim()
+  const clash = !!clean && clean !== initial && taken(clean)
+  const ok = !!clean && !clash
+  const submit = (e) => {
+    e.preventDefault()
+    if (!ok) return
+    if (clean !== initial) onSave(clean)
+    onClose()
+  }
   return (
-    <Modal title={title} onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" disabled={!name.trim()} onClick={submit}>{action}</Button></>}>
-      <form onSubmit={submit}><input class="input" autofocus placeholder={placeholder} value={name} onInput={(e) => setName(e.target.value)} /></form>
+    <Modal title={title} onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" disabled={!ok} onClick={submit}>{action}</Button></>}>
+      <form onSubmit={submit}>
+        <Field
+          error={clash ? `There is already something called "${clean}" here.` : ''}
+          hint={was && clean && extOf(clean) !== was ? `Without ".${was}" at the end, this file may no longer open as before.` : ''}>
+          <input ref={input} class="input" placeholder={placeholder} value={name} onInput={(e) => setName(e.target.value)} aria-label={placeholder || 'Name'} />
+        </Field>
+      </form>
     </Modal>
   )
 }
@@ -710,37 +862,53 @@ function ImageView({ src, name }) {
   )
 }
 
+// A page of HTML in its own script-less frame (rendered Markdown, a
+// converted document); data: pictures only.
+const framed = (body) => `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><style>${frameCss()}</style></head><body>${body}</body></html>`
+
+// What a file is, for someone who does not read MIME types.
+const typeNames = {
+  doc: 'Word document', docx: 'Word document', odt: 'OpenDocument text', rtf: 'Rich Text document',
+  xls: 'Excel spreadsheet', xlsx: 'Excel spreadsheet', xlsm: 'Excel spreadsheet', ods: 'OpenDocument spreadsheet',
+  ppt: 'PowerPoint presentation', pptx: 'PowerPoint presentation', odp: 'OpenDocument presentation',
+  zip: 'ZIP archive', '7z': '7-Zip archive', rar: 'RAR archive', tar: 'Archive', gz: 'Compressed file', tgz: 'Compressed archive',
+  eml: 'Email message', msg: 'Outlook message', ics: 'Calendar invitation', vcf: 'Contact card', exe: 'Windows program', dmg: 'Mac disk image',
+}
+const typeName = (item) => typeNames[extOf(item.name)] || (extOf(item.name) ? extOf(item.name).toUpperCase() + ' file' : 'File')
+
 // PreviewBody shows one file. src is where its content comes from, so the
 // same view serves the drive, a public link and a mail attachment.
 // turnPages: the left and right arrows are free to turn a PDF's pages.
 export function PreviewBody({ item, src, download, turnPages = false }) {
   const type = fileType(item)
-  const [text, setText] = useState(null)
-  const [failed, setFailed] = useState(false)
   const textual = type === 'text' || type === 'markdown'
+  const converted = shownConverted(item)
+  // A conversion made ahead (warmFile) is in the first frame.
+  const [text, setText] = useState(() => (converted ? preparedNow(src)?.html ?? null : null))
+  const [failed, setFailed] = useState(false)
   useEffect(() => {
+    if (converted && preparedNow(src)) return setText(preparedNow(src).html)
     setText(null)
     setFailed(false)
     if (textual) fetchText(src).then(setText, () => setFailed(true))
-  }, [src, textual])
+    if (converted) prepare(item, src).then((p) => setText(p.html), () => setFailed(true))
+  }, [src, textual, converted])
   if (type === 'image') return <ImageView src={src} name={item.name} />
   if (type === 'video') return <div class="preview-stage"><video src={src} controls autoplay playsInline /></div>
   if (type === 'audio') return <div class="preview-stage"><div class="preview-audio"><ItemIcon item={item} size={34} /><audio src={src} controls autoplay /></div></div>
   if (type === 'pdf') return <PdfBody src={src} cacheKey={pdfKey(src, item.updated)} name={item.name} download={download} turnPages={turnPages} />
-  if (textual && !failed) {
+  if ((textual || converted) && !failed) {
     if (text === null) return <div class="preview-stage" />
-    const cut = item.size > text.length * 4 && item.size > 1 << 20
-    if (type === 'markdown') {
-      const page = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>${frameCss()}</style></head><body>${markdownToHtml(text)}</body></html>`
-      return <iframe class="preview-frame" title={item.name} sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc={page} />
+    if (converted || type === 'markdown') {
+      return <iframe class="preview-frame" title={item.name} sandbox={FRAME_SANDBOX} srcdoc={framed(converted ? text : markdownToHtml(text))} />
     }
+    const cut = item.size > text.length * 4 && item.size > 1 << 20
     return <div class="preview-scroll"><pre class="preview-text">{text}{cut ? '\n\n… the rest of this file is not shown. Download it to see everything.' : ''}</pre></div>
   }
   return (
     <div class="preview-stage">
-      <Empty icon={typeIcons[type] || FileIcon} title="No preview for this kind of file" text={`${bytes(item.size)}${item.mime ? ' · ' + item.mime : ''}`}>
-        <a class="btn btn-primary" href={download} download={item.name}><Download size={16} /> Download</a>
-      </Empty>
+      {/* Every view of a file has Download in its bar. */}
+      <Empty icon={typeIcons[type] || FileIcon} title="No preview for this kind of file" text={`${typeName(item)} · ${bytes(item.size)}`} />
     </div>
   )
 }
@@ -749,8 +917,10 @@ function Preview({ item, siblings, onShare, onOpenAs }) {
   const at = siblings.findIndex((i) => i.id === item.id)
   const prev = at > 0 ? siblings[at - 1] : null
   const next = at >= 0 && at < siblings.length - 1 ? siblings[at + 1] : null
-  const back = item.parent && folders.value[item.parent] ? '/files/folder/' + item.parent : item.owner === user.value.id ? '/files' : '/files/shared'
-  const as = opensAs(item)
+  const back = item.trashed ? '/files/trash' : item.parent && folders.value[item.parent] ? '/files/folder/' + item.parent : item.owner === user.value.id ? '/files' : '/files/shared'
+  const as = !item.trashed && opensAs(item)
+  // What "Open as …" needs is fetched (and converted) while the preview shows.
+  useEffect(() => { if (as) prepare(item, contentUrl(item)).catch(() => {}) }, [item.id, as])
   useEffect(() => {
     const key = (e) => {
       if (e.target.closest?.('input, textarea, select, .modal')) return
@@ -773,15 +943,21 @@ function Preview({ item, siblings, onShare, onOpenAs }) {
         <ItemIcon item={item} />
         <div class="grow" style={{ minWidth: 0 }}>
           <div class="ellipsis name">{item.name}</div>
-          <div class="sub ellipsis">{bytes(item.size)} · {owner ? (item.owner === user.value.id ? 'You' : owner.name) + ' · ' : ''}{whenFull(item.updated * 1000)}</div>
+          <div class="sub ellipsis">
+            {item.trashed
+              ? `In the trash · from ${folders.value[item.parent]?.name || 'My files'}`
+              : `${bytes(item.size)} · ${owner ? (item.owner === user.value.id ? 'You' : owner.name) + ' · ' : ''}${whenFull(item.updated * 1000)}`}
+          </div>
         </div>
         {siblings.length > 1 && <IconButton icon={ChevronLeft} label="Previous" disabled={!prev} onClick={() => navigate(itemHref(prev), { replace: true })} />}
         {siblings.length > 1 && <IconButton icon={ChevronRight} label="Next" disabled={!next} onClick={() => navigate(itemHref(next), { replace: true })} />}
         {as && <Button icon={ExternalLink} onClick={onOpenAs}><span class="wide-only">{'Open as ' + docKinds[as].name.toLowerCase()}</span></Button>}
-        <Button icon={Share2} onClick={onShare}><span class="wide-only">Share</span></Button>
-        <a class="btn btn-primary" href={contentUrl(item.id, true)} download={item.name}><Download size={16} /><span class="wide-only">Download</span></a>
+        {item.trashed
+          ? item.role === 'owner' && <Button icon={RotateCcw} onClick={() => trashItem(item, false)}><span class="wide-only">Restore</span></Button>
+          : <Button icon={item.role === 'owner' ? Share2 : Users} onClick={onShare}><span class="wide-only">{item.role === 'owner' ? 'Share' : 'Who has access'}</span></Button>}
+        <a class="btn btn-primary" href={contentUrl(item, true)} download={item.name}><Download size={16} /><span class="wide-only">Download</span></a>
       </header>
-      <PreviewBody key={item.id} item={item} src={contentUrl(item.id)} download={contentUrl(item.id, true)} />
+      <PreviewBody key={item.id} item={item} src={contentUrl(item)} download={contentUrl(item, true)} />
     </div>
   )
 }

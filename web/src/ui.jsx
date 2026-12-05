@@ -1,5 +1,5 @@
 // The one component kit every part of the suite draws from.
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { X } from 'lucide-preact'
 import { toasts, photoFor } from './lib/store.js'
 import { cx, initials, colorFor } from './lib/util.js'
@@ -35,10 +35,20 @@ export function IconButton({ icon: Icon, label, active, size = 18, class: cls, .
 }
 
 // Menu: a button that opens a list of actions. Closes on outside click,
-// Escape, or after a choice.
-export function Menu({ trigger, items, align = 'left', class: cls }) {
+// Escape, or after a choice. `fixed` is for a trigger inside a scrolling
+// strip (the sheet tabs): a scrolling box clips everything absolutely
+// positioned inside it, so the list is placed on the window instead.
+export function Menu({ trigger, items, align = 'left', fixed, class: cls }) {
   const [open, setOpen] = useState(false)
   const ref = useRef()
+  const list = useRef()
+  useLayoutEffect(() => {
+    if (!open || !fixed) return
+    const at = ref.current.getBoundingClientRect()
+    const el = list.current
+    el.style.left = `${Math.max(8, Math.min(at.left, innerWidth - 8 - el.offsetWidth))}px`
+    el.style.top = `${align === 'up' ? Math.max(8, at.top - 4 - el.offsetHeight) : at.bottom + 4}px`
+  }, [open])
   useEffect(() => {
     if (!open) return
     const off = (e) => !ref.current?.contains(e.target) && setOpen(false)
@@ -54,7 +64,7 @@ export function Menu({ trigger, items, align = 'left', class: cls }) {
     <span class={cx('menu-wrap', cls)} ref={ref}>
       <span onClick={() => setOpen(!open)}>{trigger}</span>
       {open && (
-        <div class={cx('menu', 'menu-' + align)} role="menu">
+        <div ref={list} class={cx('menu', fixed ? 'menu-fixed' : 'menu-' + align)} role="menu">
           {items.filter(Boolean).map((it, i) =>
             it.divider ? (
               <div class="menu-sep" key={i} />
@@ -120,7 +130,9 @@ export const inkColors = ['#102033', '#617385', '#c8321f', '#c2410c', '#a16207',
 export const markColors = ['#fff3a3', '#ffd6a5', '#ffc9c9', '#d3f9d8', '#c5f6fa', '#d0ebff', '#e5dbff', '#fcc2d7', '#e9ecef', '#b2f2bb', '#a5d8ff', '#ffec99']
 
 export function Modal({ title, onClose, children, footer, width = 460 }) {
-  useEffect(() => {
+  // Listening from the first paint: Escape pressed the moment the dialog
+  // shows closes it (an effect can run a frame or more later).
+  useLayoutEffect(() => {
     const key = (e) => e.key === 'Escape' && onClose?.()
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func (c *client) upload(name, parent, ctype string, body []byte, out *Node) int {
@@ -249,7 +251,8 @@ func TestFilesAreServedInert(t *testing.T) {
 		{"photo.png", "image/png", "image/png", "inline", "image/png", true},
 		{"paper.pdf", "application/pdf", "application/pdf", "inline", "application/pdf", false},
 		{"tool.exe", "application/x-msdownload", "application/x-msdownload", "attachment", "application/x-msdownload", true},
-		{"no-type", "", "application/octet-stream", "attachment", "application/octet-stream", true},
+		// Text without a name or type is told as text: shown as plain text, never a page.
+		{"no-type", "", "text/plain; charset=utf-8", "inline", "text/plain", true},
 		{"lying.html", "application/octet-stream", "text/plain; charset=utf-8", "inline", "application/octet-stream", true},
 		{"naïve \"name\"\r\n.txt", "text/plain", "text/plain; charset=utf-8", "inline", "text/plain", true},
 	}
@@ -382,6 +385,35 @@ func TestFilesPublicLink(t *testing.T) {
 	if n := len(guest.get("/api/files").Header.Get("Set-Cookie")); n != 0 {
 		t.Error("a guest was given a session")
 	}
+	// "Download all": the folder and its subfolder, nothing from outside.
+	zipOf := func(path string) map[string]string {
+		code, body := guest.getBody(path)
+		if code != 200 {
+			t.Fatalf("zip %s: %d", path, code)
+		}
+		zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, f := range zr.File {
+			r, _ := f.Open()
+			b, _ := io.ReadAll(r)
+			out[f.Name] = string(b)
+		}
+		return out
+	}
+	if got := zipOf("/api/public/" + linked.Link + "/zip"); len(got) != 2 || got["readme.txt"] != "hello world" || got["Logos/logo.svg"] != "<svg/>" {
+		t.Errorf("public zip: %v", got)
+	}
+	if got := zipOf("/api/public/" + linked.Link + "/zip?at=" + sub.ID); len(got) != 1 || got["logo.svg"] != "<svg/>" {
+		t.Errorf("public subfolder zip: %v", got)
+	}
+	for _, path := range []string{"/api/public/" + linked.Link + "/zip?at=" + outside.ID, "/api/public/" + linked.Link + "/zip?at=" + inside.ID} {
+		if res := guest.get(path); res.StatusCode != 404 {
+			t.Errorf("zip %s: %d, want 404", path, res.StatusCode)
+		}
+	}
 	// In the trash, then switched off: the link is dead both times.
 	a.do("PATCH", "/api/files/"+sub.ID, map[string]bool{"trashed": true}, nil)
 	if res := guest.get("/api/public/" + linked.Link + "/content/" + deep.ID); res.StatusCode != 404 {
@@ -390,5 +422,63 @@ func TestFilesPublicLink(t *testing.T) {
 	a.do("PATCH", "/api/files/"+folder.ID, map[string]bool{"link": false}, nil)
 	if code := guest.do("GET", "/api/public/"+linked.Link, nil, nil); code != 404 {
 		t.Errorf("switched-off link: %d, want 404", code)
+	}
+}
+
+// An open Files screen hears of a colleague's change at once; another
+// organisation hears nothing.
+func TestDriveEvents(t *testing.T) {
+	_, ts := newTestServer(t, nil)
+	alice, other := newClient(t, ts), newClient(t, ts)
+	alice.signup("Alpha", "alice")
+	other.signup("Beta", "olga")
+	bob := alice.addColleague("bob")
+	listen := func(c *client) <-chan string {
+		res := c.get("/api/files/events")
+		t.Cleanup(func() { res.Body.Close() })
+		if res.StatusCode != 200 || res.Header.Get("Content-Type") != "text/event-stream" {
+			t.Fatalf("events: %d %q", res.StatusCode, res.Header.Get("Content-Type"))
+		}
+		out := make(chan string, 16)
+		go func() {
+			buf := make([]byte, 512)
+			for {
+				n, err := res.Body.Read(buf)
+				if n > 0 {
+					out <- string(buf[:n])
+				}
+				if err != nil {
+					return
+				}
+			}
+		}()
+		return out
+	}
+	heard := func(ch <-chan string, wait time.Duration) bool {
+		deadline := time.After(wait)
+		for {
+			select {
+			case m := <-ch:
+				if strings.Contains(m, "event: files") {
+					return true
+				}
+			case <-deadline:
+				return false
+			}
+		}
+	}
+	bobs, olgas := listen(bob), listen(other)
+	time.Sleep(50 * time.Millisecond)
+	var f Node
+	alice.do("POST", "/api/files/folders", map[string]string{"name": "Shared"}, &f)
+	if !heard(bobs, 2*time.Second) {
+		t.Error("a colleague's new folder was not announced")
+	}
+	alice.upload("note.txt", f.ID, "text/plain", []byte("hi"), nil)
+	if !heard(bobs, 2*time.Second) {
+		t.Error("a colleague's upload was not announced")
+	}
+	if heard(olgas, 300*time.Millisecond) {
+		t.Error("another organisation heard of the change")
 	}
 }

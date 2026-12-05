@@ -23,6 +23,9 @@ const SHOTS = process.env.OS_SHOTS
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true })
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
 const live = '.doc-live .paper'
+// A checklist item as the editor draws it: TaskItem's node view sets
+// data-checked but not data-type, so it is found under its task list.
+const task = (checked) => `ul[data-type="taskList"] > li[data-checked="${checked}"]`
 
 // A small picture to insert: a 40 × 30 PNG, two colours.
 function png() {
@@ -261,10 +264,86 @@ async function menu(page, ...path) {
     if (!docx.includes('footer-os.xml') || !docx.includes('header-os.xml') || !docx.includes('footnotes.xml')) throw new Error('the Word file lacks its header, footer or footnotes')
     ok('a Word download carries header, footer and footnotes')
 
+    // Cmd+K in the text opens the Link dialog, and not search as well.
+    await caretAtEnd(A)
+    await A.keyboard.press('Enter')
+    await A.keyboard.type('Visit us')
+    await selectText(A, 'Visit us')
+    await A.keyboard.press(mod + '+k')
+    await A.waitForSelector('.modal input[placeholder="https://"]')
+    await A.waitForTimeout(300)
+    if (await A.$('.search-panel')) throw new Error('Cmd+K in a document opened search as well as the Link dialog')
+    await A.fill('.modal input[placeholder="https://"]', 'example.org')
+    await A.click('.modal >> text=Apply')
+    await A.waitForSelector(live + ' a[href="https://example.org"]')
+    ok('Cmd+K opens only the Link dialog')
+    // From the title, with text still selected in the page, Cmd+K is search.
+    await selectText(A, 'Visit us')
+    await A.click('.doc-title')
+    await A.keyboard.press(mod + '+k')
+    await A.waitForSelector('.search-panel')
+    await A.waitForTimeout(300)
+    if (await A.$('.modal input[placeholder="https://"]')) throw new Error('Cmd+K in the title opened the Link dialog')
+    await A.keyboard.press('Escape')
+    await A.waitForSelector('.search-panel', { state: 'detached' })
+    ok('Cmd+K in the title opens search, not the Link dialog')
+
+    // Markdown in: a table, a checklist with one item ticked, a link; the
+    // title is the document's heading. Markdown out: the same, as plain GFM.
+    // A Word copy of it comes back in with its table.
+    const importText = async (name, type, body, b64) => {
+      await A.goto(BASE + '/files')
+      await A.evaluate(({ name, type, body, b64 }) => {
+        const bytes = b64 ? Uint8Array.from(atob(body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(body)
+        const click = HTMLInputElement.prototype.click
+        HTMLInputElement.prototype.click = function () {
+          if (this.type !== 'file') return click.call(this)
+          HTMLInputElement.prototype.click = click
+          const dt = new DataTransfer()
+          dt.items.add(new File([bytes], name, { type }))
+          this.files = dt.files
+          this.onchange()
+        }
+      }, { name, type, body, b64 })
+      await A.click('button:has-text("New")')
+      await A.click('.menu-item:has-text("Import Word, Excel or Markdown")')
+      await A.waitForSelector(live + ' table')
+    }
+    await importText('Christmas-specials.md', 'text/markdown', '# Christmas specials 2026\n\n| Dish | Price |\n|---|---|\n| Soup | 7.50 |\n\n- [ ] Print menus\n- [x] Order crackers\n\nBook at [our site](https://example.org/book).\n')
+    const imported = '/api/docs/' + A.url().split('/').pop()
+    if ((await A.inputValue('.doc-title')) !== 'Christmas specials 2026') throw new Error('an imported document is not titled by its heading: ' + (await A.inputValue('.doc-title')))
+    if (!(await A.$(live + ' ' + task(true))) || !(await A.$(live + ' ' + task(false)))) throw new Error('a Markdown checklist did not import as a checklist')
+    const download = async (label) => {
+      await A.evaluate(() => {
+        window.__saved = null
+        const make = URL.createObjectURL
+        URL.createObjectURL = (blob) => { window.__saved = blob; return make(blob) }
+        const click = HTMLAnchorElement.prototype.click
+        HTMLAnchorElement.prototype.click = function () { if (!this.download) return click.call(this) }
+      })
+      await menu(A, 'File', 'Download', label)
+      await A.waitForFunction(() => window.__saved, null, { timeout: 15000 })
+    }
+    await download('Markdown (.md)')
+    const md = await A.evaluate(() => window.__saved.text())
+    for (const want of [/\| Dish +\| Price +\|\n\|-+\|-+:?\|/, /- \[ \] Print menus/, /- \[x\] Order crackers/, /\[our site\]\(https:\/\/example\.org\/book\)/]) {
+      if (!want.test(md)) throw new Error(`the Markdown download lacks ${want}:\n${md}`)
+    }
+    await download('Microsoft Word (.docx)')
+    const word = await A.evaluate(async () => { let s = ''; for (const b of new Uint8Array(await window.__saved.arrayBuffer())) s += String.fromCharCode(b); return btoa(s) })
+    await importText('Christmas-specials.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', word, true)
+    const wordCopy = '/api/docs/' + A.url().split('/').pop()
+    if (!(await A.$(live + ' table th')) || !(await A.$(live + ' ' + task(true)))) throw new Error('a Word file did not import with its table heading and checklist')
+    for (const p of [imported, wordCopy]) await A.evaluate((p) => fetch(p, { method: 'DELETE' }), p)
+    ok('Markdown and Word import and export keep tables, checklists and links')
+    await A.goto(BASE + created.replace('/api/docs/', '/d/'))
+    await A.waitForSelector(live)
+
     // A restored version brings its page setup back.
     await menu(A, 'File', 'Version history')
     await A.waitForSelector('.versions')
     await A.click('.versions >> text=Name this version')
+    if (!(await A.$eval('.modal footer .btn-primary', (b) => b.disabled))) throw new Error('a version can be saved with no name')
     await A.fill('.modal input', 'Letter landscape')
     await A.click('.modal >> text=Save')
     await A.waitForSelector('.ver-row >> text=Letter landscape')

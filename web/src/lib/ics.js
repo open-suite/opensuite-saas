@@ -133,18 +133,23 @@ function eventLines(ev, { method, sequence, only, recurrenceId, master, zone }) 
   return l
 }
 
+// occurrenceOf is one occurrence of a repeating event as an event of its own.
+export const occurrenceOf = (ev, rid) => applyPatch({ ...ev, start: rid, recurrenceRule: undefined, recurrenceOverrides: undefined }, ev.recurrenceOverrides?.[rid])
+
 // toICS writes the calendar object for one event and one purpose.
 //   method: REQUEST (invite or update), CANCEL, REPLY (only = my address)
+//   rid: about this one occurrence of a repeating event only (a REPLY, or
+//        a REQUEST for a change to that occurrence alone)
 //   zone: where a time without a zone of its own is read (the viewer's)
-export function toICS(ev, { method, sequence, only, zone = localZone } = {}) {
+export function toICS(ev, { method, sequence, only, rid, zone = localZone } = {}) {
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Open Suite//Calendar//EN', 'CALSCALE:GREGORIAN', 'METHOD:' + method]
   if (ev.timeZone && !ev.showWithoutTime) lines.push(...timezoneBlock(ev.timeZone, new Date(parseWall(ev.start)).getUTCFullYear()))
-  lines.push(...eventLines(ev, { method, sequence, only, zone }))
-  if (method === 'REQUEST') {
-    for (const [rid, patch] of Object.entries(ev.recurrenceOverrides || {})) {
+  if (rid) lines.push(...eventLines(occurrenceOf(ev, rid), { method, sequence, only, recurrenceId: rid, master: ev, zone }))
+  else lines.push(...eventLines(ev, { method, sequence, only, zone }))
+  if (method === 'REQUEST' && !rid) {
+    for (const [r, patch] of Object.entries(ev.recurrenceOverrides || {})) {
       if (!patch || patch.excluded) continue
-      const one = applyPatch({ ...ev, start: rid, recurrenceRule: undefined, recurrenceOverrides: undefined }, patch)
-      lines.push(...eventLines(one, { method, sequence, recurrenceId: rid, master: ev, zone }))
+      lines.push(...eventLines(occurrenceOf(ev, r), { method, sequence, recurrenceId: r, master: ev, zone }))
     }
   }
   lines.push('END:VCALENDAR')
@@ -189,13 +194,15 @@ function readTime(prop) {
 
 const person = (prop) => ({ name: prop.params.CN || '', email: mailOf(prop.value), status: (prop.params.PARTSTAT || 'NEEDS-ACTION').toLowerCase() })
 
-// parseICS reads the first event of a calendar message.
+// parseICS reads the first event of a calendar message: the series, or the
+// single occurrence a message about one occurrence carries.
 export function parseICS(text) {
   const lines = text.replace(/\r?\n[ \t]/g, '').split(/\r?\n/)
   const out = { method: '', attendees: [] }
   let depth = null
   let done = false
-  const props = {}
+  let props = {}
+  let occurrence = null
   for (const raw of lines) {
     if (!raw) continue
     const p = parseLine(raw)
@@ -208,13 +215,17 @@ export function parseICS(text) {
         // Prefer the series over a single changed occurrence.
         done = !props['RECURRENCE-ID']
         depth = null
-        if (!done) for (const k of Object.keys(props)) delete props[k]
+        if (!done) {
+          occurrence ||= props
+          props = {}
+        }
       } else if (depth === 'inner') depth = 'event'
     } else if (depth === 'event') {
       if (p.name === 'ATTENDEE') (props.ATTENDEE ||= []).push(p)
       else props[p.name] = p
     }
   }
+  if (!props.UID) props = occurrence || {}
   if (!props.UID) return null
   const start = readTime(props.DTSTART)
   let end = readTime(props.DTEND)
@@ -225,8 +236,11 @@ export function parseICS(text) {
     title: unescape(props.SUMMARY?.value || ''),
     description: unescape(props.DESCRIPTION?.value || ''),
     location: unescape(props.LOCATION?.value || ''),
+    conference: props.CONFERENCE?.value.trim() || '', // the meeting link
     start: start?.ms, end: end?.ms, allDay: !!start?.allDay,
     repeats: !!props.RRULE,
+    occurrence: !!props['RECURRENCE-ID'], // about one occurrence of a repeating event
+    recurrenceId: readTime(props['RECURRENCE-ID'])?.ms, // which one, as an instant
     cancelled: props.STATUS?.value?.toUpperCase() === 'CANCELLED',
     sequence: parseInt(props.SEQUENCE?.value || '0', 10) || 0,
     organizer: props.ORGANIZER ? person(props.ORGANIZER) : null,

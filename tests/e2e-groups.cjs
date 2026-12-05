@@ -54,10 +54,14 @@ if (!state.colleague?.changed) throw new Error('run tests/e2e.cjs first: it adds
     }
     await add(grace, 'viewer')
     await add(me.user, 'user')
-    const group = await find()
-    if (group.members.find((m) => m.id === grace.id)?.role !== 'viewer' || group.members.find((m) => m.id === me.user.id)?.role !== 'user') {
-      throw new Error('members are not as set: ' + JSON.stringify(group.members))
+    // Members show at once and reach the server behind.
+    const as = (g) => g.members.find((m) => m.id === grace.id)?.role === 'viewer' && g.members.find((m) => m.id === me.user.id)?.role === 'user'
+    let group = await find()
+    for (let i = 0; i < 40 && !as(group); i++) {
+      await A.waitForTimeout(250)
+      group = await find()
     }
+    if (!as(group)) throw new Error('members are not as set: ' + JSON.stringify(group.members))
     await A.click('.modal >> text=Done')
     ok(`group ${group.email} made, with a viewer and a user`)
 
@@ -82,6 +86,10 @@ if (!state.colleague?.changed) throw new Error('run tests/e2e.cjs first: it adds
     if (await B.$('[aria-label="Reply (r)"]') || await B.$('text=Reply as')) throw new Error('a viewer is offered a reply as the group')
     if (!(await B.$('.read-bar [aria-label="Forward"]'))) throw new Error('a viewer has no forward')
     ok('viewer reads the group mail, with no reply as the group')
+    // The group's read state is shared: a viewer cannot make its mail unread
+    // (the server refuses it too: groups_test.go).
+    if (await B.$('.read-bar [aria-label="Mark unread"]')) throw new Error('a viewer is offered Mark unread')
+    ok('viewer is not offered Mark unread')
 
     // The user sees who read it and answers as the group.
     await A.goto(BASE + '/mail')
@@ -97,18 +105,55 @@ if (!state.colleague?.changed) throw new Error('run tests/e2e.cjs first: it adds
     if ((await A.inputValue('#c-from')) !== group.id) throw new Error('the reply is not from the group')
     await A.click('.compose-body')
     await A.keyboard.type('Yes, the group sees it.')
+    const shown = await A.locator('.msg').count()
     await A.click('.compose >> text=Send')
-    await A.waitForSelector('.compose', { state: 'detached', timeout: 10000 })
+    // Sending is optimistic: the window closes and the answer is in the
+    // conversation at once, before the server has answered.
+    await A.waitForSelector('.compose', { state: 'detached', timeout: 1000 })
+    await A.waitForFunction((n) => document.querySelectorAll('.msg').length > n, shown, { timeout: 1000 })
     await A.waitForSelector(`.gr-activity >> text=Answered by you`, { timeout: 10000 })
-    ok('user answered as the group, and the group sees who did')
+    ok('user answered as the group at once, and the group sees who did')
+
+    // The viewer, still in the conversation, sees the answer by push: the
+    // engine tells only members, the server tells viewers (server/mail.go).
+    await B.waitForSelector(`.gr-activity >> text=Answered by`, { timeout: 8000 })
+    ok('the viewer saw the answer live')
+
+    // The group answered last: answering again goes to the colleague, not to the group.
+    await A.waitForFunction(() => document.querySelectorAll('.read-scroll .msg').length >= 2, null, { timeout: 15000 })
+    await A.click(`text=Reply as ${name}`)
+    await A.waitForSelector('.compose #c-to')
+    const again = await A.inputValue('#c-to')
+    if (!again.includes(state.colleague.user) || again.includes(group.email)) throw new Error("a reply after the group's own answer is addressed to: " + again)
+    await A.click('.compose [aria-label="Discard"]')
+    if ((await A.textContent('.read-scroll h1')) !== subject) throw new Error('the heading is not the conversation subject: ' + (await A.textContent('.read-scroll h1')))
+    ok("a reply after the group's own answer goes to the colleague; the heading keeps the subject")
 
     // The answer reaches the colleague from the group's address.
     await B.click('.mail-side button.folder[title="Inbox"]')
-    await B.waitForSelector(`.mrow >> text=Re: ${subject}`, { timeout: 20000 })
-    await B.click(`.mrow >> text=Re: ${subject}`)
+    await B.waitForSelector(`.mrow:has-text("${subject}")`, { timeout: 20000 })
+    await B.click(`.mrow:has-text("${subject}")`)
     const from = await B.locator('.msg .from').last().textContent() // the thread also holds the question, from her Sent
     if (!from.includes(group.email) || !from.includes(name)) throw new Error('the answer is not from the group: ' + from)
     ok('the colleague got the answer from ' + group.email)
+
+    // The group is deleted while the colleague's device still lists it, and
+    // Mail is opened again from the bare shell (as the service worker serves
+    // it on https): the group's mailbox is never asked for (a 404 before).
+    await B.waitForTimeout(1500) // the device copy is written
+    await A.evaluate((id) => fetch('/api/v1/groups/' + id, { method: 'DELETE' }), groupId)
+    groupId = ''
+    const shell = await (await B.request.get(BASE + '/?shell')).text()
+    await B.route(BASE + '/mail', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: shell }))
+    const asked = []
+    B.on('request', (r) => r.url().includes('group=' + group.id) && asked.push(r.url()))
+    await B.goto(BASE + '/mail')
+    await B.waitForSelector('.mail-side .folder')
+    await B.waitForFunction((n) => !document.querySelector(`.mail-side button[title^="${n} "]`), name, { timeout: 10000 })
+    await B.waitForTimeout(2000)
+    await B.unroute(BASE + '/mail')
+    if (asked.length) throw new Error('the deleted group was asked for: ' + asked.join(', '))
+    ok('a deleted group drops out on reload without being asked for')
 
     if (problems.length) throw new Error('problems during the run:\n' + problems.join('\n'))
     console.log('all good')

@@ -17,9 +17,16 @@ const icons = { column: ChartColumn, bar: ChartBar, line: ChartLine, area: Chart
 
 // insertChart draws the selection (or the block of data around the selected
 // cell) as a column chart placed beside it, and returns the new chart's id.
+// Beside means past the table the data is part of, not just past the
+// selection: charting the first columns must not cover the rest.
 export function insertChart(s) {
   const { ref, headers, labels } = guessChart(s)
-  let x = Math.round(s.colX[Math.min(ref.c2, s.C)] + 24)
+  const m = s.model
+  let c2 = Math.min(ref.c2, s.C)
+  const last = Math.min(ref.r2, ref.r1 + 2000)
+  const filled = (c) => { for (let r = ref.r1; r <= last; r++) if (m.getFormattedCellValue(s.sheet, r, c) !== '') return true; return false }
+  while (c2 < s.C && filled(c2 + 1)) c2++
+  let x = Math.round(s.colX[c2] + 24)
   let y = Math.round(s.rowY[Math.min(ref.r1, s.R) - 1] + 8)
   // Never exactly on top of a chart that is already there.
   const here = readCharts(s).filter((c) => c.sheet === s.sheetId)

@@ -216,6 +216,17 @@ const painted = (sel) => { const el = document.querySelector(sel); return !!el &
       await A.waitForFunction(painted, live + ' .cmt', { timeout: 8000 })
       ok('comment: reopening brings it back')
 
+      // A reply being written survives someone else resolving the thread.
+      await B.click('.rv-card:not(.done)')
+      await B.fill('.rv-card.on .rv-compose textarea', 'Half a reply')
+      await A.waitForSelector('.rv-card [aria-label="Resolve"]')
+      await A.click('.rv-card [aria-label="Resolve"]')
+      await B.waitForSelector('.rv-card.done .rv-note', { timeout: 8000 })
+      if ((await B.inputValue('.rv-card.done .rv-compose textarea')) !== 'Half a reply') throw new Error('a half-written reply was lost when the thread was resolved')
+      await B.click('.rv-card.done .rv-compose .btn-primary')
+      await A.waitForSelector('.rv-card:not(.done) >> text=Half a reply', { timeout: 8000 })
+      ok('comment: a half-written reply survives the thread being resolved, and sending it reopens it')
+
       // A second thread may overlap the first; each keeps its own anchor.
       await selectText(B, 'should publish on')
       await B.click('[aria-label="Comment"]')
@@ -322,6 +333,21 @@ const painted = (sel) => { const el = document.querySelector(sel); return !!el &
       await A.waitForSelector('.rv-card >> text=Which paragraph?', { timeout: 8000 })
       if (await B.$('.rv-sug [aria-label="Accept"]')) throw new Error('a commenter can accept suggestions')
       ok('comment role: can suggest and comment, cannot edit or accept')
+
+      // A role changed while the document is open takes effect at once.
+      const share = (role) => A.evaluate(async ({ id, user, role }) => { await fetch('/api/docs/' + id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shares: [{ user, role }] }) }) }, { id, user: colleague.id, role })
+      const modeIs = (mode) => B.waitForFunction((mode) => {
+        const sel = document.querySelector('[aria-label="Mode"]')
+        return sel?.value === mode && [...sel.options].some((o) => o.value === 'edit') === (mode === 'edit')
+      }, mode, { timeout: 8000 })
+      await share('edit')
+      await modeIs('edit').catch(() => { throw new Error('an open document did not become editable when the role changed to edit') })
+      await share('comment')
+      await modeIs('suggest').catch(() => { throw new Error('an open document did not switch to Suggesting when the role changed to comment') })
+      await selectText(B, '', 'end')
+      await B.keyboard.type(' Still fine.')
+      await A.waitForFunction((live) => window.__all(live + ' ins.sug-ins').join('').includes('Still fine.'), live, { timeout: 8000 })
+      ok('comment role: a role changed while the document is open takes effect at once')
     }
 
     if (want('history')) {

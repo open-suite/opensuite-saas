@@ -10,8 +10,8 @@ import { DAY, startOfDay, dateKey, span } from './time.js'
 import { boot, docs, people, peopleById, meetings, user, upsertDoc } from './store.js'
 import { docPath, docKinds } from './docs.js'
 import { navigate } from './router.js'
-import { emails, jmap } from './mail.js'
-import { rooms, roomTitle, nameOf, openDirect } from './matrix.js'
+import { emails, jmap, own } from './mail.js'
+import { rooms, roomTitle, nameOf, directRoom } from './matrix.js'
 import { searchChatHistory } from './search-chat.js'
 import { addProvider, rank, excerpt } from './search.js'
 
@@ -29,7 +29,7 @@ addProvider({
     return rank(people.value.filter((p) => p.status === 'active'), q, (p) => [p.name, p.email]).map(({ item: p, score }) => {
       const write = '/mail?compose=1&to=' + encodeURIComponent(p.email)
       const chat = p.id !== me && p.mx && boot.value?.chat?.ready
-        ? () => openDirect(p.mx).then((id) => navigate(roomPath(id))).catch(() => navigate(write))
+        ? () => navigate(roomPath(directRoom(p.mx)))
         : null
       return {
         id: p.id, title: p.name, snippet: p.email, avatar: { name: p.name, id: p.id }, score,
@@ -46,7 +46,7 @@ addProvider({
 // --- documents and spreadsheets ---------------------------------------------------
 
 const docKind = (d) => docKinds[d.kind]?.name || 'Document'
-const docIcon = (d) => ({ sheet: Table2, slides: Presentation })[d.kind] || FileText
+export const docIcon = (d) => ({ sheet: Table2, slides: Presentation })[d.kind] || FileText
 
 function docSub(d) {
   const owner = d.owner === user.value?.id ? 'You' : peopleById.value[d.owner]?.name
@@ -125,7 +125,7 @@ addProvider({
     }
     return rank([...best.values()], q, (o) => [o.title, placeOf(o.inst), notesOf(o.inst), guestsOf(o.inst).map((g) => g.name + ' ' + g.email).join(' ')], (o) => -Math.abs(o.start - now)).map(({ item: o, score }) => ({
       id: o.id, title: o.title, sub: [span(o.start, o.end, o.allDay), placeOf(o.inst)].filter(Boolean).join(' · '),
-      when: o.start, href: '/calendar?day=' + dateKey(o.start), icon: CalendarDays, tone: 'meet', score,
+      when: o.start, href: '/calendar?day=' + dateKey(o.start) + '&event=' + encodeURIComponent(o.key), icon: CalendarDays, tone: 'meet', score,
     }))
   },
 })
@@ -160,6 +160,8 @@ function mailHit(e, q, snippet, marked) {
     id: e.threadId, title: e.subject || '(no subject)', sub: from,
     snippet: (from ? from + ' — ' : '') + (snippet || ''), marked,
     when: Date.parse(e.receivedAt) || 0, href: '/mail?open=' + encodeURIComponent(e.threadId), icon: MailIcon, tone: 'mail',
+    // Selected, the conversation is fetched, so Enter opens it whole.
+    warm: () => own.loadThread(e.threadId, true),
   }
 }
 
@@ -189,10 +191,12 @@ addProvider({
     }
     return out
   },
-  // The whole mailbox, searched where it lives.
+  // The whole mailbox, searched where it lives. The engine matches whole
+  // words; a trailing * makes the last one a prefix, as document search does,
+  // so a word is found while it is still being typed.
   async remote(q, { limit }) {
     if (!boot.value?.mail?.ready) return []
-    const filter = { text: q.text }
+    const filter = { text: /[\p{L}\p{N}]$/u.test(q.text) ? q.text + '*' : q.text }
     const [found, got, snips] = await jmap([
       ['Email/query', { filter, sort: [{ property: 'receivedAt', isAscending: false }], collapseThreads: true, limit }, 'q'],
       ['Email/get', { '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' }, properties: MAIL_FIELDS }, 'g'],

@@ -221,9 +221,26 @@ async function sibling(page, url, opened) {
     await A.click('.modal >> text=Everyone at')
     await A.click('.modal >> text=Done')
     await A.waitForTimeout(600)
+    // Every frame of the colleague's first open: the deck must arrive whole
+    // (never an earlier version first) and, unchanged, must not be sent back.
+    await B.addInitScript(() => {
+      const seen = (window.__opened = { states: [], counts: [] })
+      const tick = () => {
+        const st = document.querySelector('.save-state')?.textContent
+        if (st && seen.states[seen.states.length - 1] !== st) seen.states.push(st)
+        const n = document.querySelectorAll('.sl-thumb').length
+        if (seen.counts[seen.counts.length - 1] !== n) seen.counts.push(n)
+        if (performance.now() < 15000) requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
     await B.goto(url)
     await B.waitForFunction((t) => document.querySelector('.sl-canvas .sl-slide')?.textContent.includes(t), tag, { timeout: 8000 })
     if ((await B.inputValue('.doc-title')) !== 'Launch deck') throw new Error('title did not sync')
+    await B.waitForTimeout(1500)
+    const opened = await B.evaluate(() => window.__opened)
+    if (opened.states.includes('Saving…')) throw new Error('opening an unchanged deck sent it back: ' + opened.states.join(' > '))
+    if (opened.counts.filter((n) => n > 0).length > 1) throw new Error('the deck arrived in parts: ' + opened.counts.join(' > '))
     await A.waitForSelector('.doc-bar .presence .avatar', { timeout: 8000 })
     ok('deck: colleague sees the deck and shows up as present')
 
@@ -270,6 +287,19 @@ async function sibling(page, url, opened) {
     ok('deck: moves, theme and speaker notes sync')
     await shot(B, 'midnight-colleague')
 
+    // Escape leaves the speaker notes, and with a box selected (the toolbar
+    // then shows formatting, not Theme) the theme is in the Slide menu.
+    await A.keyboard.press('Escape')
+    if (await A.evaluate(() => document.activeElement.matches('.sl-notes textarea'))) throw new Error('Escape did not leave the speaker notes')
+    await A.evaluate((id) => window.__deck.select([id]), shape.id)
+    await A.click('.menubar .mb-btn:text-is("Slide")')
+    await A.hover('.menu .menu-item:has-text("Theme")')
+    await subMenuShown(A)
+    await A.click('.mb-sub .menu-item:has-text("Ember")')
+    await B.waitForFunction(() => window.__deck.themeId() === 'ember', null, { timeout: 8000 })
+    await A.evaluate(() => { window.__deck.setTheme('midnight'); window.__deck.select([]) })
+    ok('deck: Escape leaves the notes; Slide > Theme works with a box selected')
+
     // Reordering slides by dragging in the strip.
     const before = await deck(A, '(deck) => deck.order()')
     const t1 = await A.evaluate(() => { const r = document.querySelector('.sl-thumb:nth-of-type(1)').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
@@ -304,7 +334,9 @@ async function sibling(page, url, opened) {
     await A.waitForFunction(() => document.querySelector('.sl-show-count').textContent.trim().startsWith('1 /'), null, { timeout: 5000 })
     await A.keyboard.press('Escape')
     await A.waitForSelector('.sl-show', { state: 'detached' })
-    ok('deck: slide show runs, and the presenter view drives it from a second window')
+    await P.waitForFunction(() => document.querySelector('.sl-pr-label').textContent === 'The slide show has ended', null, { timeout: 5000 })
+    await shot(P, 'presenter-ended')
+    ok('deck: slide show runs, the presenter view drives it from a second window and learns when it ends')
 
     // --- out: PDF pages and PowerPoint, and back in ----------------------------
     const pages = await A.evaluate(() => {

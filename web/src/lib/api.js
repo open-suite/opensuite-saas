@@ -1,4 +1,4 @@
-import { boot, setBoot, confirmed } from './store.js'
+import { boot, setBoot, confirmed, signedOut } from './store.js'
 
 export class ApiError extends Error {
   constructor(status, message) {
@@ -37,7 +37,7 @@ export async function api(method, path, body, opts = {}) {
     }
   }
   if (res.status === 401 && boot.value?.user && !opts.quiet) {
-    setBoot({ ...boot.value, user: null })
+    setBoot(signedOut(boot.value, boot.value.user.email))
   }
   if (!res.ok) {
     let msg = 'Something went wrong.'
@@ -72,8 +72,13 @@ export function refreshBoot() {
         if (e.status === 0) confirmed.value = true // offline: keep working from the device
         return
       }
-      // Being signed out always wins; otherwise only an undisturbed snapshot.
-      if (!fresh.user || (writes.inflight === 0 && writes.at < started)) {
+      // Being signed out always wins (a session that was open has ended);
+      // otherwise only an undisturbed snapshot.
+      if (!fresh.user) {
+        setBoot(signedOut(fresh, boot.value?.user?.email || boot.value?.ended))
+        return
+      }
+      if (writes.inflight === 0 && writes.at < started) {
         setBoot(fresh)
         return
       }

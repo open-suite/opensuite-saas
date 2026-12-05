@@ -12,6 +12,8 @@
 .call-top { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 16px; flex: none; }
 .call-top .title { font-weight: 650; }
 .call-top .code { color: #93a4b6; font: 13px var(--mono); }
+.call-home { display: flex; align-items: center; gap: 12px; color: inherit; }
+.call-home:hover { text-decoration: none; }
 .stage { flex: 1; min-height: 0; padding: 0 14px; display: flex; gap: 12px; }
 .grid { flex: 1; min-width: 0; display: grid; gap: 10px; align-content: center; justify-content: center; grid-auto-rows: minmax(0, 1fr); }
 .strip { width: 220px; flex: none; display: flex; flex-direction: column; gap: 10px; overflow: auto; }
@@ -30,6 +32,9 @@
 .cbtn.on { background: #4d94f7; color: #06121f; }
 .cbtn.leave { width: 64px; border-radius: 24px; background: #d93b2b; color: #fff; }
 .cbtn.leave:hover { background: #c02e20; }
+.cbtn:disabled { opacity: 0.45; }
+/* In a call, toasts sit above the controls instead of over them. */
+.call:has(.call-bar) ~ .toasts { bottom: 92px; }
 .call-note { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); padding: 7px 14px; border-radius: 9px; background: #223041; font-size: 13px; font-weight: 600; z-index: 2; }
 
 .lobby { flex: 1; display: grid; grid-template-columns: minmax(0, 560px) minmax(260px, 340px); gap: 36px; align-items: center; justify-content: center; padding: 24px; overflow: auto; }

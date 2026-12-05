@@ -185,6 +185,7 @@ func (s *Server) createDoc(u *User, id, kind, title, folder string, snap []byte)
 	if err != nil {
 		return nil, 409, "That document already exists."
 	}
+	s.drive.changed(u.OrgID)
 	return &Doc{ID: id, Kind: kind, Title: title, Folder: folder, Access: "private", Owner: u.ID, Role: "owner", Created: t, Updated: t, Shares: []Share{}}, 0, ""
 }
 
@@ -253,7 +254,11 @@ func (s *Server) handleDocUpdate(w http.ResponseWriter, r *http.Request, u *User
 				tx.Commit()
 			}
 		}
+		if in.Access != nil || in.Shares != nil {
+			s.hub.rejoin(id, u.ID)
+		}
 	}
+	s.drive.changed(u.OrgID)
 	ok(w, map[string]bool{"ok": true})
 }
 
@@ -267,6 +272,7 @@ func (s *Server) handleDocDelete(w http.ResponseWriter, r *http.Request, u *User
 	s.w.Exec(`DELETE FROM doc_updates WHERE doc_id = ?`, id)
 	s.w.Exec(`DELETE FROM doc_versions WHERE doc_id = ?`, id)
 	s.w.Exec(`DELETE FROM doc_editors WHERE doc_id = ?`, id)
+	s.drive.changed(u.OrgID)
 	ok(w, map[string]bool{"ok": true})
 }
 
@@ -374,6 +380,30 @@ func (h *Hub) evict(ids []string) {
 	}
 }
 
+// rejoin disconnects everyone but its owner from a document whose sharing has
+// just changed. A connection's right to write is fixed when it opens, so each
+// editor reconnects (resuming from its sequence number) and is told its new
+// role in the hello.
+func (h *Hub) rejoin(id, by string) {
+	h.mu.Lock()
+	rm := h.rooms[id]
+	h.mu.Unlock()
+	if rm == nil {
+		return
+	}
+	rm.mu.Lock()
+	var conns []*websocket.Conn
+	for p := range rm.peers {
+		if p.user != by {
+			conns = append(conns, p.conn)
+		}
+	}
+	rm.mu.Unlock()
+	for _, c := range conns {
+		go c.Close(websocket.StatusServiceRestart, "access changed") // the handshake waits on the peer
+	}
+}
+
 // notify sends a server-originated message to everyone in a room, if open.
 func (h *Hub) notify(id string, msg []byte) {
 	h.mu.Lock()
@@ -473,6 +503,7 @@ func (s *Server) handleDocSync(w http.ResponseWriter, r *http.Request, u *User) 
 			hello = append(hello, 0)
 		}
 		hello = append(hello, textFresh) // 0: the search index wants this document's text
+		hello = append(hello, role[0])   // o(wner), e(dit), c(omment), v(iew): the app's mode follows it
 		if !write(hello) {
 			return
 		}

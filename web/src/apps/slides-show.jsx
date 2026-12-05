@@ -92,6 +92,7 @@ export function Show({ deck, start, onExit }) {
       removeEventListener('keydown', key, true)
       document.removeEventListener('fullscreenchange', mark)
       document.removeEventListener('fullscreenchange', full)
+      c?.postMessage({ t: 'end' })
       c?.close()
       if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
     }
@@ -160,6 +161,8 @@ export function Presenter({ deck, title }) {
   const [timer, setTimer] = useState({ base: 0, since: Date.now() }) // since = null while paused
   const [, beat] = useState(0)
   const [zoom, setZoom] = useState(1)
+  const [ended, setEnded] = useState(false)
+  const showStart = useRef(null)
   const chan = useRef(null)
   const left = useRef()
   const [wide, setWide] = useState(0)
@@ -181,9 +184,20 @@ export function Presenter({ deck, title }) {
     const c = (chan.current = showChannel(deck.id))
     if (c) {
       c.onmessage = (e) => {
+        // The slide show was left in the other window: stop the clock and say so.
+        if (e.data.t === 'end') {
+          setEnded(true)
+          setTimer((t) => (t.since == null ? t : { base: t.base + Date.now() - t.since, since: null }))
+          return
+        }
         if (e.data.t !== 'at') return
         setCur(e.data.id)
-        if (e.data.started) setTimer((t) => (t.synced ? t : { base: 0, since: e.data.started, synced: true }))
+        // A show that started anew (or the first word from one) sets the clock.
+        if (e.data.started && e.data.started !== showStart.current) {
+          showStart.current = e.data.started
+          setEnded(false)
+          setTimer({ base: 0, since: e.data.started })
+        }
       }
       c.postMessage({ t: 'hello' })
     }
@@ -222,15 +236,15 @@ export function Presenter({ deck, title }) {
   return (
     <div class="sl-presenter">
       <div class="sl-pr-main" ref={left}>
-        <div class="sl-pr-label">Slide {index + 1} of {order.length}</div>
+        <div class="sl-pr-label">{ended ? 'The slide show has ended' : `Slide ${index + 1} of ${order.length}`}</div>
         {wide > 0 && <Scaled deck={deck} id={id} width={Math.min(wide, ((innerHeight - 170) * W) / H)} />}
         <div class="sl-pr-bar">
           <Button icon={ChevronLeft} disabled={index <= 0} onClick={() => show(index - 1)}>Previous</Button>
           <Button kind="primary" disabled={index >= order.length - 1} onClick={() => show(index + 1)}>Next<ChevronRight size={16} /></Button>
           <span class="grow" />
           <span class="sl-pr-time" aria-label="Time presenting">{elapsed(ms)}</span>
-          <IconButton icon={running ? Pause : Play} label={running ? 'Pause timer' : 'Resume timer'} onClick={() => setTimer(running ? { base: ms, since: null, synced: true } : { base: ms, since: Date.now(), synced: true })} />
-          <IconButton icon={RotateCcw} label="Reset timer" onClick={() => setTimer({ base: 0, since: running ? Date.now() : null, synced: true })} />
+          <IconButton icon={running ? Pause : Play} label={running ? 'Pause timer' : 'Resume timer'} onClick={() => setTimer(running ? { base: ms, since: null } : { base: ms, since: Date.now() })} />
+          <IconButton icon={RotateCcw} label="Reset timer" onClick={() => setTimer({ base: 0, since: running ? Date.now() : null })} />
           <span class="sl-pr-clock">{clockFmt.format(new Date())}</span>
           <Button onClick={end}>End</Button>
         </div>

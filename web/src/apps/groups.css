@@ -18,7 +18,5 @@
 .folder.gr-sub { padding-left: 28px; height: 30px; }
 .gr-activity { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: -6px 0 14px; color: var(--muted); font-size: 12.5px; }
 .gr-activity span { display: inline-flex; align-items: center; gap: 5px; }
-.gr-narrow { display: none; padding: 10px 10px 0; }
 @media (max-width: 1000px) { .mail-side .gr-side, .gr-box .icon-btn { display: none; } .folder.gr-sub { padding-left: 10px; } }
-@media (max-width: 760px) { .gr-narrow { display: block; } }
 .gr-from { border: 0; background: transparent; font: inherit; color: inherit; padding: 0; flex: 1; min-width: 0; outline: none; }

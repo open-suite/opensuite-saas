@@ -36,6 +36,7 @@ export async function wipeDevice() {
     await run('readwrite', (s) => s.clear())
     const dbs = (await indexedDB.databases?.()) || []
     for (const d of dbs) if (d.name?.startsWith('os-doc-')) indexedDB.deleteDatabase(d.name)
+    await globalThis.caches?.delete('os-chat-media') // chat pictures (lib/matrix.js)
   } catch {}
   try {
     for (const k of Object.keys(localStorage)) if (k.startsWith('os:')) localStorage.removeItem(k)

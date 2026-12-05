@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import * as Y from 'yjs'
+import JSZip from 'jszip'
 import { initSync, Model } from '@ironcalc/wasm-xlsx'
 import { getSchema } from '@tiptap/core'
 import { prosemirrorJSONToYXmlFragment } from '@tiptap/y-tiptap'
@@ -230,6 +231,12 @@ const fromX = await ok('sheet.fromXlsx', { xlsx, name: 'Copy' })
 assert.match(fromX.text, /Apples 10/)
 assert.doesNotMatch(fromX.text, /_charts_/)
 assert.deepEqual((await ok('sheet.read', { state: { base: fromX.snapshot, updates: [] } })).sheets.map((x) => x.name), ['Sheet1', 'Budget'])
+// The styles part is optional; a file without one still imports.
+const bare = await JSZip.loadAsync(Buffer.from(xlsx, 'base64'))
+bare.remove('xl/styles.xml')
+const fromBare = await ok('sheet.fromXlsx', { xlsx: b64(await bare.generateAsync({ type: 'uint8array' })), name: 'Bare' })
+assert.match(fromBare.text, /Apples 10/)
+await fails('sheet.fromXlsx', { xlsx: b64(new Uint8Array([1, 2, 3])), name: 'Junk' }, /couldn't be opened/)
 const fromC = await ok('sheet.fromCsv', { csv: 'a;b\n1;2', name: 'Semi' })
 assert.deepEqual((await ok('sheet.read', { state: { base: fromC.snapshot, updates: [] } })).values, [['a', 'b'], ['1', '2']])
 

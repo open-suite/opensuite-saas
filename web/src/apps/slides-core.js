@@ -43,9 +43,23 @@ function rehearse() {
   tmp.destroy()
 }
 
+// The pictures of recent decks, fetched and decoded ahead so they are in the
+// first frame of an open instead of arriving after it. Held here so the
+// browser keeps them decoded.
+const pictures = new Map() // src -> Image
+function keepPicture(src) {
+  if (!src || pictures.has(src)) return
+  const img = new Image()
+  img.fetchPriority = 'low'
+  img.src = src
+  img.decode().catch(() => pictures.delete(src))
+  pictures.set(src, img)
+  if (pictures.size > 48) pictures.delete(pictures.keys().next().value)
+}
+
 // prewarm runs while the browser is idle: recent decks are read from the
 // device into memory, and ones this device has never held are fetched, so the
-// first open here is as fast as any other.
+// first open here is as fast as any other. Their pictures are fetched too.
 export async function prewarm() {
   rehearse()
   let stored
@@ -62,11 +76,15 @@ export async function prewarm() {
     try {
       await store.whenSynced
       if (!stored.has(name)) {
+        // One update, so it is stored as one: a deck opened meanwhile reads
+        // this store too, and must not find the snapshot without its log
+        // (an earlier version of the deck).
         const state = await fetchState(d.id)
-        if (state.base.length) Y.applyUpdate(tmp, state.base)
-        for (const u of state.updates) Y.applyUpdate(tmp, u)
+        const all = [state.base, ...state.updates].filter((u) => u.length)
+        if (all.length) Y.applyUpdate(tmp, Y.mergeUpdates(all))
       }
       if (!warm.has(d.id)) keepWarm(d.id, Y.encodeStateAsUpdate(tmp))
+      tmp.getMap('slides').forEach((s) => s.get('els')?.forEach((e) => e.get('type') === 'image' && keepPicture(e.get('src'))))
     } catch {}
     await store.destroy()
     tmp.destroy()
@@ -155,7 +173,7 @@ export class Deck {
     this.color = colorFor(me.id)
     this.awareness.setLocalStateField('user', { name: me.name, color: this.color, id: me.id })
 
-    this.state = { online: false, canEdit: true }
+    this.state = { offline: false, canEdit: true }
     this.cur = null // slide on the stage
     this.picked = new Set() // slides selected in the strip
     this.sel = new Set() // elements selected on the stage
@@ -254,14 +272,17 @@ export class Deck {
         if (!canEdit) this.stopEdit()
         this.changed()
       },
+      // The first replay is held and applied in one go when it ends: drawn
+      // part by part, the deck showed its old snapshot (an earlier version)
+      // before the edits since.
       base: (seq, bytes) => {
         if (!bytes.length) return
-        Y.applyUpdate(ydoc, bytes, REMOTE)
         if (first) history.push(bytes)
+        else Y.applyUpdate(ydoc, bytes, REMOTE)
       },
       update: (seq, bytes) => {
-        Y.applyUpdate(ydoc, bytes, REMOTE)
         if (first) history.push(bytes)
+        else Y.applyUpdate(ydoc, bytes, REMOTE)
       },
       ack: () => this.changed(),
       synced: async (seq) => {
@@ -270,15 +291,20 @@ export class Deck {
         first = false
         const got = history
         history = []
+        if (got.length) ydoc.transact(() => got.forEach((u) => Y.applyUpdate(ydoc, u)), REMOTE)
         // Send whatever this device has that the server lacks: edits made
-        // offline in an earlier session.
+        // offline in an earlier session. The update always carries the
+        // whole delete set, so it is sent only if it changes the server's copy.
         await this.local.whenSynced
         if (this.closed) return
         const server = new Y.Doc()
         for (const u of got) Y.applyUpdate(server, u)
         const missing = Y.encodeStateAsUpdate(ydoc, Y.encodeStateVector(server))
+        const had = Y.snapshot(server)
+        Y.applyUpdate(server, missing)
+        const lacks = !Y.equalSnapshots(had, Y.snapshot(server))
         server.destroy()
-        if (missing.length > 2) this.sock.sendUpdate(missing)
+        if (lacks) this.sock.sendUpdate(missing)
         // A long log is folded into one snapshot so the next open is quick.
         else if (got.length > 60) this.sock.sendSnapshot(seq, Y.encodeStateAsUpdate(ydoc))
         if (this.slides.size === 0 && this.state.canEdit) this.seed()
@@ -299,8 +325,8 @@ export class Deck {
         const d = findDoc(id)
         if (d && d.title !== title) upsertDoc({ ...d, title })
       },
-      status: (online) => {
-        this.state.online = online
+      offline: (off) => {
+        this.state.offline = off
         this.changed()
       },
     }, 0, whenCreated(id))

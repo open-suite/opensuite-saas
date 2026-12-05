@@ -1,13 +1,14 @@
 import './lib/px.js'
 import { render } from 'preact'
-import { useEffect } from 'preact/hooks'
+import { useEffect, useRef } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { Home as HomeIcon, Mail as MailIcon, MessageSquare, Video, FolderOpen, Settings, LogOut, User, CalendarDays, Users } from 'lucide-preact'
 import './style.css'
-import { boot, user, isAdmin, unread, confirmed, warmPhotos } from './lib/store.js'
+import { boot, user, isAdmin, unread, confirmed, warmPhotos, clearErrors } from './lib/store.js'
 import { path, parts, navigate } from './lib/router.js'
 import { refreshBoot } from './lib/api.js'
-import { signOut } from './lib/session.js'
+import { signOut, sessionEnded } from './lib/session.js'
+import { loadAdmin } from './lib/admin.js'
 import { cx, idle } from './lib/util.js'
 import { startChat } from './lib/matrix.js'
 import { startMail } from './lib/mail.js'
@@ -21,10 +22,9 @@ import { Drive, FilePicker, AttachmentPreview } from './apps/files.jsx'
 import { warmPdf } from './lib/pdf.js'
 import { PublicLink } from './apps/public.jsx'
 import { startFiles } from './lib/files.js'
-import { Mail } from './apps/mail.jsx'
-import { Chat } from './apps/chat.jsx'
+import { Mail, prewarm as prewarmMail } from './apps/mail.jsx'
+import { Chat, lastChat } from './apps/chat.jsx'
 import { MeetHome } from './apps/meet.jsx'
-import { Admin } from './apps/admin.jsx'
 import { Account, Connect, loadConnect } from './apps/account.jsx'
 import { SearchPalette, SearchPage, SearchButton } from './apps/search.jsx'
 
@@ -37,15 +37,24 @@ const heavy = {
   room: () => import('./apps/room.jsx'),
   calendar: () => import('./apps/calendar.jsx'),
   contacts: () => import('./apps/contacts.jsx'),
+  // Only administrators open the console; its code is no part of the first
+  // download, and only theirs fetches it ahead.
+  admin: () => import('./apps/admin.jsx'),
 }
 const loaded = signal({})
+const loading = new Set()
+// load fetches a heavy chunk once. Opening one by its address asks for it
+// before the idle-time load of all of them; without the guard both calls
+// went through, and the chunk's prewarm ran twice at once, each fetching
+// and building the same documents.
 function load(name) {
-  if (loaded.value[name]) return
+  if (loading.has(name)) return
+  loading.add(name)
   heavy[name]().then((m) => {
     loaded.value = { ...loaded.value, [name]: m.default }
     // Editors read their most recent documents into memory while idle.
     idle(() => m.prewarm?.())
-  })
+  }, () => loading.delete(name)) // asked for again on the next visit
 }
 
 function Heavy({ name, ...props }) {
@@ -75,7 +84,7 @@ function Rail({ section }) {
       {link('/', 'home', HomeIcon, 'Home')}
       {link('/mail', 'mail', MailIcon, 'Mail', unread.value.mail)}
       {link('/calendar', 'calendar', CalendarDays, 'Calendar')}
-      {link('/chat', 'chat', MessageSquare, 'Chat', unread.value.chat)}
+      {link(section !== 'chat' && lastChat.value ? '/chat/' + encodeURIComponent(lastChat.value) : '/chat', 'chat', MessageSquare, 'Chat', unread.value.chat)}
       {link('/meet', 'meet', Video, 'Meet')}
       {link('/files', 'docs', FolderOpen, 'Files')}
       <span class="rail-wide">{link('/contacts', 'contacts', Users, 'Contacts')}</span>
@@ -101,17 +110,29 @@ function App() {
   const b = boot.value
   const u = user.value
 
+  // The server ended this session (the sign-in screen is showing): stop the
+  // live connections and clear the device.
+  const was = useRef(u?.id)
+  useEffect(() => {
+    if (was.current && !u) sessionEnded()
+    was.current = u?.id
+  }, [u?.id])
+
   useEffect(() => {
     if (!u) return
     startChat()
-    startMail()
+    startMail().then(() => idle(prewarmMail))
     startFiles()
     startCalendar()
     startContacts()
     idle(() => {
-      Object.keys(heavy).forEach(load)
+      Object.keys(heavy).forEach((name) => (name !== 'admin' || isAdmin.value) && load(name))
       loadConnect()
       warmPdf()
+      if (isAdmin.value) {
+        loadAdmin()
+        loadConnect().then((m) => m?.loadImports())
+      }
     })
   }, [u?.id, b?.chat?.ready, b?.mail?.ready])
   useEffect(() => { if (u) idle(warmPhotos) }, [u?.id, b?.people])
@@ -127,8 +148,9 @@ function App() {
 
   if (!u) {
     // Nothing known yet about this visitor: wait for the server rather than
-    // flash a sign-in form at someone who is signed in.
-    if (!confirmed.value) return <div class="page" />
+    // flash a sign-in form at someone who is signed in. A device that
+    // signed out remembers that, and shows the form at once.
+    if (!confirmed.value && !b) return <div class="page" />
     return <>{p[0] === 'signup' ? <Signup /> : <Login />}<Toasts /></>
   }
   if (u.mustChange) return <><SetPassword /><Toasts /></>
@@ -150,7 +172,7 @@ function App() {
     case 'd': view = <Heavy name="editor" id={p[1]} key={p[1]} />; break
     case 's': view = <Heavy name="sheet" id={p[1]} key={p[1]} />; break
     case 'p': view = <Heavy name="slides" id={p[1]} key={p[1]} />; break
-    case 'admin': view = isAdmin.value ? <Admin /> : <Home />; break
+    case 'admin': view = isAdmin.value ? <Heavy name="admin" /> : <Home />; break
     case 'account': view = <Account />; break
     case 'search': view = <SearchPage />; break
     default: view = <Home />
@@ -161,17 +183,19 @@ function App() {
       <main class="main">
         {!online.value && <div class="offline-bar">You're offline. Open Suite keeps working and will sync when you're back.</div>}
         {view}
+        <Reminders />
       </main>
       <FilePicker />
       <AttachmentPreview />
       <SearchPalette />
-      <Reminders />
       <Toasts />
     </div>
   )
 }
 
 render(<App />, document.getElementById('app'))
+// An error message belongs to the view it was raised in.
+path.subscribe(clearErrors)
 // Time from navigation start to a usable screen, for the performance checks.
 requestAnimationFrame(() => performance.mark('os:painted'))
 

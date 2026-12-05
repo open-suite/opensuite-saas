@@ -214,11 +214,14 @@ func groupCallOK(role, userID, name string, args map[string]json.RawMessage) boo
 	if json.Unmarshal(args["update"], &updates) != nil {
 		return false
 	}
+	// A viewer marks mail read, never unread: the group's read state is
+	// shared, and only those who answer its mail may raise it again.
 	for _, patch := range updates {
-		for k := range patch {
-			if k != "keywords/$seen" && k != "keywords/"+readMark(userID) {
-				return false
+		for k, v := range patch {
+			if k == "keywords/$seen" && string(v) == "true" || k == "keywords/"+readMark(userID) {
+				continue
 			}
+			return false
 		}
 	}
 	return true

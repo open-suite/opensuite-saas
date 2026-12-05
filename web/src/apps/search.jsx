@@ -3,8 +3,8 @@
 // Results come from the sources registered in lib/search.js.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
-import { Search as SearchIcon, Clock, X, ArrowRight, FileText, Table2 } from 'lucide-preact'
-import '../lib/search-sources.js'
+import { Search as SearchIcon, Clock, X, ArrowRight } from 'lucide-preact'
+import { docIcon } from '../lib/search-sources.js'
 import './search.css'
 import { providers, Session, parse, pieces } from '../lib/search.js'
 import { docs, user } from '../lib/store.js'
@@ -15,6 +15,7 @@ import { Avatar, Empty } from '../ui.jsx'
 
 const END = '*end' // the row after every group ("See all results")
 const NOQ = parse('')
+const HINT = 'Find people, contacts, documents, presentations, spreadsheets, files, events, mail, chat messages and meetings.'
 
 // Recent searches stay on this device and belong to whoever made them.
 const RECENT = 'os:search:recent'
@@ -33,9 +34,13 @@ function saveRecent(list) {
     localStorage.setItem(RECENT, JSON.stringify(recentStore.value))
   } catch {}
 }
+// remember keeps a search once the hit it opened is on screen: the write to
+// localStorage took 10 to 20 ms of the Enter that opens a person's
+// conversation, and is no part of showing it.
 function remember(text) {
   text = text.trim()
-  if (text.length >= 2) saveRecent([text, ...recent.value.filter((r) => r.toLowerCase() !== text.toLowerCase())].slice(0, 8))
+  if (text.length < 2) return
+  requestAnimationFrame(() => setTimeout(() => saveRecent([text, ...recent.value.filter((r) => r.toLowerCase() !== text.toLowerCase())].slice(0, 8))))
 }
 const forget = (text) => saveRecent(recent.value.filter((r) => r !== text))
 
@@ -94,6 +99,10 @@ function useList(groups, text, session, last) {
   for (const g of groups) for (const hit of g.hits) rows.push({ key: g.id + ':' + hit.id, group: g.id, icon: g.icon, hit, n: rows.length })
   if (last) rows.push({ key: END, group: END, hit: last, n: rows.length })
   const active = (sel.text === text && rows.find((r) => r.key === sel.key)) || rows[0]
+  // A selected hit may fetch what opening it needs (a mail conversation).
+  useEffect(() => {
+    active?.hit.warm?.()
+  }, [active?.key])
 
   const choose = (row) => {
     setSel({ text, key: row.key })
@@ -140,7 +149,7 @@ function idleGroups(setText) {
   if (latest.length) {
     groups.push({
       id: 'latest', label: 'Recently edited',
-      hits: latest.map((d) => ({ id: d.id, title: d.title || 'Untitled', href: docPath(d), icon: d.kind === 'sheet' ? Table2 : FileText, tone: d.kind, when: d.updated * 1000 })),
+      hits: latest.map((d) => ({ id: d.id, title: d.title || 'Untitled', href: docPath(d), icon: docIcon(d), tone: d.kind, when: d.updated * 1000 })),
     })
   }
   return groups
@@ -169,8 +178,11 @@ function closeSearch(restore) {
 const typing = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))
 
 addEventListener('keydown', (e) => {
+  // A key the screen has already used (the document editor's Cmd+K link) is
+  // not also a search.
+  if (e.defaultPrevented) return
   const k = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k'
-  const slash = e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.defaultPrevented && !typing(e.target)
+  const slash = e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !typing(e.target)
   if (!k && !slash) return
   if (!document.querySelector('.rail')) return // signed out, or in a call
   e.preventDefault()
@@ -244,7 +256,7 @@ function Palette() {
         <div class="search-list" id="search-results" role="listbox" data-q={v.text} data-busy={v.busy ? '1' : undefined} ref={list.listRef} onPointerLeave={() => palette.anchor(list.active && list.active.key !== list.rows[0]?.key ? list.active.group : null)}>
           <Groups groups={groups} list={list} q={searching ? v.q : NOQ} onPick={pick} />
           {searching && !found && !v.busy && <div class="search-none">Nothing found for “{text.trim()}”.</div>}
-          {!searching && !found && <div class="search-none">Find people, documents, spreadsheets, mail, chat messages and meetings.</div>}
+          {!searching && !found && <div class="search-none">{HINT}</div>}
           {all && (
             <div class={cx('sr-row sr-all', list.active?.key === END && 'on')} id={'sr-' + (list.rows.length - 1)} role="option" aria-selected={list.active?.key === END} onPointerMove={() => list.point(list.rows[list.rows.length - 1])}>
               <a class="sr-main" href={all.href} tabIndex={-1} onClick={(e) => pick(all, e)}>
@@ -360,7 +372,7 @@ export function SearchPage() {
                   </div>
                 ))}
               </section>
-              : <Empty icon={SearchIcon} title="Search Open Suite" text="Find people, documents, spreadsheets, mail, chat messages and meetings." />
+              : <Empty icon={SearchIcon} title="Search Open Suite" text={HINT} />
           )}
         </div>
       </div>

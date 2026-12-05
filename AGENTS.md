@@ -58,7 +58,15 @@ sheet or tab while offline or reconnecting loses nothing; panels register
 half-typed text in `Sheet.beforeClose`.
 
 Sync message 10 is plain text from a client with edit rights, for the search
-index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
+index. The hello message is `peer, may write, index fresh, role` (role is
+one letter: o, e, c, v). A connection's right to write is fixed when it
+opens, so changing a document's sharing closes everyone else's connection
+(`Hub.rejoin`); they reconnect and the editor follows the new role. 11 to 15
+are free.
+
+The editors say "Offline" only when `DocSocket` has had no connection for
+4 s or the browser reports no network (`offline` handler); connecting and a
+quick reconnect are not offline.
 
 ## File names and the PDF viewer (added 2026-12-04)
 
@@ -86,6 +94,11 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
   behind the mail copy's large writes); the device write waits for idle;
   `keepPdf` puts the top-of-inbox PDFs on the device and draws the newest two
   ahead; the viewer draws neighbouring pages only after page 1's frame.
+  A PDF uploaded from this device is parsed and drawn from its own bytes
+  while it uploads (`holdPdf`, under a `local:` key renamed to the file's
+  key when the server answers), so it opens at once the moment it lands. A
+  page still being drawn ahead is in `ahead` as a promise; an opening waits
+  for it instead of drawing the same page beside it.
 - **Mail attachments** (2026-12-05) are cards (`apps/attachments.jsx`, the
   only attachment code in `mail.jsx` is one `<Attachments>` line): fixed
   width, fixed-height thumbnail (picture, PDF page 1 via `pdfThumb`, else the
@@ -138,6 +151,29 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
 - Locally: `node tests/fake-relay.cjs` and `OS_MAIL_RELAY=127.0.0.1:2525:relay:relay`
   for `dev/run.sh`; it refuses `reject@…` (550) and defers `later@…` (451).
 
+## Mail drafts and folder actions (added 2026-12-05)
+
+- Compose keeps its message in the Drafts folder of the mailbox it is sent
+  from (`box.saveDraft`): 2 s after a change, at once on close, and when
+  another message or another screen takes its place. A message cannot be
+  edited, so each save is a new one that replaces the last; `send` replaces
+  the draft in its own request. Nothing is kept only on the device. A save
+  shows in Drafts at once under a local id (`showLocal`/`settle`, shared
+  with `send`); opening that row before the server answers continues the
+  save (`box.pending`). Forward carries the files of the whole
+  conversation, each once.
+- A group's mailbox starts only once `/api/boot` has confirmed the person
+  is still in the group (`box.start` reads `myGroups`): a reload from the
+  service worker's shell paints from the device's old boot object.
+- `prewarm` in `apps/mail.jsx` draws the mail screen off the page at idle;
+  the first Enter on a mail search result was 100 to 500 ms without it.
+- Archive, Delete and Move act on the messages of the conversation that are
+  in the folder on screen (`here` in `apps/mail.jsx`), so a reply stays in
+  Sent; in a search or Starred, on all but those in Sent and Drafts.
+  `moveTo` returns an undo.
+- Search text goes through `textFilter`: the engine reads a lone "-" as an
+  operator and then finds nothing.
+
 ## The parts added on 2026-11-22
 
 - **Search** (`server/search.go`, `lib/search.js`, `lib/search-sources.js`).
@@ -147,7 +183,9 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
   write to them elsewhere. User input reaches FTS5 only through `ftsQuery`.
   A new source is one `addProvider` call; `local` must be synchronous and
   read memory only, anything async goes in `remote`. Rows never reorder and
-  late results never push the selected row.
+  late results never push the selected row. While the text only grows, a
+  server's earlier hits stay listed ("loose") until it answers the new
+  text, since they may match on words they do not show (`Session.still`).
 - **Files** (`server/files.go`, `lib/files.js`, `apps/files.jsx`). Uploaded
   content is untrusted and only ever served through `serveFile`: text of
   every kind as `text/plain`, unknown types as attachments, `nosniff`, and
@@ -157,6 +195,16 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
   guard on every move path. A document is filed by `docs.folder_id`. A new
   kind of document is one line each in `docKinds` (server and `lib/docs.js`)
   and `kindIcons`. Backups must include `<data>/files`.
+  Content URLs carry the file's version (`contentUrl(file)`, `?v=updated`)
+  and are then served cacheable, so what `warmFile`/`warmList` fetch ahead
+  (pictures decoded, PDFs drawn; the folder on screen at idle, a row on
+  hover) is what the preview shows. `GET /api/files/events` tells an open
+  Files screen that its organisation's drive changed (`s.drive.changed` on
+  every node and document write); it then lists again. "Open as …" and the
+  Word/OpenDocument preview share one fetch-and-convert (`prepare`); it is
+  run on hover and, for the first two such files in a folder, at idle, so
+  the preview has its text in the first frame (conversions are rate
+  limited to 30 a minute per person, so do not warm more).
 - **Calendar and contacts** (`server/calendar.go`, `lib/calendar.js`,
   `lib/contacts.js`). They live in the mail engine and go through
   `/api/mail/jmap` with the same account pinning. `Principal/*` stays
@@ -187,7 +235,10 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
   server by swapping the log. `Hub.room` and `Hub.release` must be paired.
 - **Charts** (`apps/sheet-charts.js`) are rows in a hidden sheet of the
   workbook, so they sync, version and undo like cells. Anything that walks
-  worksheets must skip the hidden ones.
+  worksheets must skip the hidden ones. The engine selects every sheet that
+  is added (a colleague's diff and Undo included) and its copy and paste act
+  on the selected sheet, so `Sheet.keepSheet` puts the open sheet back after
+  every change.
 
 - **Call backgrounds** (`lib/backdrop.js`, `lib/matte.js`,
   `apps/backdrop.jsx`, added 2026-11-23). Blur and replacement run in the
@@ -291,8 +342,9 @@ index. The hello message is `peer, may write, index fresh`. 11 to 15 are free.
 - **One proxy rule.** Every mail endpoint (`/api/mail/jmap`, blob, upload,
   `files/from-mail`, `files/{id}/to-mail`, and every `/api/v1/mail/*`
   operation through `mailCall`) resolves `?group=` with `mailAccount` and
-  pins calls to that account. `groupCallOK` decides by role: viewers read
-  and set only `$seen` and their own read mark; nobody changes a group's
+  pins calls to that account. `groupCallOK` decides by role: viewers read,
+  mark read (never unread: the read state is shared) and set their own read
+  mark; nobody changes a group's
   folders, identity, filters or calendars, or imports into it. A group's
   standard folders are all made at creation, so nothing needs to create one.
   `shareWith` is refused from browsers for folders too (`groupwareCallOK`).
