@@ -173,11 +173,12 @@ function TimeGrid({ days, occs }) {
     const t = setInterval(() => setNow(Date.now()), 60000)
     return () => clearInterval(t)
   }, [])
-  // Open on the working day rather than at midnight.
+  // Open on the working day rather than at midnight, with the first hour's
+  // label whole (labels are centred on their line).
   useLayoutEffect(() => {
     const today = days.find((d) => sameDay(d, Date.now()))
     const hour = today ? Math.max(0, new Date().getHours() - 2) : 7
-    scroll.current.scrollTop = Math.min(hour, 7.5) * HOUR
+    scroll.current.scrollTop = Math.max(0, Math.min(hour, 7.5) * HOUR - 10)
   }, [])
 
   const bars = lanes(occs.filter(spansDays), days)
