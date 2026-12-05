@@ -9,7 +9,7 @@ import {
   rooms, chatReady, roomTitle, directPeer, nameOf, sendText, sendFile, markRead, sendTyping, loadOlder,
   createRoom, inviteTo, leaveRoom, mediaUrl, shown, isDraft, directRoom, draftRoom,
 } from '../lib/matrix.js'
-import { layout, listNames, meetCodeIn, shotBox, MEET_NOTE } from '../lib/chat-view.js'
+import { layout, listNames, meetCodeIn, shotBox, keepsEnd, MEET_NOTE } from '../lib/chat-view.js'
 import { newMeeting, meetLink } from '../lib/docs.js'
 import { cx, clock, dayLabel, bytes, when, saveUrl } from '../lib/util.js'
 import { Avatar, Button, Empty, Field, IconButton, Menu, Modal } from '../ui.jsx'
@@ -79,6 +79,7 @@ function Timeline({ room }) {
 
   useLayoutEffect(() => {
     const el = ref.current
+    stick.current = keepsEnd(stick.current, room.timeline[room.timeline.length - 1], boot.value.chat.userId)
     if (stick.current) el.scrollTop = el.scrollHeight
   }, [room.timeline.length, room.id])
 

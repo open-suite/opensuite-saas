@@ -46,3 +46,19 @@ export function shotBox(w, h) {
   if (!(w > 0 && h > 0)) return null
   return { width: Math.round(Math.min(420, w, (320 * w) / h)), aspectRatio: `${w} / ${h}` }
 }
+
+// fileMessage is what a picked file becomes: the echo shown at once (drawn
+// from the device, at its final size when it is a picture) and the content
+// sent once it is uploaded. dims is the picture's { w, h } as read from the
+// file, or null when the browser cannot show it, which makes it a file.
+export function fileMessage(file, local, dims) {
+  const info = { mimetype: file.type, size: file.size, ...dims }
+  return {
+    echo: { kind: dims ? 'image' : 'file', body: file.name, size: file.size, local, ...dims },
+    content: (url) => ({ msgtype: dims ? 'm.image' : 'm.file', body: file.name, url, info }),
+  }
+}
+
+// keepsEnd says whether the timeline shows its end after a message is added:
+// when the reader was already there, and always when they sent it.
+export const keepsEnd = (atEnd, last, me) => atEnd || (!!last?.pending && last.sender === me)
