@@ -131,10 +131,16 @@ export function pdfBytes(key, url, priority = 'high') {
 }
 
 // prefetchPdf fetches a PDF that is likely to be opened next and has the
-// viewer parse it and draw its first page ahead of the click.
-export function prefetchPdf(key, url, size = 0) {
+// viewer parse it and draw its first page ahead of the click. One that may
+// be opened (a file in the folder on screen) is fetched at low priority, and
+// with draw false only fetched.
+export function prefetchPdf(key, url, size = 0, { draw = true, priority = 'high' } = {}) {
   if (size > PREFETCH_MAX) return
-  Promise.all([pdfBytes(key, url), loadViewer()]).then(([bytes, m]) => m.preopen(key, bytes), () => {})
+  const bytes = pdfBytes(key, url, priority)
+  // A background one is drawn when the browser is idle, never in the way of a click.
+  const now = (f) => (priority === 'low' ? idle(f) : f())
+  if (draw) Promise.all([bytes, loadViewer()]).then(([b, m]) => now(() => m.preopen(key, b)), () => {})
+  else bytes.catch(() => {})
 }
 
 // keepPdf puts a PDF on the device in the background, for the conversations
