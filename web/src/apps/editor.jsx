@@ -22,7 +22,7 @@ import { user, docs, upsertDoc, toast, confirmed } from '../lib/store.js'
 import { navigate } from '../lib/router.js'
 import { api, post, refreshBoot } from '../lib/api.js'
 import { DocSocket, fetchState } from '../lib/sync.js'
-import { findDoc, renameDoc, trashDoc, convert, whenCreated } from '../lib/docs.js'
+import { findDoc, renameDoc, trashDoc, convert, whenCreated, isFresh } from '../lib/docs.js'
 import { colorFor, cx, debounce, download as saveFile, pickFile, newId } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu, Modal, Popover, Swatches, inkColors, markColors, keepFocus } from '../ui.jsx'
 import { MenuBar } from '../menubar.jsx'
@@ -183,7 +183,9 @@ function openDocument(id, element, me, role, onChange) {
   // mode: 'edit' changes the text, 'suggest' proposes changes, 'view' reads
   // the document as it would be with every suggestion accepted. Someone who
   // may only comment can suggest but never edit directly.
-  const state = { online: false, canEdit: true, mode: role === 'comment' ? 'suggest' : 'edit' }
+  // online is null until the first connection is made or fails: a document
+  // that is still connecting is not offline.
+  const state = { online: null, canEdit: true, mode: role === 'comment' ? 'suggest' : 'edit' }
   const applyMode = () => {
     const editable = state.canEdit && role !== 'view' && state.mode !== 'view'
     if (editor.isEditable !== editable) editor.setEditable(editable)
@@ -269,17 +271,18 @@ function openDocument(id, element, me, role, onChange) {
   sock.text = () => docText(editor.state.doc)
 
   // A file chosen in "Import" becomes this document's first content, with
-  // the page setup it came with.
-  local.whenSynced.then(() => {
-    const key = 'os:import:' + id
-    const html = sessionStorage.getItem(key)
-    if (html && editor.isEmpty) {
-      editor.commands.setContent(importCopy(html))
-      const page = pageFromHTML(html)
-      if (page) setPage(ydoc, page)
-    }
-    sessionStorage.removeItem(key)
-  })
+  // the page setup it came with. The document was made a moment ago on this
+  // device, so there is nothing stored to wait for: the content is in the
+  // first frame, and it is where history starts, not a step Undo removes.
+  const imported = 'os:import:' + id
+  const html = isFresh(id) && sessionStorage.getItem(imported)
+  sessionStorage.removeItem(imported)
+  if (html) {
+    editor.commands.setContent(importCopy(html))
+    const page = pageFromHTML(html)
+    if (page) setPage(ydoc, page)
+    yUndoPluginKey.getState(editor.state)?.undoManager.clear()
+  }
 
   // Comments and the page setup are shared state outside the text, so they
   // need their own nudge.
@@ -626,7 +629,7 @@ export default function EditorView({ id }) {
   }
   const others = s ? [...s.awareness.getStates().entries()].filter(([cid, st]) => cid !== s.awareness.clientID && st.user).map(([, st]) => st.user) : []
   const unique = [...new Map(others.map((u) => [u.id, u])).values()]
-  const status = !s ? '' : !s.state.online ? 'Offline · saved on this device' : s.saved() ? 'Saved' : 'Saving…'
+  const status = !s ? '' : s.state.online === null ? (s.saved() ? '' : 'Saving…') : !s.state.online ? 'Offline · saved on this device' : s.saved() ? 'Saved' : 'Saving…'
   const title = doc.title
   const page = s ? readPage(s.ydoc) : pageDefaults
   const shownPage = past ? readPage(past.ydoc) : page
