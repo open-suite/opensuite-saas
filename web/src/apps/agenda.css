@@ -6,8 +6,9 @@
 .agenda-none > svg { flex: none; }
 .agenda-none .btn:hover { text-decoration: none; }
 
-/* Bottom left, beside the rail: the apps keep their main actions at the top
-   and on the right (Share, Present, Send, the calendar views). */
+/* Bottom left, beside the rail (on a phone just above it): the apps keep
+   their main actions at the top and on the right (Share, Present, Send, the
+   calendar views, New event). */
 .reminders { position: fixed; bottom: 16px; left: calc(var(--rail-w) + 16px); z-index: 150; display: flex; flex-direction: column; gap: 8px; width: 360px; max-width: calc(100vw - 24px); }
 .reminder { display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 14px; background: var(--bg); border: 1px solid var(--line); border-left: 4px solid var(--brand); border-radius: 10px; box-shadow: var(--shadow-2); }
 .reminder > svg { flex: none; color: var(--brand); }
@@ -33,5 +34,5 @@
 @media (max-width: 640px) {
   .rail .rail-link { width: auto; flex: 1 1 0; min-width: 0; font-size: 10px; }
   .rail-wide { display: none; }
-  .reminders { top: 8px; bottom: auto; right: 8px; left: 8px; width: auto; }
+  .reminders { bottom: calc(66px + env(safe-area-inset-bottom)); right: 8px; left: 8px; width: auto; }
 }
