@@ -307,10 +307,7 @@ function Strip({ deck, onMenu }) {
   const ref = useRef()
   const first = 8
 
-  useEffect(() => {
-    const t = idle(() => setAll(true))
-    return () => (window.cancelIdleCallback ? cancelIdleCallback(t) : clearTimeout(t))
-  }, [])
+  useEffect(() => idle(() => setAll(true)), [])
   useEffect(() => {
     ref.current?.querySelector('.sl-thumb.cur')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [deck.cur])
