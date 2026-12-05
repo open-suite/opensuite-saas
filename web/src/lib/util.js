@@ -1,7 +1,9 @@
 export const cx = (...a) => a.filter(Boolean).join(' ')
 
+// Words that start with punctuation, like "(FOH)" or "-", are not part of
+// anyone's initials.
 export function initials(name = '') {
-  const p = name.trim().split(/\s+/).filter(Boolean)
+  const p = name.trim().split(/\s+/).filter((w) => /^[\p{L}\p{N}]/u.test(w))
   if (!p.length) return '?'
   return ((p[0][0] || '') + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase()
 }
