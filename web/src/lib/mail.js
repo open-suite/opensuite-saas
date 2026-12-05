@@ -190,6 +190,7 @@ function makeBox(group) {
     // not only once the refreshed list is back.
     if (cur && !more) warmTop(cur.ids)
     const since = Date.now()
+    if (!more) listAsked.set(key, since)
     const res = await call([...listCalls(key, 0, more && cur ? cur.ids.length : 0), ['Mailbox/get', { properties: BOXES }, 'm']])
     if (res[3].list) setMailboxes(res[3].list)
     keepList(key, res, since, more)
@@ -202,11 +203,22 @@ function makeBox(group) {
     for (let i = 0; i < keys.length; i += 5) {
       const chunk = keys.slice(i, i + 5)
       const since = Date.now()
+      for (const k of chunk) listAsked.set(k, since)
       const res = await call([['Mailbox/get', { properties: BOXES }, 'm'], ...chunk.flatMap((k, n) => listCalls(k, n))])
       if (res[0].list) setMailboxes(res[0].list)
       chunk.forEach((k, n) => keepList(k, res.slice(1 + n * 3, 4 + n * 3), since))
     }
     persist()
+  }
+
+  // listAsked: when each list was last asked for in this page. A push says only
+  // what changed while the stream was listening, so when it (re)connects,
+  // catchUp asks again for the lists asked for before that: a message that
+  // arrived in between would otherwise not show until the next push.
+  const listAsked = new Map() // list key -> time asked
+  box.catchUp = (listening) => {
+    const keys = [...listAsked].filter(([k, at]) => at < listening && !k.startsWith('q:')).map(([k]) => k)
+    if (keys.length) box.loadLists(keys).catch(() => {})
   }
 
   // localSearch finds conversations among the messages on the device, at
@@ -702,18 +714,17 @@ let stopGroups = null
 
 export async function startMail() {
   if (events || !boot.value?.mail?.ready) return
-  try {
-    await own.start()
-  } catch {}
-  stopGroups = effect(() => {
-    const mine = new Set(myGroups.value.map((g) => g.id))
-    for (const id of groupBoxes.keys()) if (!mine.has(id)) groupBoxes.delete(id)
-    myGroups.value.forEach(boxFor)
-    untracked(countUnread)
-  })
   // New mail arrives as a push, not a poll. One stream carries every
-  // mailbox the person can open, each change under its account's id.
+  // mailbox the person can open, each change under its account's id. It is
+  // opened alongside the first fetch, and each time it (re)connects the lists
+  // asked for before then are asked again (catchUp): what changed while it
+  // was not listening is never pushed.
   events = new EventSource('/api/mail/events')
+  events.addEventListener('open', () => {
+    const listening = Date.now()
+    own.catchUp(listening)
+    for (const box of groupBoxes.values()) box.catchUp(listening)
+  })
   events.addEventListener('state', (e) => {
     let changed = {}
     try {
@@ -728,6 +739,16 @@ export async function startMail() {
     }
     // Calendar and contacts subscribe for their own kinds.
     for (const fn of onPush) fn(types)
+  })
+  try {
+    await own.start()
+  } catch {}
+  if (!events) return // stopped meanwhile
+  stopGroups = effect(() => {
+    const mine = new Set(myGroups.value.map((g) => g.id))
+    for (const id of groupBoxes.keys()) if (!mine.has(id)) groupBoxes.delete(id)
+    myGroups.value.forEach(boxFor)
+    untracked(countUnread)
   })
 }
 
