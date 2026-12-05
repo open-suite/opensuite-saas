@@ -31,7 +31,7 @@ export function BackdropTiles({ track }) {
       {tile('none', is('none'), 'No effect', <Ban size={20} />, () => choose({ kind: 'none' }, track))}
       {tile('soft', is('soft'), 'Blur slightly', <Droplet size={20} />, () => choose({ kind: 'soft' }, track))}
       {tile('blur', is('blur'), 'Blur', <Droplets size={20} />, () => choose({ kind: 'blur' }, track))}
-      {scenes.map((s) => tile(s.id, is('scene', s.id), s.name, <img src={s.url} alt="" loading="lazy" />, () => choose({ kind: 'scene', id: s.id }, track)))}
+      {scenes.map((s) => tile(s.id, is('scene', s.id), s.name, <img src={s.url} alt="" />, () => choose({ kind: 'scene', id: s.id }, track)))}
       {own.value && (
         <span class="fx-own">
           {tile('own', is('own'), 'Your picture', <img src={own.value} alt="" />, () => choose({ kind: 'own' }, track))}

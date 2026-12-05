@@ -67,13 +67,19 @@ export function debounce(fn, ms) {
 
 export function download(blob, name) {
   const url = URL.createObjectURL(blob)
+  saveUrl(url, name)
+  setTimeout(() => URL.revokeObjectURL(url), 10000)
+}
+
+// saveUrl downloads what an object URL already holds, with no fetch (the
+// page's connect-src does not allow blob:).
+export function saveUrl(url, name) {
   const a = document.createElement('a')
   a.href = url
   a.download = name
   document.body.append(a)
   a.click()
   a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 10000)
 }
 
 export function pickFile(accept) {

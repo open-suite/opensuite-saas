@@ -11,7 +11,7 @@ import { boot, docs, people, peopleById, meetings, user, upsertDoc } from './sto
 import { docPath, docKinds } from './docs.js'
 import { navigate } from './router.js'
 import { emails, jmap, own } from './mail.js'
-import { rooms, roomTitle, nameOf, openDirect } from './matrix.js'
+import { rooms, roomTitle, nameOf, directRoom } from './matrix.js'
 import { searchChatHistory } from './search-chat.js'
 import { addProvider, rank, excerpt } from './search.js'
 
@@ -29,7 +29,7 @@ addProvider({
     return rank(people.value.filter((p) => p.status === 'active'), q, (p) => [p.name, p.email]).map(({ item: p, score }) => {
       const write = '/mail?compose=1&to=' + encodeURIComponent(p.email)
       const chat = p.id !== me && p.mx && boot.value?.chat?.ready
-        ? () => openDirect(p.mx).then((id) => navigate(roomPath(id))).catch(() => navigate(write))
+        ? () => navigate(roomPath(directRoom(p.mx)))
         : null
       return {
         id: p.id, title: p.name, snippet: p.email, avatar: { name: p.name, id: p.id }, score,

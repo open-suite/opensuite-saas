@@ -213,14 +213,23 @@ const cell = (col, row) => ({ x: 46 + 90 * col - 45, y: 24 + 25 * row - 12 }) //
       await B.keyboard.press('Enter')
       await A.waitForSelector(`.text >> text=${tag} works`, { timeout: 10000 })
       ok('chat: reply arrives live')
+      const days = await A.$$eval('.timeline .day', (e) => e.map((x) => x.textContent))
+      if (days.length !== new Set(days).size) throw new Error('a day divider repeats: ' + days.join(', '))
+      ok('chat: one divider per day')
     }
 
     if (want('meet')) {
       await A.goto(BASE + '/meet')
       await A.click('text=Start a meeting now')
       await A.waitForSelector('.lobby')
-      await A.click('text=Join now')
-      await A.waitForSelector('.call-bar', { timeout: 15000 })
+      if (!(await A.$('.call-top a.call-home[href="/"]'))) throw new Error('the lobby has no way back Home')
+      // The call screen shows at once; connecting happens behind it.
+      const shown = await A.evaluate(() => new Promise((res) => {
+        document.querySelector('.lobby button[type=submit]').click()
+        requestAnimationFrame(() => res(!!document.querySelector('.call-bar')))
+      }))
+      if (!shown) throw new Error('the call screen did not show in the frame after Join now')
+      ok('meet: call screen in the first frame after Join now')
       created.push('/api/meet/' + A.url().split('/').pop())
       await B.goto(A.url())
       await B.click('text=Join now')
@@ -236,6 +245,13 @@ const cell = (col, row) => ({ x: 46 + 90 * col - 45, y: 24 + 25 * row - 12 }) //
       ok('meet: three in the call, one a guest with no account')
       await A.waitForFunction(() => [...document.querySelectorAll('.tile video')].filter((v) => v.videoWidth > 0).length === 3, null, { timeout: 20000 })
       ok('meet: video flows from all three')
+      await B.evaluate(() => (window.__same = 1))
+      await B.click('.call-bar [aria-label="Leave"]')
+      await B.waitForSelector('text=You left the meeting')
+      await B.click('button:has-text("Rejoin")')
+      await B.waitForSelector('.lobby button[type=submit]:not([disabled])')
+      if (!(await B.evaluate(() => window.__same === 1))) throw new Error('Rejoin reloaded the page')
+      ok('meet: a member who leaves can rejoin in place')
     }
 
     // Leave the account as it was found: remove what this run created.
