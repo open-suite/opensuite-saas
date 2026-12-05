@@ -5,21 +5,26 @@ import { useState } from 'preact/hooks'
 import { Plus, Trash2, Users, Settings2, Mail as MailIcon } from 'lucide-preact'
 import './groups.css'
 import { boot, org, people, peopleById, toast } from '../lib/store.js'
-import { groups, roleName, roleHelp, postingName, mayAppoint, createGroup, updateGroup, deleteGroup, setMember, removeMember } from '../lib/groups.js'
+import { groups, roleName, roleHelp, postingName, mayAppoint, addressProblem, createGroup, updateGroup, deleteGroup, setMember, removeMember } from '../lib/groups.js'
 import { Avatar, Button, Empty, Field, IconButton, Modal } from '../ui.jsx'
 
 function NewGroup({ domains, onClose, onCreated }) {
   const [f, setF] = useState({ name: '', username: '', domain: domains[0], description: '', posting: 'anyone' })
   const [error, setError] = useState('')
+  const [badAddress, setBadAddress] = useState('')
   const [busy, setBusy] = useState(false)
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
   const named = (e) => {
     const name = e.target.value
     const guess = name.trim().toLowerCase().normalize('NFD').replace(/[^a-z0-9 ]/g, '').split(/\s+/).filter(Boolean).join('-')
     setF({ ...f, name, username: f.touched ? f.username : guess })
+    setBadAddress('')
   }
   const submit = async (e) => {
     e.preventDefault()
+    // What the device can tell is wrong shows at once, beside the field.
+    const problem = addressProblem(f.username, f.domain)
+    if (problem) return setBadAddress(problem)
     setBusy(true)
     setError('')
     try {
@@ -31,14 +36,14 @@ function NewGroup({ domains, onClose, onCreated }) {
     }
   }
   return (
-    <Modal title="New group" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" busy={busy} onClick={submit}>Create group</Button></>}>
-      <form onSubmit={submit} style={{ display: 'contents' }}>
+    <Modal title="New group" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" type="submit" form="new-group" busy={busy}>Create group</Button></>}>
+      <form id="new-group" onSubmit={submit} style={{ display: 'contents' }}>
         <p class="muted">A group is a shared inbox with its own address, like sales@ or orders@. Its members see its mail in Mail beside their own.</p>
         {error && <div class="form-error">{error}</div>}
-        <Field label="Name" hint="Mail from the group is sent under this name."><input class="input" autofocus value={f.name} onInput={named} placeholder="Sales" required /></Field>
-        <Field label="Address">
+        <Field label="Name" hint="Mail from the group is sent under this name."><input class="input" autofocus value={f.name} onInput={named} placeholder="Sales" required pattern=".*\S.*" title="Enter the group's name." /></Field>
+        <Field label="Address" hint="Where people write to the group." error={badAddress}>
           <div class="input-group">
-            <input class="input" autocapitalize="none" spellcheck={false} value={f.username} onInput={(e) => setF({ ...f, username: e.target.value, touched: true })} required />
+            <input class="input" autocapitalize="none" spellcheck={false} value={f.username} onInput={(e) => { setF({ ...f, username: e.target.value, touched: true }); setBadAddress('') }} required />
             {domains.length > 1 ? (
               <select class="select" style={{ width: 'auto', borderRadius: '0 8px 8px 0', borderLeft: 0 }} value={f.domain} onChange={set('domain')}>{domains.map((d) => <option key={d} value={d}>@{d}</option>)}</select>
             ) : <span class="suffix">@{domains[0]}</span>}
@@ -61,26 +66,17 @@ export function GroupSettings({ id, onClose }) {
   const [f, setF] = useState(() => ({ name: g?.name || '', description: g?.description || '', posting: g?.posting || 'anyone' }))
   const [add, setAdd] = useState({ person: '', role: 'user' })
   const [confirm, setConfirm] = useState(false)
-  const [busy, setBusy] = useState('')
   if (!g) return null
   const appoint = mayAppoint()
-  const run = (what, fn, done) => async () => {
-    setBusy(what)
-    try {
-      await fn()
-      if (done) toast(done)
-    } catch (e) {
-      toast(e.message, 'error')
-    }
-    setBusy('')
-  }
+  // Every change shows at once (lib/groups.js); only a refusal says more.
+  const run = (p) => p.catch((e) => toast(e.message, 'error'))
   const changed = f.name.trim() !== g.name || f.description.trim() !== g.description || f.posting !== g.posting
   const members = new Set(g.members.map((m) => m.id))
   const candidates = people.value.filter((p) => p.status === 'active' && !members.has(p.id))
   const roles = appoint ? ['viewer', 'user', 'admin'] : ['viewer', 'user']
   if (confirm) {
     return (
-      <Modal title={`Delete ${g.name}?`} onClose={() => setConfirm(false)} footer={<><Button onClick={() => setConfirm(false)}>Cancel</Button><Button kind="danger" busy={busy === 'delete'} onClick={run('delete', async () => { await deleteGroup(g); onClose() }, `${g.name} was deleted`)}>Delete group</Button></>}>
+      <Modal title={`Delete ${g.name}?`} onClose={() => setConfirm(false)} footer={<><Button onClick={() => setConfirm(false)}>Cancel</Button><Button kind="danger" onClick={() => { onClose(); toast(`${g.name} was deleted`); run(deleteGroup(g)) }}>Delete group</Button></>}>
         <p>Its mail is deleted with it, and {g.email} stops receiving mail.</p>
       </Modal>
     )
@@ -88,7 +84,7 @@ export function GroupSettings({ id, onClose }) {
   return (
     <Modal title={g.name} width={620} onClose={onClose} footer={<>{appoint && <Button kind="danger" icon={Trash2} onClick={() => setConfirm(true)}>Delete group</Button>}<span class="grow" /><Button kind="primary" onClick={onClose}>Done</Button></>}>
       <p class="muted" style={{ marginTop: -4 }}>{g.email}</p>
-      <form class="gr-form" onSubmit={(e) => { e.preventDefault(); run('save', () => updateGroup(g, { name: f.name, description: f.description, posting: f.posting }), 'Saved')() }}>
+      <form class="gr-form" onSubmit={(e) => { e.preventDefault(); changed && f.name.trim() && run(updateGroup(g, { name: f.name, description: f.description, posting: f.posting })) }}>
         <Field label="Name"><input class="input" value={f.name} onInput={(e) => setF({ ...f, name: e.target.value })} required /></Field>
         <Field label="Description"><input class="input" value={f.description} onInput={(e) => setF({ ...f, description: e.target.value })} /></Field>
         <Field label="Who can send mail to it">
@@ -96,7 +92,7 @@ export function GroupSettings({ id, onClose }) {
             {Object.entries(postingName(org.value.name)).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
         </Field>
-        <div><Button kind="primary" type="submit" busy={busy === 'save'} disabled={!changed || !f.name.trim()}>Save</Button></div>
+        <div><Button kind="primary" type="submit" disabled={!changed || !f.name.trim()}>Save</Button></div>
       </form>
       <h3 class="gr-head">Members <span class="muted">{g.members.length}</span></h3>
       <div class="gr-members">
@@ -112,18 +108,18 @@ export function GroupSettings({ id, onClose }) {
                 <div class="muted ellipsis" style={{ fontSize: 12.5 }}>{p?.email}</div>
               </div>
               {locked ? <span class="badge badge-accent">{roleName.admin}</span> : (
-                <select class="select" style={{ width: 150 }} aria-label={'Role of ' + p?.name} value={m.role} disabled={!!busy}
-                  onChange={(e) => run('role', () => setMember(g, m.id, e.target.value), 'Role changed')()}>
+                <select class="select" style={{ width: 150 }} aria-label={'Role of ' + p?.name} value={m.role}
+                  onChange={(e) => run(setMember(g, m.id, e.target.value))}>
                   {roles.map((r) => <option key={r} value={r} title={roleHelp[r]}>{roleName[r]}</option>)}
                 </select>
               )}
-              {!locked && <IconButton icon={Trash2} label={'Remove ' + p?.name} disabled={!!busy} onClick={run('remove', () => removeMember(g, m.id), `${p?.name} was removed`)} />}
+              {!locked && <IconButton icon={Trash2} label={'Remove ' + p?.name} onClick={() => run(removeMember(g, m.id))} />}
             </div>
           )
         })}
       </div>
       {candidates.length > 0 && (
-        <form class="row gr-add" onSubmit={(e) => { e.preventDefault(); add.person && run('add', async () => { await setMember(g, add.person, add.role); setAdd({ ...add, person: '' }) }, 'Member added')() }}>
+        <form class="row gr-add" onSubmit={(e) => { e.preventDefault(); if (add.person) { run(setMember(g, add.person, add.role)); setAdd({ ...add, person: '' }) } }}>
           <select class="select grow" aria-label="Person to add" value={add.person} onChange={(e) => setAdd({ ...add, person: e.target.value })}>
             <option value="">Add someone…</option>
             {candidates.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.email}</option>)}
@@ -131,7 +127,7 @@ export function GroupSettings({ id, onClose }) {
           <select class="select" style={{ width: 150 }} aria-label="Their role" value={add.role} onChange={(e) => setAdd({ ...add, role: e.target.value })}>
             {roles.map((r) => <option key={r} value={r}>{roleName[r]}</option>)}
           </select>
-          <Button type="submit" icon={Plus} busy={busy === 'add'} disabled={!add.person}>Add</Button>
+          <Button type="submit" icon={Plus} disabled={!add.person}>Add</Button>
         </form>
       )}
       <p class="muted gr-roles">{['viewer', 'user', 'admin'].map((r) => `${roleName[r]}: ${roleHelp[r].toLowerCase()}.`).join(' ')}</p>
@@ -140,14 +136,15 @@ export function GroupSettings({ id, onClose }) {
 }
 
 // GroupsAdmin is Admin → Groups.
-export function GroupsAdmin({ data }) {
+export function GroupsAdmin() {
   const [dialog, setDialog] = useState(null)
   const list = groups.value
-  const mailDomains = boot.value.org?.mailDomains || [boot.value.mailDomain]
+  const mailDomains = org.value.mailDomains || [boot.value.mailDomain]
+  const lim = org.value.limits
   return (
     <>
       <div class="row" style={{ marginBottom: 14, flexWrap: 'wrap' }}>
-        <span class="grow muted" style={{ minWidth: 180 }}>{list.length} of {data?.limits?.maxGroups ?? '…'} groups on the {data?.limits?.label || ''} plan</span>
+        <span class="grow muted" style={{ minWidth: 180 }}>{list.length} of {lim.maxGroups} groups on the {lim.label} plan</span>
         <Button kind="primary" icon={Plus} onClick={() => setDialog({ type: 'new' })}>New group</Button>
       </div>
       {list.length === 0 ? (

@@ -4,7 +4,7 @@
 // background, so this screen only starts, follows and stops imports.
 import { useEffect, useState } from 'preact/hooks'
 import { Download, RotateCcw, Square, Trash2, ChevronDown, ChevronRight } from 'lucide-preact'
-import { user, people, toast } from '../lib/store.js'
+import { user, people, toast, stored } from '../lib/store.js'
 import { groups } from '../lib/groups.js'
 import { get, post, del } from '../lib/api.js'
 import { cx, bytes, when } from '../lib/util.js'
@@ -151,10 +151,13 @@ function ImportRow({ i, admin, onAgain, reload }) {
   )
 }
 
+// The imports as last seen, kept on the device so the card paints whole.
+const imports = stored('os:imports')
+
 export function MailImport({ admin = false }) {
-  const [list, setList] = useState(null)
+  const list = imports.value
   const [dialog, setDialog] = useState(null) // { from } while the form is open
-  const reload = () => get('/api/v1/mail/imports').then((r) => setList(r.items)).catch(() => setList((l) => l || []))
+  const reload = () => get('/api/v1/mail/imports').then((r) => (imports.value = r.items)).catch(() => (imports.value ||= []))
   useEffect(() => { reload() }, [])
   const running = (list || []).some(active)
   useEffect(() => {
