@@ -169,8 +169,11 @@ function closeSearch(restore) {
 const typing = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))
 
 addEventListener('keydown', (e) => {
+  // A key the screen has already used (the document editor's Cmd+K link) is
+  // not also a search.
+  if (e.defaultPrevented) return
   const k = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k'
-  const slash = e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.defaultPrevented && !typing(e.target)
+  const slash = e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !typing(e.target)
   if (!k && !slash) return
   if (!document.querySelector('.rail')) return // signed out, or in a call
   e.preventDefault()
