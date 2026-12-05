@@ -189,10 +189,12 @@ addProvider({
     }
     return out
   },
-  // The whole mailbox, searched where it lives.
+  // The whole mailbox, searched where it lives. The engine matches whole
+  // words; a trailing * makes the last one a prefix, as document search does,
+  // so a word is found while it is still being typed.
   async remote(q, { limit }) {
     if (!boot.value?.mail?.ready) return []
-    const filter = { text: q.text }
+    const filter = { text: /[\p{L}\p{N}]$/u.test(q.text) ? q.text + '*' : q.text }
     const [found, got, snips] = await jmap([
       ['Email/query', { filter, sort: [{ property: 'receivedAt', isAscending: false }], collapseThreads: true, limit }, 'q'],
       ['Email/get', { '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' }, properties: MAIL_FIELDS }, 'g'],

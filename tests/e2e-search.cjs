@@ -200,7 +200,17 @@ const call = (page, { method, url, body }) => page.evaluate(async ({ method, url
     row = await arrives(A, 'Mail', subject)
     if (!row.marks.some((m) => m.includes('platypus'))) throw new Error('mail snippet does not mark the match: ' + JSON.stringify(row))
     await shot(A, 'palette-mail')
-    ok('mail is found in the whole mailbox, with the match marked')
+    // A word half typed finds mail too, as it finds documents.
+    await ask(A, `platypus${tag.slice(0, -2)}`)
+    await arrives(A, 'Mail', subject)
+    ok('mail is found in the whole mailbox, with the match marked, also by the start of a word')
+
+    // Typing on keeps what the server found while it still matches.
+    await ask(A, 'quokk')
+    await arrives(A, 'Documents', `Zeppelin plan ${tag}`)
+    await ask(A, 'quokka')
+    if (!(await has(A, 'Documents', `Zeppelin plan ${tag}`))) throw new Error('a server hit that still matches vanished on the next key: ' + JSON.stringify(await rows(A)))
+    ok('server results stay listed while the next key is answered')
 
     if (chatOn) {
       await ask(A, `narwhal${tag}`)
