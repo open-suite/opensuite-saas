@@ -173,8 +173,9 @@ const REMOTE_GAP = 150 // ms between two questions to the servers while typing
 //     changes. Rows below may be added freely: that never moves the cursor;
 //   - a server's hits for earlier text (also ones that arrive after more was
 //     typed) are listed while they still match the new text on what they
-//     show (title, snippet, sub), so typing on never empties a group while
-//     the server is asked again.
+//     show (title, snippet, sub), or, while the text only grows from what
+//     they answered, until the server answers the new text (see still), so
+//     typing on never empties a group while the server is asked again.
 export class Session {
   constructor({ perGroup = 6, only = null, remoteLimit = 12 } = {}) {
     this.perGroup = perGroup
@@ -187,7 +188,7 @@ export class Session {
     this.anchorAt = -1
     this.held = new Map()
     this.waiting = 0
-    this.got = new Map() // provider id -> [seq, its latest remote hits, highlighting cleared]
+    this.got = new Map() // provider id -> [seq, its latest remote hits (highlighting cleared), the text they answer]
   }
 
   sources() {
@@ -224,9 +225,16 @@ export class Session {
     if (remote) this.timer = setTimeout(() => this.ask(q), now ? 0 : Math.max(0, this.asked + REMOTE_GAP - Date.now()))
   }
 
-  // still lists the provider's latest server hits that match q on what they show.
+  // still lists the provider's latest server hits that match q on what they
+  // show. While the text only grows from what that answer was for, the rest
+  // stay too, marked loose: a server matches words inside a message or a
+  // document that the hit does not show, and dropping them on every key
+  // emptied the group until the server answered again. The answer for the
+  // new text then takes away the loose ones it does not list.
   still(id, q) {
-    return (this.got.get(id)?.[1] || []).filter((h) => score(q, h.title, h.snippet, h.sub) > 0)
+    const [, hits = [], text = ''] = this.got.get(id) || []
+    const grows = fold(q.text).startsWith(fold(text))
+    return hits.flatMap((h) => (score(q, h.title, h.snippet, h.sub) > 0 ? [h] : grows ? [{ ...h, loose: true }] : []))
   }
 
   ask(q) {
@@ -239,7 +247,7 @@ export class Session {
       this.waiting++
       Promise.resolve()
         .then(() => p.remote(q, ctx))
-        .then((hits) => this.answer(p.id, seq, hits || []))
+        .then((hits) => this.answer(p.id, seq, hits || [], q.text))
         .catch(() => {})
         .finally(() => {
           if (seq !== this.seq) return
@@ -248,24 +256,40 @@ export class Session {
     }
   }
 
-  // answer takes a server's hits for the text of question seq. They are kept
-  // with the server's marks taken out, so a snippet is highlighted for
-  // whatever is typed later. An answer to earlier text shows the hits that
-  // still match; an answer older than one already in is dropped.
-  answer(id, seq, hits) {
+  // answer takes a server's hits for text, the text of question seq. They
+  // are kept with the server's marks taken out, so a snippet is highlighted
+  // for whatever is typed later. An answer to earlier text shows the hits
+  // that still match; an answer older than one already in is dropped. Loose
+  // hits kept from an earlier answer go unless this one lists them again.
+  answer(id, seq, hits, text) {
     if (seq <= this.floor || seq < (this.got.get(id)?.[0] || 0)) return
-    this.got.set(id, [seq, hits.map((h) => (h.marked ? { ...h, snippet: h.snippet.replace(/\x02|\x03/g, ''), marked: false } : h))])
+    this.got.set(id, [seq, hits.map((h) => (h.marked ? { ...h, snippet: h.snippet.replace(/\x02|\x03/g, ''), marked: false } : h)), text])
     const show = seq === this.seq ? hits : this.still(id, this.view.value.q)
-    if (show.length) this.offer(id, show)
+    this.offer(id, show)
   }
 
   // offer takes remote hits for one group: merged now, or held while the
-  // active row is in a later group.
+  // active row is in a later group. Loose rows are taken away only when that
+  // moves nothing under the cursor (the active row is in an earlier group).
   offer(id, hits) {
     const at = this.view.value.groups.findIndex((g) => g.id === id)
     if (at < 0) return
+    if (this.anchorAt < at) this.prune(at, hits)
+    if (!hits.length) return
     if (this.anchorAt > at && this.grows(at, hits)) this.held.set(id, hits)
     else this.merge(at, hits)
+  }
+
+  // prune drops the group's loose rows that hits does not list; one it does
+  // list becomes that hit.
+  prune(at, hits) {
+    const g = this.view.value.groups[at]
+    if (!g.hits.some((h) => h.loose)) return
+    const by = new Map(hits.map((h) => [h.id, h]))
+    const next = g.hits.flatMap((h) => (!h.loose ? [h] : by.has(h.id) ? [by.get(h.id)] : []))
+    const groups = [...this.view.value.groups]
+    groups[at] = { ...g, hits: next, total: Math.max(next.length, g.total - (g.hits.length - next.length)) }
+    this.view.value = { ...this.view.value, groups }
   }
 
   grows(at, hits) {

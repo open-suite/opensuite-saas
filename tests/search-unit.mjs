@@ -105,7 +105,9 @@ test('typing again drops what the previous text was waiting for', async () => {
 
 test('server hits stay listed while they still match the longer text', async () => {
   providers.length = 0
-  addProvider({ id: 'd', label: 'D', order: 1, local: () => [], remote: async () => [{ id: 'deck', title: 'Winter menu', snippet: 'no \x02she\x03llfish today', marked: true, href: '/d' }] })
+  const deck = { id: 'deck', title: 'Winter menu', snippet: 'no \x02she\x03llfish today', marked: true, href: '/d' }
+  // The server finds the deck for "she" and "shel" (a word inside it), not for "shex".
+  addProvider({ id: 'd', label: 'D', order: 1, local: () => [], remote: async (q) => (q.text.includes('x') ? [] : [deck]) })
   const s = new Session({ perGroup: 3 })
   s.set('she', { now: true })
   await tick(20)
@@ -116,10 +118,32 @@ test('server hits stay listed while they still match the longer text', async () 
   assert.equal(h.marked, false, 'highlighted for the new text, not the old marks')
   assert.equal(h.snippet, 'no shellfish today')
   s.set('shex')
-  assert.equal(shown(s), 'd:', 'dropped once it no longer matches what it shows')
+  assert.equal(shown(s), 'd:deck', 'the text only grew: kept until the server answers it')
+  assert.equal(s.view.value.groups[0].hits[0].loose, true)
+  await tick(200)
+  assert.equal(shown(s), 'd:', 'dropped once the server answers the longer text without it')
+  s.set('she')
+  assert.equal(shown(s), 'd:', 'a shorter text keeps only what matches what it shows')
   s.set('')
   s.set('shel')
   assert.equal(shown(s), 'd:', 'a new search starts clean')
+  s.close()
+})
+
+test('a hit found by words it does not show stays while those words are typed', async () => {
+  providers.length = 0
+  // The mail says "satay" in its body; the server's snippet for "sat" shows another word.
+  addProvider({ id: 'm', label: 'M', order: 1, local: () => [], remote: async (q) => (q.text.startsWith('sat') ? [{ id: 'mail', title: 'Winter menu draft', snippet: 'the \x02sat\x03urday tasting', marked: true, href: '/m' }] : []) })
+  const s = new Session({ perGroup: 3 })
+  s.set('sat', { now: true })
+  await tick(20)
+  for (const t of ['sata', 'satay']) {
+    s.set(t)
+    assert.equal(shown(s), 'm:mail', `listed at once on "${t}", before the server answers`)
+    await tick(200)
+    assert.equal(shown(s), 'm:mail', `still listed once the server answers "${t}"`)
+    assert.equal(s.view.value.groups[0].hits[0].loose, undefined, 'the answer confirms it')
+  }
   s.close()
 })
 
@@ -127,17 +151,34 @@ test('an answer for earlier text shows the hits that match what is typed now', a
   providers.length = 0
   let release
   const gate = new Promise((r) => (release = r))
-  addProvider({ id: 'd', label: 'D', order: 1, local: () => [], remote: () => gate.then(() => [
+  const all = [
     { id: 'menu', title: 'Party menu', snippet: '\x02crispy\x03 sesame tofu', marked: true, href: '/m' },
     { id: 'other', title: 'Other', snippet: '\x02crispy\x03 duck', marked: true, href: '/o' },
-  ]) })
+  ]
+  addProvider({ id: 'd', label: 'D', order: 1, local: () => [], remote: (q) => gate.then(() => all.filter((h) => q.terms.every((t) => h.snippet.includes(t)))) })
   const s = new Session({ perGroup: 3 })
   s.set('crispy', { now: true })
   await tick(5) // asked; the answer is on its way
   s.set('crispy sesame')
   release()
   await tick(5)
-  assert.equal(shown(s), 'd:menu', 'shown before the question for the whole text is answered')
+  assert.equal(shown(s), 'd:menu,other', 'shown before the question for the whole text is answered: what matches, and the rest until then')
+  await tick(200)
+  assert.equal(shown(s), 'd:menu', 'the answer for the whole text keeps only its own')
+  s.close()
+})
+
+test('loose rows above the row someone is on are not taken away', async () => {
+  providers.length = 0
+  addProvider({ id: 'd', label: 'D', order: 1, local: () => [], remote: async (q) => (q.text === 'ab' ? [{ id: 'x', title: 'X', snippet: 'zzz', href: '/x' }] : []) })
+  addProvider({ id: 'e', label: 'E', order: 2, local: () => [{ id: 'e1', title: 'e1', href: '/e' }] })
+  const s = new Session({ perGroup: 3 })
+  s.set('ab', { now: true })
+  await tick(20)
+  s.set('abc')
+  s.anchor('e')
+  await tick(200)
+  assert.equal(shown(s), 'd:x | e:e1', 'removing it would move the row under the cursor')
   s.close()
 })
 
