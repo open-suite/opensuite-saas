@@ -807,9 +807,11 @@ export function Mail() {
           }}>
             {[null, ...myGroups.value].map((g) => (
               <optgroup key={g?.id || ''} label={g ? g.name : 'My mail'}>
-                {boxFor(g).mailboxes.value.map((m) => {
+                {boxFor(g).mailboxes.value.flatMap((m) => {
                   const n = m.role === 'drafts' ? m.totalEmails : m.unreadEmails
-                  return <option key={m.id} value={(g?.id || '') + ' ' + m.id}>{(g && m.role === 'inbox' ? g.name : label(m)) + (n > 0 ? ` (${n})` : '')}</option>
+                  const row = <option key={m.id} value={(g?.id || '') + ' ' + m.id}>{(g && m.role === 'inbox' ? g.name : label(m)) + (n > 0 ? ` (${n})` : '')}</option>
+                  // Starred sits under the person's own Inbox, as in the sidebar.
+                  return !g && m.role === 'inbox' ? [row, <option key={STARRED} value={' ' + STARRED}>Starred</option>] : [row]
                 })}
               </optgroup>
             ))}
