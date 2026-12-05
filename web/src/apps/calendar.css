@@ -137,6 +137,7 @@
 .ev-desc { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
 .guest { display: flex; align-items: center; gap: 8px; padding: 2px 0; min-width: 0; }
 .guest .muted { font-size: 12px; }
+.guest .you { flex: none; margin-left: -4px; }
 .st-yes { color: var(--ok); }
 .st-no { color: var(--danger); }
 .st-maybe { color: var(--warn); }

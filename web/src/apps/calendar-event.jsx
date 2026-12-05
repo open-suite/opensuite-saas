@@ -141,7 +141,8 @@ export function EventCard() {
             {guests.map((g) => (
               <div class="guest" key={g.key} title={statusText[g.status] || ''}>
                 <Avatar name={g.name || g.email} id={g.email} size={22} />
-                <span class="ellipsis">{g.name || g.email}{g.email === myAddress() && ' (you)'}</span>
+                <span class="ellipsis">{g.name || g.email}</span>
+                {g.email === myAddress() && <span class="you">(you)</span>}
                 {g.owner && <span class="muted">Organiser</span>}
                 <StatusMark status={g.status} />
               </div>

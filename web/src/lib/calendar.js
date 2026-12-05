@@ -11,9 +11,9 @@ import { debounce, newId } from './util.js'
 import { boxByRole, ensureMailbox, identity, onPush } from './mail.js'
 import { DAY, MIN, localZone, parseWall, formatWall, wallIn, parseDuration, formatDuration, span, startOfDay } from './time.js'
 import { expandEvents } from './occurrences.js'
-import { partOf, organizes, meetingLink, placeOf, answered, reanswered, guestMails, replyMails, deleteMails } from './invite.js'
+import { guestsOf as invited, partOf, organizes, meetingLink, placeOf, answered, reanswered, guestMails, replyMails, deleteMails } from './invite.js'
 
-export { guestsOf, organizerOf, meetingLink, notesOf, placeOf, repeatText } from './invite.js'
+export { organizerOf, meetingLink, notesOf, placeOf, repeatText } from './invite.js'
 
 export const calendars = signal([]) // [{ id, name, color, isVisible, isDefault, sortOrder }]
 export const events = signal({}) // id -> event (a repeating event is one entry)
@@ -177,6 +177,19 @@ export async function deleteCalendar(cal) {
 }
 
 // --- people in an event ---------------------------------------------------
+
+// Guests carry the name they were invited with; a colleague invited by
+// address alone is named from the organisation's people.
+let names = new Map()
+let namesFrom = null
+function directoryName(email) {
+  if (namesFrom !== people.value) {
+    namesFrom = people.value
+    names = new Map((namesFrom || []).map((p) => [p.email.toLowerCase(), p.name]))
+  }
+  return names.get(email) || ''
+}
+export const guestsOf = (ev) => invited(ev).map((g) => (g.name ? g : { ...g, name: directoryName(g.email) }))
 
 // The signed-in person, as invite.js needs them.
 const me = () => ({ name: user.value?.name || '', email: user.value?.email || '' })
