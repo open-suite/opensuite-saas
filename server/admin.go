@@ -58,14 +58,24 @@ func (s *Server) orgDomains(orgID string) []Domain {
 }
 
 // domainRecords lists what a customer must publish. Web access needs only the
-// first record; mail needs the rest.
+// address records; mail needs the rest. The web address is the domain
+// itself, which also carries MX and TXT records, so it gets A/AAAA records:
+// DNS allows no CNAME beside other records, and most providers none at the
+// top of a domain.
 func (s *Server) domainRecords(orgID, domain, dkim string) []DNSRecord {
-	recs := []DNSRecord{
-		{"Open the suite at this address", "CNAME", domain, s.cfg.Domain},
+	var recs []DNSRecord
+	for _, ip := range s.cfg.PublicIPs {
+		kind := "A"
+		if strings.Contains(ip, ":") {
+			kind = "AAAA"
+		}
+		recs = append(recs, DNSRecord{"Open the suite at this address", kind, domain, ip})
+	}
+	recs = append(recs, []DNSRecord{
 		{"Prove you own the domain (mail)", "TXT", domain, "opensuite-verify=" + orgID},
 		{"Receive mail", "MX", domain, "10 " + s.cfg.MailHost},
 		{"Authorise sending (SPF)", "TXT", domain, "v=spf1 mx include:" + s.cfg.MailDomain + " ~all"},
-	}
+	}...)
 	for _, line := range strings.Split(dkim, "\n") {
 		if name, value, found := strings.Cut(line, "\t"); found {
 			recs = append(recs, DNSRecord{"Sign outgoing mail (DKIM)", "TXT", name, value})
@@ -301,9 +311,25 @@ func (s *Server) handleDomainAdd(w http.ResponseWriter, r *http.Request, u *User
 		fail(w, 400, "bad request")
 		return
 	}
-	d := strings.ToLower(strings.TrimSpace(in.Domain))
-	if !domainRe.MatchString(d) || d == s.cfg.Domain || d == s.cfg.MailDomain || strings.HasSuffix(d, "."+s.cfg.Domain) || s.underSuffix(d) {
+	d := domainTyped(in.Domain)
+	switch {
+	case !domainRe.MatchString(d):
 		fail(w, 400, "Enter a domain you own, like example.com.")
+		return
+	case d == s.orgDomain(u.OrgID):
+		fail(w, 400, "This is already your organisation's address on Open Suite. It needs no setup.")
+		return
+	case d == s.cfg.Domain || d == s.cfg.MailDomain || strings.HasSuffix(d, "."+s.cfg.Domain) || s.underSuffix(d):
+		fail(w, 400, d+" belongs to Open Suite. Enter a domain your organisation owns, like example.com.")
+		return
+	case slices.Contains(publicMailDomains, d):
+		fail(w, 400, d+" is a public mail service, so it can't be one organisation's. Enter a domain your organisation owns, like example.com.")
+		return
+	}
+	var mine int
+	s.r.QueryRow(`SELECT count(*) FROM domains WHERE domain = ? AND org_id = ?`, d, u.OrgID).Scan(&mine)
+	if mine > 0 {
+		fail(w, 409, "You've already added "+d+".")
 		return
 	}
 	var plan string
@@ -317,10 +343,41 @@ func (s *Server) handleDomainAdd(w http.ResponseWriter, r *http.Request, u *User
 	// A claim nobody verified can be taken over; a verified one cannot.
 	s.w.Exec(`DELETE FROM domains WHERE domain = ? AND web_ok = 0 AND mail_ok = 0 AND org_id != ?`, d, u.OrgID)
 	if _, err := s.w.Exec(`INSERT INTO domains(domain, org_id, created) VALUES(?,?,?)`, d, u.OrgID, now()); err != nil {
-		fail(w, 409, "That domain is already connected to an organisation.")
+		fail(w, 409, "Another organisation on Open Suite has already set up "+d+".")
 		return
 	}
 	ok(w, map[string]any{"domains": s.orgDomains(u.OrgID)})
+}
+
+// domainTyped takes the domain out of what an administrator pasted: an
+// address like https://www.example.com/contact or EXAMPLE.COM. keeps only
+// the host, lower case, without the final dot. "www." is kept: it may be
+// the name they mean.
+func domainTyped(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if _, rest, found := strings.Cut(v, "://"); found {
+		v = rest
+	}
+	if i := strings.IndexAny(v, "/?#"); i >= 0 {
+		v = v[:i]
+	}
+	if _, host, found := strings.Cut(v, "@"); found {
+		v = host
+	}
+	if h, _, found := strings.Cut(v, ":"); found {
+		v = h
+	}
+	return strings.TrimSuffix(v, ".")
+}
+
+// publicMailDomains are mail services anyone can sign up to: no organisation
+// owns them, so none may add one as its domain.
+var publicMailDomains = []string{
+	"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "hotmail.co.uk", "live.com", "msn.com",
+	"yahoo.com", "yahoo.co.uk", "ymail.com", "icloud.com", "me.com", "mac.com", "aol.com",
+	"proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.de", "gmx.net", "web.de", "mail.com",
+	"yandex.com", "yandex.ru", "mail.ru", "zoho.com", "fastmail.com", "hey.com", "tutanota.com", "tuta.io",
+	"t-online.de", "orange.fr", "free.fr", "laposte.net", "libero.it", "qq.com", "163.com",
 }
 
 func (s *Server) handleDomainDelete(w http.ResponseWriter, r *http.Request, u *User) {
