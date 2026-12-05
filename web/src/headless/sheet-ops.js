@@ -3,7 +3,7 @@
 // Each takes `sheet` (name or 0-based index among the visible sheets; default
 // the request's, else the first). Ranges are A1 notation ("B2:D9",
 // "Sheet2!A1:C5"); columns are letters ("C").
-import { addSheet, colName } from '../apps/sheet-data.js'
+import { addSheet, colName, sheetNameProblem } from '../apps/sheet-data.js'
 import { parseRange } from '../apps/sheet-charts.js'
 import {
   setFilter, removeFilter, addMeta, readMeta, removeMeta, updateMeta, setValidation, clearValidation, setWrapping, sortRange, replaceAll,
@@ -199,6 +199,8 @@ export function applyOp(m, op, dflt) {
     case 'renameSheet': {
       const name = need(op.name, 'name', 'string').trim()
       if (!name) throw new Error('name must not be empty')
+      const problem = sheetNameProblem(m, s, name)
+      if (problem) throw new Error(problem)
       m.renameSheet(s, name)
       return null
     }

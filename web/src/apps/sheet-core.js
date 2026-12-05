@@ -61,22 +61,33 @@ async function deviceCopy(id) {
   return pending?.length ? { seq: 0, bytes: null, ...copy, pending } : copy
 }
 
-// prewarmSheets runs while idle: device copies are read into memory, and a
-// spreadsheet this device has never held is fetched and stored first. The
-// engine rehearses its edits before (they need no network) and an Excel
-// round trip after.
+// Spreadsheets open on this screen. Their controller holds the workbook and
+// keeps its device copy, so the prewarm leaves them alone.
+const onScreen = new Set()
+
+// prewarmSheets runs while idle. The engine first rehearses its edits and an
+// Excel round trip (they need no network), then device copies are read into
+// memory, and a spreadsheet this device has never held is fetched and stored.
+// Building one from the server's log replays every edit in it (110 ms for a
+// workbook of 140 edits on a fast machine, several times that on a busy
+// one), so each waits for an idle moment of its own, and a spreadsheet that
+// is open is never built a second time: in a fresh session that replay of
+// the open workbook ran a few seconds after opening, just when the first
+// edit tends to come, and held that edit up.
 export async function prewarmSheets(ids) {
   await engine()
   await rehearse()
+  await rehearseXlsx()
   for (const id of ids) {
-    if (warm.has(id)) continue
+    if (warm.has(id) || onScreen.has(id)) continue
     try {
       let copy = await deviceCopy(id)
       // Never replace a copy that has unconfirmed edits: they were made on
       // top of its seq, not on top of the server's latest state.
       if (!copy?.bytes && !copy?.pending) {
         const state = await fetchState(id)
-        await engine()
+        await new Promise((go) => idle(go))
+        if (onScreen.has(id)) continue
         const m = loadModel(state)
         copy = { seq: state.seq, bytes: m.toBytes() }
         m.free()
@@ -85,7 +96,6 @@ export async function prewarmSheets(ids) {
       if (!warm.has(id)) keepWarm(id, copy)
     } catch {}
   }
-  await rehearseXlsx()
 }
 
 // rehearse runs the everyday edits once on a throwaway workbook. The browser
@@ -250,6 +260,7 @@ export class Sheet {
       engine().then(() => this.closed || this.start(null))
       return
     }
+    onScreen.add(this.id)
     const hot = warm.get(this.id)
     // With the engine loaded and a copy in memory, the grid is drawn in the
     // same frame as the click that opened it.
@@ -403,6 +414,7 @@ export class Sheet {
   close() {
     this.flush()
     this.closed = true
+    if (!this.frozen) onScreen.delete(this.id)
     removeEventListener('pagehide', this.onHide)
     this.sock?.close()
     this.ro?.disconnect()
@@ -417,14 +429,7 @@ export class Sheet {
   }
 
   afterLoad() {
-    // Stay on the same sheet when others add, remove or reorder sheets, and
-    // never land on a hidden one (the workbook keeps chart data in those).
-    const all = this.model.getWorksheetsProperties()
-    let i = all.findIndex((sh) => sh.sheet_id === this.sheetId && sh.state === 'visible')
-    if (i < 0) i = all[this.sheet]?.state === 'visible' && this.sheetId === null ? this.sheet : all.findIndex((sh) => sh.state === 'visible')
-    this.sheet = Math.max(0, i)
-    this.sheetId = all[this.sheet]?.sheet_id ?? null
-    this.model.setSelectedSheet(this.sheet)
+    this.keepSheet()
     this.rev++
     this.cells.clear()
     this.measure()
@@ -468,7 +473,23 @@ export class Sheet {
     this.changed(true)
   }
 
+  // keepSheet finds the open sheet again after the workbook changed: by its
+  // id when others add, remove or reorder sheets, and never a hidden one (the
+  // workbook keeps chart data in those). The engine's own selected sheet
+  // moves to any sheet that is added, by this person, by a colleague's edit
+  // or by Undo (the hidden chart sheet included), and copy and paste act on
+  // it, so it is set back to the open sheet every time.
+  keepSheet() {
+    const all = this.model.getWorksheetsProperties()
+    let i = all.findIndex((sh) => sh.sheet_id === this.sheetId && sh.state === 'visible')
+    if (i < 0) i = all[this.sheet]?.state === 'visible' && this.sheetId === null ? this.sheet : all.findIndex((sh) => sh.state === 'visible')
+    this.sheet = Math.max(0, i)
+    this.sheetId = all[this.sheet]?.sheet_id ?? null
+    this.model.setSelectedSheet(this.sheet)
+  }
+
   changed(local) {
+    this.keepSheet()
     this.rev++
     this.cells.clear()
     this.measure()

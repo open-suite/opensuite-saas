@@ -60,6 +60,19 @@ export function addSheet(m, name) {
   if (!all.some((sh) => sh.name === name)) m.renameSheet(all.length - 1, name)
 }
 
+// sheetNameProblem says in plain words why sheet i cannot be called name, or
+// returns null. The rules are Excel's, so a downloaded workbook opens there:
+// the engine refuses the characters, the length and a name in use (in any
+// case), and Excel also an apostrophe at either end.
+export function sheetNameProblem(m, i, name) {
+  if (/[:\\/?*[\]]/.test(name)) return "A sheet name can't contain : \\ / ? * [ or ]."
+  if (name.length > 31) return 'A sheet name can be at most 31 characters long.'
+  if (name.startsWith("'") || name.endsWith("'")) return "A sheet name can't start or end with an apostrophe."
+  const lower = name.toLowerCase()
+  if (m.getWorksheetsProperties().some((sh, j) => j !== i && sh.name.toLowerCase() === lower)) return `There's already a sheet called "${name}".`
+  return null
+}
+
 // extent is where a sheet's data ends. The engine lists rows one column at a
 // time, so rows are found in the columns the search text reads (sheetText),
 // and each is then followed to its last cell. Cleared cells stay listed as

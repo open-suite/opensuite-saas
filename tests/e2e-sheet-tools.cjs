@@ -271,6 +271,40 @@ async function selectRange(page, a, b) {
     await until(B, (s) => window.__sheet.model.getCellContent(s, 6, 2) === '12.5' && window.__sheet.model.getFormattedCellValue(s, 6, 2) === '£12.50', tips)
     ok('typing a table: the tab menu renames, Enter goes back to the first column, a row pastes into a taller selection (one Undo), fill down, £ amounts')
 
+    // A name Excel refuses is explained in plain words and the field stays
+    // open to correct it.
+    await A.dblclick('.sheet-tab.on')
+    await A.waitForSelector('.sheet-tab-name:focus')
+    await A.keyboard.press(`${mod}+a`)
+    await A.keyboard.type('Week: 49')
+    if ((await A.getAttribute('.sheet-tab-name', 'aria-invalid')) !== 'true') throw new Error('the tab field does not show the name is not allowed')
+    await A.keyboard.press('Enter')
+    await A.waitForSelector(".toast:has-text(\"A sheet name can't contain\")", { timeout: 3000 })
+    if (!(await A.$('.sheet-tab-name:focus'))) throw new Error('the tab field closed on a refused name')
+    await A.keyboard.press('Escape')
+    if ((await A.evaluate((s) => window.__sheet.sheets[s].name, tips)) !== 'Tips') throw new Error('the refused name changed the sheet')
+    ok('sheet names: a colon is explained and the field stays open; Escape keeps the old name')
+
+    // The workbook's hidden sheets (charts, filters) are added as edits that
+    // reach the colleague too; the engine's selected sheet must stay the one
+    // on screen, or copy and paste act on the hidden sheet.
+    await selectRange(A, [1, 1], [2, 5])
+    await A.click('[aria-label="Insert chart"]')
+    await until(B, () => window.__sheet.sheets.some((sh) => sh.name.startsWith('_charts_')))
+    for (const [name, page] of [['admin', A], ['colleague', B]]) {
+      const v = await page.evaluate(() => ({ open: window.__sheet.sheet, engine: window.__sheet.model.getSelectedView().sheet }))
+      if (v.open !== v.engine) throw new Error(`${name}: the engine selected sheet ${v.engine} while ${v.open} is on screen`)
+    }
+    const bSheet = await B.evaluate(() => window.__sheet.sheet)
+    await B.click('.grid-scroll', { position: cell(1, 1) })
+    await B.keyboard.press(`${mod}+c`)
+    await B.click('.grid-scroll', { position: cell(8, 1) })
+    await B.keyboard.press(`${mod}+v`)
+    await until(B, (s) => window.__sheet.model.getCellContent(s, 1, 8) === window.__sheet.model.getCellContent(s, 1, 1), bSheet)
+    await B.keyboard.press(`${mod}+z`)
+    await until(B, (s) => window.__sheet.model.getCellContent(s, 1, 8) === '', bSheet)
+    ok('hidden sheets: after a chart arrives, both people still copy and paste on the sheet they see')
+
     // With one menu open, clicking another opens it.
     await A.click('.mb-btn:text-is("File")')
     await A.click('.mb-btn:text-is("Edit")')
