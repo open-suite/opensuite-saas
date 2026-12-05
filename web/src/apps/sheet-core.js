@@ -187,7 +187,8 @@ export class Sheet {
     this.base = null // snapshot bytes the log builds on
     this.log = [] // confirmed diffs, server order
     this.mine = [] // our diffs not yet confirmed, send order
-    this.cells = new Map()
+    this.cells = new Map() // cell looks on the open sheet (cell())
+    this.kept = new Map() // sheet -> { rev, cells } of the sheets left (useSheet)
     this.peers = new Map()
     this.online = false
     this.canEdit = true
@@ -606,8 +607,8 @@ export class Sheet {
       bold: !!f.b, italic: !!f.i, under: !!f.u, strike: !!f.strike,
       px: Math.round((f.sz || 12) * 1.0834),
       family: fontCss(f.name, f.scheme),
-      color: f.color ? m.resolveColor(f.color) : '',
-      fill: look?.fill || (st.fill?.color ? m.resolveColor(st.fill.color) : ''),
+      color: f.color ? this.color(f.color) : '',
+      fill: look?.fill || (st.fill?.color ? this.color(st.fill.color) : ''),
       align: align === 'center' || align === 'right' ? align : 'left',
       valign: st.alignment?.vertical || 'bottom',
       wrap: !!st.alignment?.wrap_text,
@@ -621,6 +622,20 @@ export class Sheet {
     }
     this.cells.set(key, c)
     return c
+  }
+
+  // color is a workbook colour as CSS. A sheet's cells share a handful, and
+  // asking the engine once per cell cost more than drawing the cell. A
+  // colour may name the workbook's theme, so the answers last one revision.
+  color(c) {
+    if (this.colorsRev !== this.rev) {
+      this.colors = new Map()
+      this.colorsRev = this.rev
+    }
+    const key = JSON.stringify(c)
+    let css = this.colors.get(key)
+    if (css === undefined) this.colors.set(key, (css = this.model.resolveColor(c)))
+    return css
   }
 
   ruleOk(rule, text) {
@@ -1131,7 +1146,7 @@ export class Sheet {
   strokeBorder(ctx, border, b) {
     const side = (item, x0, y0, x1, y1) => {
       if (!item) return
-      ctx.strokeStyle = (item.color && this.model.resolveColor(item.color)) || this.theme.ink
+      ctx.strokeStyle = (item.color && this.color(item.color)) || this.theme.ink
       ctx.lineWidth = item.style === 'thick' ? 3 : item.style === 'medium' ? 2 : 1
       ctx.beginPath()
       ctx.moveTo(x0, y0)
@@ -1550,12 +1565,16 @@ export class Sheet {
 
   useSheet(i) {
     if (this.draft !== null) this.commit()
+    // Each sheet's cell looks are kept while the workbook stays the same, so
+    // going back to a sheet draws it from memory.
+    this.kept.set(this.sheet, { rev: this.rev, cells: this.cells })
     this.sheet = i
     this.sheetId = this.sheets[i]?.sheet_id ?? null
     this.model.setSelectedSheet(i)
     this.R = 0
     this.C = 0
-    this.cells.clear()
+    const kept = this.kept.get(i)
+    this.cells = kept?.rev === this.rev ? kept.cells : new Map()
     this.measure()
     this.scroll.scrollLeft = 0
     this.scroll.scrollTop = 0
