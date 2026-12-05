@@ -12,7 +12,7 @@ import { DocSocket, fetchState } from '../lib/sync.js'
 import { whenCreated } from '../lib/docs.js'
 import { kvGet, kvSet, kvDel } from '../lib/idb.js'
 import { csvSnapshot } from '../lib/csv.js'
-import { colorFor, debounce } from '../lib/util.js'
+import { colorFor, debounce, idle } from '../lib/util.js'
 import { blank, applyDiff, loadModel, colName, sheetText, timezone } from './sheet-data.js'
 import { typedCurrency } from './sheet-format.js'
 import { readMeta, refreshPivots, hiddenRows, filterOf, validationAt, listItems, valid, describeRule, clipped, setWrapping as wrapMode, cfFor, cfLook, cellValue } from './sheet-meta.js'
@@ -57,9 +57,8 @@ async function deviceCopy(id) {
 // prewarmSheets runs while idle: device copies are read into memory, and a
 // spreadsheet this device has never held is fetched and stored first.
 export async function prewarmSheets(ids) {
-  // Build and discard one workbook so the first real one runs on warm code.
   await engine()
-  blank().free()
+  await rehearse()
   for (const id of ids) {
     if (warm.has(id)) continue
     try {
@@ -76,6 +75,34 @@ export async function prewarmSheets(ids) {
       }
       if (!warm.has(id)) keepWarm(id, copy)
     } catch {}
+  }
+}
+
+// rehearse runs the everyday edits once on a throwaway workbook. The browser
+// compiles the engine's code the first time it runs, so without this the
+// first fill, paste or Undo after opening a sheet waited 150-300 ms for it
+// (sending the first change alone took 150). One step per idle moment, so
+// the rehearsal never holds up a click.
+async function rehearse() {
+  const m = blank()
+  const a = { sheet: 0, row: 1, column: 1, width: 2, height: 1 }
+  const steps = [
+    () => { m.setUserInput(0, 1, 1, '1'); m.setUserInput(0, 1, 2, '=A1*2'); m.updateRangeStyle(a, 'font.b', 'true') },
+    () => { m.autoFillRows(a, 4); m.autoFillColumns({ ...a, width: 1, height: 4 }, 3) },
+    () => { m.setSelectedCell(1, 1); m.setSelectedRange(1, 1, 2, 2); const c = m.copyToClipboard(); m.setSelectedCell(6, 1); m.pasteFromClipboard(0, c.range, c.data, false) },
+    () => { m.setSelectedCell(9, 1); m.pasteCsvText({ ...a, row: 9 }, 'x,2\ny,3'); m.rangeClearContents(0, 9, 1, 9, 2) },
+    () => { m.undo(); m.redo() },
+    () => { const other = blank(); applyDiff(other, m.flushSendQueue()); other.toBytes(); other.free() },
+  ]
+  try {
+    for (const step of steps) {
+      await new Promise((go) => idle(go))
+      step()
+    }
+  } catch (e) {
+    console.warn('sheet: rehearsal', e)
+  } finally {
+    m.free()
   }
 }
 
