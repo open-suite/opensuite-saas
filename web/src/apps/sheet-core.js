@@ -155,6 +155,7 @@ export class Sheet {
     this.rev = 0 // goes up whenever the workbook's content may have changed
     this.sel = { row: 1, col: 1, r1: 1, c1: 1, r2: 1, c2: 1 }
     this.draft = null // text being typed, or null when not editing
+    this.tabFrom = null // the column a run of Tabs started in (moveOn)
     this.base = null // snapshot bytes the log builds on
     this.log = [] // confirmed diffs, server order
     this.mine = [] // our diffs not yet confirmed, send order
@@ -1100,6 +1101,7 @@ export class Sheet {
   }
 
   select(row, col, extend = false) {
+    this.tabFrom = null
     row = Math.max(1, Math.min(MAXR, row))
     col = Math.max(1, Math.min(MAXC, col))
     if (extend) {
@@ -1154,9 +1156,20 @@ export class Sheet {
         if (this.cell(this.sel.row, this.sel.col).wrap) this.fitRowsIn(m, this.sel.row, this.sel.row, true)
       })
     }
-    if (dRow || dCol) this.select(this.sel.row + dRow, this.sel.col + dCol)
+    if (dRow || dCol) this.moveOn(this.sel.row + dRow, dCol)
     else this.onChange()
     this.wrap?.focus()
+  }
+
+  // moveOn goes on after Enter (to row) or Tab (dCol across). As in Excel,
+  // Enter after a run of Tabs goes back to the column the run started in,
+  // so a table can be typed row by row.
+  moveOn(row, dCol) {
+    const from = this.tabFrom ?? this.sel.col
+    if (dCol) {
+      this.select(row, this.sel.col + dCol)
+      this.tabFrom = from
+    } else this.select(row, from)
   }
 
   cancel() {
@@ -1515,6 +1528,7 @@ export class Sheet {
     if (this.draft !== null) this.commit()
     e.preventDefault()
     this.wrap.focus()
+    this.tabFrom = null
     const w = this.widget(h)
     if (w) {
       this.select(h.row, h.col)
@@ -1685,8 +1699,8 @@ export class Sheet {
       case 'PageDown': return move(Math.max(1, Math.floor((this.scroll.clientHeight - HH) / 25) - 1), 0)
       case 'PageUp': return move(-Math.max(1, Math.floor((this.scroll.clientHeight - HH) / 25) - 1), 0)
       case 'Home': e.preventDefault(); return this.select(row, 1)
-      case 'Tab': e.preventDefault(); return this.select(row, col + (e.shiftKey ? -1 : 1))
-      case 'Enter': e.preventDefault(); return this.select(skip(row, e.shiftKey ? -1 : 1), col)
+      case 'Tab': e.preventDefault(); return this.moveOn(row, e.shiftKey ? -1 : 1)
+      case 'Enter': e.preventDefault(); return this.moveOn(skip(row, e.shiftKey ? -1 : 1), 0)
       case 'F2': e.preventDefault(); return this.startEdit()
       case 'Delete':
       case 'Backspace': e.preventDefault(); return this.clear()
