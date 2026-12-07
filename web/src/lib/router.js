@@ -18,6 +18,24 @@ export function navigate(to, { replace = false } = {}) {
   query.value = url.search
 }
 
+// A layer is something opened over a screen without leaving it (a mail
+// conversation over the list). Opening one adds a step to the history, so the
+// phone's Back closes it instead of leaving the screen; its state (data)
+// lives in that step, so coming back to the screen reopens it.
+export const layer = (name) => (history.state?.layer === name ? history.state : null)
+export function openLayer(name, data) {
+  const here = location.pathname + location.search
+  if (layer(name)) history.replaceState({ ...data, layer: name }, '', here)
+  else history.pushState({ ...data, layer: name }, '', here)
+}
+// closeLayer goes back a step when the layer has one; the popstate then
+// closes it on screen.
+export function closeLayer(name) {
+  if (!layer(name)) return false
+  history.back()
+  return true
+}
+
 addEventListener('popstate', () => {
   previous = path.value
   path.value = location.pathname
