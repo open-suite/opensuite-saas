@@ -144,6 +144,10 @@ client, including the OAuth flow) without a browser.
   Every sent message shows, per recipient, whether it was delivered, is
   being retried (and when next), or was refused and why; a refusal raises a
   notice at once and leaves a non-delivery message in the Inbox.
+  Attachments show as cards with previews; any of them can be saved to Files
+  (one click saves to the folder used last, or choose another), and
+  spreadsheets (.xlsx, .ods, .csv) and documents (.docx, .odt, .md, .txt)
+  open straight in Sheets or Docs, with a copy of the file kept in Files.
 - Mail import: copy a mailbox from another provider over IMAP (every folder,
   with read and starred marks and dates) into your own mailbox from Account
   settings, or by an administrator into any person's or group's mailbox from
@@ -166,9 +170,10 @@ client, including the OAuth flow) without a browser.
   in the same folders.
 - Docs: rich-text documents with live cursors and offline editing; comments,
   suggestions (tracked changes) and version history; import and export of
-  Word, OpenDocument and Markdown; print to PDF.
+  Word, OpenDocument, Markdown and plain text; print to PDF.
 - Sheets: formulas, formatting, borders, merges, multiple sheets, live
-  cursors, charts, version history; Excel import and export.
+  cursors, charts, version history; Excel import and export, OpenDocument
+  (.ods) and CSV import.
 - Slides: presentations with text, shapes and pictures, layouts and themes,
   speaker notes, a presenter view, live collaboration; PowerPoint import and
   export; print to PDF.
@@ -191,8 +196,9 @@ Not included yet: wiki, payments, mail and calendar access from other apps
 (IMAP is running but people have no app passwords yet), chat federation with
 other Matrix servers (off by one setting), end-to-end encrypted chat, offline
 editing of spreadsheets beyond the open session, shared calendars, comments
-on spreadsheet cells, charts in Excel files, tables in presentations, and
-version history for presentations.
+on spreadsheet cells, charts in Excel files, formatting from OpenDocument
+spreadsheets (their values, text and formulas come across), tables in
+presentations, and version history for presentations.
 
 ## Licence
 

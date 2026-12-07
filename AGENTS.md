@@ -110,8 +110,26 @@ quick reconnect are not offline.
   their thumbnails at high priority (served cacheable, so the viewer is a
   cache hit) and in the background for the top-of-inbox conversations
   (`keepThreadFiles`). Checks: `tests/e2e-attachments.cjs` (layout, zip,
-  viewer; OS_SHOTS=dir for screenshots) and the photo cases in
-  `tests/perf-pdf.cjs`.
+  viewer, save folder, Open in Sheets/Docs; OS_SHOTS=dir for screenshots)
+  and the photo cases in `tests/perf-pdf.cjs`.
+- **Save to Files and Open in Sheets/Docs** (2026-12-07, issues #14, #15).
+  The folder attachments go to is remembered per person on the device
+  (`saveFolder`/`setSaveFolder` in `lib/files.js`, with its name so the toast
+  can say it before the drive is read; a folder that has gone falls back to
+  My files). Save to Files shows its toast at once and turns it into the
+  outcome (`toast()` returns `set`); the chevron opens `FolderPicker`
+  (`pickFolder`), which starts in the remembered folder and keeps Escape
+  from reaching the mail screen behind it. Open in Sheets / Docs is Files'
+  "Open as …" (`prepare` in `apps/files.jsx` + `importBlob` in `docs.jsx`)
+  on the attachment's bytes: the fetch, and the conversion for Word and
+  OpenDocument text, start when the card is pointed at or the viewer shows
+  it, so the click only builds the new document; the copy of the file is
+  saved into the same folder after the editor is up. `.txt` becomes a
+  document on the device (`textToHtml`), `.ods` a workbook through
+  `apps/sheet-ods.js` (values, text, formulas rewritten from OpenFormula;
+  no formatting), which loads on hover. Opening from Mail in the first
+  seconds after a page load competes with Mail's own start-up work at idle;
+  measured with the same wait, it is as fast as Open as from Files.
 
 ## Delivery status of sent mail (added 2026-12-05)
 
