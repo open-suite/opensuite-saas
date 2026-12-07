@@ -97,7 +97,10 @@ const check = (ok, what) => {
 
     const openMessage = async () => {
       await page.goto(BASE + '/mail')
-      await page.click(`.mrow:has-text("${subject}")`)
+      // A reload keeps the conversation that was open (it is a history
+      // step), and on a phone the list is then hidden behind it.
+      await page.waitForSelector('.mrow', { state: 'attached' })
+      if ((await page.$eval('.read-scroll h1', (h) => h.textContent).catch(() => '')) !== subject) await page.click(`.mrow:has-text("${subject}")`)
       await page.waitForFunction((s) => document.querySelector('.read-scroll h1')?.textContent === s && document.querySelectorAll('.attc').length === 4, subject)
     }
     // layout reads every card: its box, and whether its size and name fit.

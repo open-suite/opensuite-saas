@@ -43,6 +43,7 @@ export function splitName(name) {
 const kindOf = (a) => opensAs({ name: nameOf(a) })
 const chunks = { doc: () => import('./editor.jsx'), sheet: () => import('./sheet.jsx'), slides: () => import('./slides.jsx') }
 const AHEAD_MAX = 20 << 20 // larger files are read on the click
+const DWELL = 400 // ms a message is on screen before its conversions are asked for
 
 // An attachment is known by its mailbox, its message and its blob. The
 // server keeps which document each one became (server/maildocs.go), so a
@@ -68,13 +69,13 @@ function lookup(email, group) {
 }
 
 // Attachments read ahead into what their document starts from (docs.jsx
-// readImport). The bytes are fetched as the card shows, at low priority.
-// The rest waits until the browser is idle and the server has said the
-// attachment has no document yet: a text document's conversion (rate
-// limited, so only for a message still on screen then), then the work on
-// this device (the workbook, the deck, the document's first state), one
-// attachment at a time, so the mail screen never waits on it. A click on
-// one not ready yet takes it out of every wait.
+// readImport), for a message that has been on screen DWELL ms
+// (warmAttachments). The bytes are fetched at low priority; once the
+// server has said the attachment has no document yet, a text document is
+// converted (rate limited, so only for a message still on screen), then, at
+// idle, the work on this device (the workbook, the deck, the document's
+// first state) runs one attachment at a time, so the mail screen never
+// waits on it. A click on one not ready yet takes it out of every wait.
 const ahead = new Map() // key -> job, oldest first
 let cpu = Promise.resolve()
 function turn(job, fn) {
@@ -95,12 +96,10 @@ function readAhead(a, group, k, known, now = false) {
   let job = ahead.get(k)
   if (!job) {
     job = { now }
-    const settled = new Promise((r) => (job.wake = r))
-    if (!now) idle(() => job.wake())
     const file = fetch(viewSrc(a, group), { credentials: 'same-origin', priority: now ? 'high' : 'low' })
       .then((res) => (res.ok ? res.blob() : Promise.reject(new Error("That attachment couldn't be opened."))))
       .then((b) => new File([b], nameOf(a), { type: a.type || '' }))
-    job.promise = Promise.all([file, known, settled]).then(async ([f]) => {
+    job.promise = Promise.all([file, known]).then(async ([f]) => {
       if (!job.now && (job.dropped || became.has(k))) throw new Error('not needed')
       const html = kindOf(a) === 'doc' ? await textHtml(f) : null
       return turn(job, () => readImport(f, html))
@@ -111,34 +110,40 @@ function readAhead(a, group, k, known, now = false) {
   }
   if (now) {
     job.now = true
-    job.wake()
     job.go?.()
   }
   return job.promise
 }
 
-// warmAttachments starts as a message's cards show: each attachment is read
-// ahead, unless the server says it became a document before, which is then
-// held in memory by its editor. It returns what stops the reading of a
-// message no longer on screen.
+// warmAttachments starts DWELL ms after a message's cards show, so nothing
+// of it (not even starting a request, which costs the page time too) lands
+// in the frame that shows the message, and a message passed over costs
+// nothing: each attachment is read ahead, unless the server says it became
+// a document before, which is then held in memory by its editor. It returns
+// what stops the reading of a message no longer on screen.
 function warmAttachments(list, email, group) {
-  const known = lookup(email, group)
   const jobs = []
-  for (const a of list) {
-    const k = keyOf(a, email, group)
-    if (became.has(k) || (a.size || 0) > AHEAD_MAX) continue
-    if (!ahead.has(k)) readAhead(a, group, k, known)
-    const job = ahead.get(k)
-    job.dropped = false
-    jobs.push(job)
-  }
-  known.then(() => {
+  const timer = setTimeout(() => {
+    const known = lookup(email, group)
     for (const a of list) {
-      const d = findDoc(became.get(keyOf(a, email, group)))
-      if (d) idle(() => chunks[d.kind]?.().then((m) => m.warmOne?.(d.id)).catch(() => {}))
+      const k = keyOf(a, email, group)
+      if (became.has(k) || (a.size || 0) > AHEAD_MAX) continue
+      if (!ahead.has(k)) readAhead(a, group, k, known)
+      const job = ahead.get(k)
+      job.dropped = false
+      jobs.push(job)
     }
-  })
-  return () => jobs.forEach((j) => (j.dropped = true))
+    known.then(() => {
+      for (const a of list) {
+        const d = findDoc(became.get(keyOf(a, email, group)))
+        if (d) idle(() => chunks[d.kind]?.().then((m) => m.warmOne?.(d.id)).catch(() => {}))
+      }
+    })
+  }, DWELL)
+  return () => {
+    clearTimeout(timer)
+    jobs.forEach((j) => (j.dropped = true))
+  }
 }
 
 // The "From mail" folder the server files new documents in, when this
