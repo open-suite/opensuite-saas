@@ -25,14 +25,17 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"io"
 	"log"
 	"math"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/mail"
+	"net/textproto"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -162,7 +165,12 @@ type seedMail struct {
 	Day                               int    // days before the reset
 	Time                              string // local "15:04"
 	Unread                            bool
+	Attachments                       []seedAttachment
 }
+
+// A file a message carries: its name in the message, the file in demo/ and
+// its type.
+type seedAttachment struct{ Name, Asset, Mime string }
 
 type seedEvent struct {
 	Title, Owner, Place, Meeting, Description string
@@ -924,9 +932,7 @@ func (s *Server) demoMail(ctx context.Context, seed *demoSeed, people map[string
 			head("References", refs[m.Key])
 		}
 		head("MIME-Version", "1.0")
-		head("Content-Type", "text/plain; charset=utf-8")
-		head("Content-Transfer-Encoding", "8bit")
-		raw.WriteString("\r\n" + strings.ReplaceAll(m.Body, "\n", "\r\n") + "\r\n")
+		demoBody(&raw, head, m)
 		blob, err := s.mailUpload(ctx, u, account, raw.Bytes())
 		if err != nil {
 			return err
@@ -958,6 +964,37 @@ func (s *Server) demoMail(ctx context.Context, seed *demoSeed, people map[string
 		return errf("demo: mail for %s refused: %s", key, res[0].Args)
 	}
 	return nil
+}
+
+// demoBody writes a message's last headers and its body: the text alone, or
+// with attachments the text and then each file (base64) in multipart/mixed.
+func demoBody(raw *bytes.Buffer, head func(k, v string), m seedMail) {
+	text := strings.ReplaceAll(m.Body, "\n", "\r\n") + "\r\n"
+	if len(m.Attachments) == 0 {
+		head("Content-Type", "text/plain; charset=utf-8")
+		head("Content-Transfer-Encoding", "8bit")
+		raw.WriteString("\r\n" + text)
+		return
+	}
+	parts := multipart.NewWriter(raw)
+	head("Content-Type", mime.FormatMediaType("multipart/mixed", map[string]string{"boundary": parts.Boundary()}))
+	raw.WriteString("\r\n")
+	w, _ := parts.CreatePart(textproto.MIMEHeader{"Content-Type": {"text/plain; charset=utf-8"}, "Content-Transfer-Encoding": {"8bit"}})
+	io.WriteString(w, text)
+	for _, a := range m.Attachments {
+		w, _ := parts.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {mime.FormatMediaType(a.Mime, map[string]string{"name": a.Name})},
+			"Content-Disposition":       {mime.FormatMediaType("attachment", map[string]string{"filename": a.Name})},
+			"Content-Transfer-Encoding": {"base64"},
+		})
+		b64 := base64.StdEncoding.EncodeToString(demoAsset(a.Asset))
+		for len(b64) > 76 {
+			io.WriteString(w, b64[:76]+"\r\n")
+			b64 = b64[76:]
+		}
+		io.WriteString(w, b64+"\r\n")
+	}
+	parts.Close()
 }
 
 // mailUpload stores a raw message in a mailbox u may write in, for

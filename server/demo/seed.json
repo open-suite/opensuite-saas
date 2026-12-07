@@ -62,7 +62,10 @@
     },
     {
       "key": "pricing-2", "replyTo": "pricing", "from": "grace", "to": ["ada"], "day": -2, "time": "17:40", "subject": "Re: Launch pricing",
-      "body": "Pulled them. The median is 6 active planners per workshop; the biggest pilot, Hale & Co, has 19.\n\nTwo pilots told me without being asked that they'd pay £39. I've left a comment on the brief. Could we hold the price until we've seen this week's conversions?\n\nGrace"
+      "body": "Pulled them. The median is 6 active planners per workshop; the biggest pilot, Hale & Co, has 19.\n\nTwo pilots told me without being asked that they'd pay £39. I've left a comment on the brief. Could we hold the price until we've seen this week's conversions?\n\nThe numbers are in the attached workbook: one sheet per pilot, the weekly use, and a sheet that works out a year's revenue at both prices.\n\nGrace",
+      "attachments": [
+        { "name": "Pilot usage and pricing.xlsx", "asset": "pilot-usage.xlsx", "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }
+      ]
     },
     {
       "key": "pricing-3", "replyTo": "pricing-2", "from": "ada", "to": ["grace"], "day": -1, "time": "08:05", "subject": "Re: Launch pricing", "unread": true,
@@ -70,11 +73,27 @@
     },
     {
       "key": "rc2", "from": "grace", "to": ["ada"], "day": -1, "time": "16:22", "subject": "Release candidate 2 is on staging", "unread": true,
-      "body": "Hi Ada,\n\nRelease candidate 2 is on staging now.\n\nNew since rc1:\n- guided import from a spreadsheet (try it with Priya's file)\n- a late job now pushes everything after it on the same bench\n- the tablet view no longer zooms in when you tap a job\n\nKnown issue: the weekly summary mail shows times in UTC. The fix is in progress and will be in 1.0.\n\nGrace"
+      "body": "Hi Ada,\n\nRelease candidate 2 is on staging now.\n\nNew since rc1:\n- guided import from a spreadsheet (try it with Priya's file)\n- a late job now pushes everything after it on the same bench\n- the tablet view no longer zooms in when you tap a job\n\nKnown issue: the weekly summary mail shows times in UTC. The fix is in progress and will be in 1.0.\n\nAttached: the release notes with the test results, a screenshot of the new tablet view, and Priya's order list exactly as I imported it.\n\nGrace",
+      "attachments": [
+        { "name": "Loom rc2 release notes.docx", "asset": "rc2-release-notes.docx", "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+        { "name": "rc2 tablet view.png", "asset": "rc2-tablet.png", "mime": "image/png" },
+        { "name": "Shah & Daughters open orders.csv", "asset": "shah-orders.csv", "mime": "text/csv" }
+      ]
+    },
+    {
+      "key": "webinar-deck", "from": "grace", "to": ["ada"], "day": -1, "time": "13:30", "subject": "Webinar slides for the Guild", "unread": true,
+      "body": "Hi Ada,\n\nThe Guild asked for the webinar slides as a PowerPoint file they can send to members afterwards, so here's a first cut. Six slides, about ten minutes, then the live demo with Priya's data.\n\nI've left the price off the pricing slide until Monday's review.\n\nGrace",
+      "attachments": [
+        { "name": "Loom launch webinar.pptx", "asset": "loom-webinar.pptx", "mime": "application/vnd.openxmlformats-officedocument.presentationml.presentation" }
+      ]
     },
     {
       "key": "proof", "from": "Hannah Brooks <hannah.brooks@brightline-print.example>", "to": ["ada"], "day": -1, "time": "11:47", "subject": "Your flyer proof is ready", "unread": true,
-      "body": "Hello Ada,\n\nThe proof for your A5 launch flyers (2,000 copies, 350gsm silk, printed both sides) is ready. I've checked the bleed, and the QR code scans correctly.\n\nIf you're happy, reply \"approved\" by Friday at noon and we'll print on Monday for delivery to your office next Wednesday.\n\nThe total is as quoted: £612 including VAT and delivery.\n\nKind regards,\nHannah Brooks\nAccount manager, Brightline Print\n+44 20 7946 0321"
+      "body": "Hello Ada,\n\nThe proof for your A5 launch flyers (2,000 copies, 350gsm silk, printed both sides) is ready. I've checked the bleed, and the QR code scans correctly.\n\nThe proof is attached: page 1 is the job ticket, pages 2 and 3 are the two sides. There's also a photo of the test copy we ran on the press this morning, so you can see the colours on paper.\n\nIf you're happy, reply \"approved\" by Friday at noon and we'll print on Monday for delivery to your office next Wednesday.\n\nThe total is as quoted: £612 including VAT and delivery.\n\nKind regards,\nHannah Brooks\nAccount manager, Brightline Print\n+44 20 7946 0321",
+      "attachments": [
+        { "name": "Loom flyer A5 - proof 2.pdf", "asset": "flyer-proof.pdf", "mime": "application/pdf" },
+        { "name": "Test copy from the press.jpg", "asset": "flyer-photo.jpg", "mime": "image/jpeg" }
+      ]
     },
     {
       "key": "interview", "from": "Tomás Ferreira <tomas@workshopweekly.example>", "to": ["ada"], "day": -2, "time": "14:05", "subject": "Interview request: the Loom launch",

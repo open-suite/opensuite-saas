@@ -310,7 +310,15 @@ quick reconnect are not offline.
   `web/scripts/demo-seed.mjs` with the app's own schema and engine
   (`apps/doc-format.js`, `apps/slides-doc.js` exist so it can import them);
   the pictures and PDF by `web/scripts/demo-pictures.cjs` in the test
-  browser. Comment authors and times are written as same-length stand-ins
+  browser. Mails carry attachments (`attachments` in the seed, built into
+  multipart/mixed by `demoBody`) so visitors see the cards, the PDF viewer
+  and Open in Docs/Sheets at the top of ada's inbox: the flyer proof PDF and
+  the press photo by `web/scripts/demo-attachments.cjs` (browser), the
+  .docx/.xlsx/.pptx/.csv by `web/scripts/demo-office.py` (python-docx,
+  openpyxl, python-pptx in a venv). Both write the same bytes on every run.
+  `TestDemoSeed` checks each attachment's name, type and content agree;
+  `TestDemoReset` reads ada's imported messages back as a mail program would.
+  Comment authors and times are written as same-length stand-ins
   that `demoPersonalise` swaps at reset. A document seed must end in a
   paragraph, or the editor's trailing paragraph rewrites it on first open.
   Chat cannot run on macOS, so the chat part is only exercised on a server.
