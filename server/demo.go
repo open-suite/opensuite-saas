@@ -814,7 +814,7 @@ func (s *Server) demoMail(ctx context.Context, seed *demoSeed, people map[string
 			return &mail.Address{Name: p.Name, Address: p.Email}, nil
 		}
 		if g := groups[v]; g != nil {
-			return &mail.Address{Name: g.Name, Address: g.Email}, nil
+			return &mail.Address{Name: s.groupSender(g), Address: g.Email}, nil
 		}
 		return mail.ParseAddress(v)
 	}

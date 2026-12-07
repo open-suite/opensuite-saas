@@ -186,7 +186,26 @@ func (s *Server) mailAccount(r *http.Request, u *User) (*mailAccount, int, strin
 	if g == nil || g.Role == "" {
 		return nil, 404, "No such group, or you are not one of its members."
 	}
-	return &mailAccount{ID: g.mailID, Email: g.Email, Name: g.Name, Group: g.ID, Role: g.Role}, 0, ""
+	return &mailAccount{ID: g.mailID, Email: g.Email, Name: s.groupSender(g), Group: g.ID, Role: g.Role}, 0, ""
+}
+
+// groupSender is the name a group's mail goes out under (web/src/lib/groups.js
+// senderName does the same in the app).
+func (s *Server) groupSender(g *Group) string {
+	var org string
+	s.r.QueryRow(`SELECT name FROM orgs WHERE id = ?`, g.orgID).Scan(&org)
+	return senderName(org, g.Name)
+}
+
+// senderName puts the organisation's name before the group's, "Acme
+// Sales", so a recipient sees who wrote; a group named with it already keeps its
+// name.
+func senderName(org, group string) string {
+	org, group = strings.TrimSpace(org), strings.TrimSpace(group)
+	if org == "" || strings.HasPrefix(strings.ToLower(group), strings.ToLower(org)) {
+		return group
+	}
+	return org + " " + group
 }
 
 // In a group's mailbox a viewer reads and marks what they have read; users
@@ -480,7 +499,7 @@ func (s *Server) groupOps() []*apiOp {
 		{Method: "POST", Path: "/api/v1/groups", ID: "create_group", Tag: "Groups", Summary: "Create a group", Admin: true, Write: true,
 			Desc: "A shared mailbox with an address on one of the organisation's mail domains. Add members with set_group_member.",
 			Body: object(js{
-				"name":        str("Display name, e.g. \"Sales\". Mail from the group is sent under this name."),
+				"name":        str("Display name, e.g. \"Sales\". Mail from the group goes out as the organisation's name followed by this one, e.g. \"Acme Sales\"."),
 				"username":    str("The part of the address before @: 2 to 32 lowercase letters, digits, dots or dashes."),
 				"domain":      str("A mail domain of the organisation; default is the installation's."),
 				"description": str("What the group is for."),
@@ -602,6 +621,7 @@ func (s *Server) handleGroupCreate(w http.ResponseWriter, r *http.Request, u *Us
 		}
 	}
 	go s.refreshPolicies(u.OrgID) // the organisation's groups may write to one another
+	go s.relayEnsure(g.Email)     // its own login on a relay that needs one (relayaccounts.go)
 	ok(w, s.groupIn(u.OrgID, g.ID, u))
 }
 
