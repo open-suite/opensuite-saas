@@ -34,7 +34,9 @@ export OS_DATA="$DATA"
 export OS_WEB="$ROOT/web/dist"
 export OS_SECRET="$(cat "$DATA/secret")"
 export OS_SIGNUP=open
-export OS_OPERATORS="ada@$OS_MAIL_DOMAIN"
+# Override to try a public demo login (OS_DEMO, OS_DEMO_PUBLIC from this
+# shell): the server refuses to start if the public login is an operator.
+export OS_OPERATORS="${OS_OPERATORS-ada@$OS_MAIL_DOMAIN}"
 # The content engine (web/dist-headless, built with the web app) runs in the
 # Node this shell has.
 export OS_NODE="${OS_NODE:-$(command -v node)}"

@@ -137,6 +137,79 @@ if (!state.colleague?.changed) throw new Error('run tests/e2e.cjs first: it adds
     if (!from.includes(group.email) || !from.includes(name)) throw new Error('the answer is not from the group: ' + from)
     ok('the colleague got the answer from ' + group.email)
 
+    // Sharing with the group (#16): the administrator shares a document with
+    // it by name in the Share dialog, choosing the role first; the row shows
+    // at once. The colleague, a member, finds it in Shared with me; once
+    // out of the group, she no longer does.
+    const row = (title) => `.drive-row:has(.name:text-is("${title}"))`
+    const json = (method, path, body) => A.evaluate(([method, path, body]) => fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then((r) => r.json()), [method, path, body])
+    const rota = await json('POST', '/api/docs', { kind: 'doc', title: 'Rota ' + stamp })
+    await A.goto(BASE + '/d/' + rota.id)
+    await A.waitForSelector('.paper')
+    await A.click('.btn:text-is("Share")')
+    await A.selectOption('.modal select[aria-label="Role for who you add"]', 'view')
+    await A.fill('.modal input[aria-label="Add people or groups"]', name.slice(0, 6))
+    await A.waitForSelector(`.share-options [role=option]:has-text("${group.email}")`)
+    // Timed inside the page, from the pick to the row being there.
+    const shownIn = await A.evaluate(([sel, email]) => new Promise((resolve) => {
+      const t = performance.now()
+      const obs = new MutationObserver(() => document.querySelector(sel) && (obs.disconnect(), resolve(performance.now() - t)))
+      obs.observe(document.body, { childList: true, subtree: true })
+      const opt = [...document.querySelectorAll('.share-options [role=option]')].find((o) => o.textContent.includes(email))
+      opt.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    }), [`.modal [data-share="g:${groupId}"]`, group.email])
+    if (shownIn > 100) throw new Error(`the group's row took ${Math.round(shownIn)} ms to show`)
+    if ((await A.inputValue(`.modal [data-share="g:${groupId}"] select`)) !== 'view') throw new Error('the group was not added with the role chosen first')
+    await A.click('.modal >> text=Done')
+    let shared = []
+    for (let i = 0; i < 40 && !shared.length; i++) {
+      shared = (await json('GET', '/api/v1/documents/' + rota.id)).shares || []
+      if (!shared.length) await A.waitForTimeout(100)
+    }
+    if (shared.length !== 1 || shared[0].group !== groupId || shared[0].role !== 'view') throw new Error('the server holds ' + JSON.stringify(shared))
+    ok(`shared with the group by name, its row in ${Math.round(shownIn)} ms`)
+    await B.goto(BASE + '/files/shared')
+    await B.fill('.drive-filter input', rota.title) // a long list draws only the rows in view
+    await B.waitForSelector(`a.list-row[href="/d/${rota.id}"]`, { timeout: 8000 })
+    const graceRole = await B.evaluate((id) => fetch('/api/docs').then((r) => r.json()).then((l) => l.find((d) => d.id === id)?.role), rota.id)
+    if (graceRole !== 'view') throw new Error('a member of the group has role ' + graceRole)
+    ok('a member finds it in Shared with me, to view')
+    await json('DELETE', `/api/v1/groups/${groupId}/members/${grace.id}`)
+    await B.reload()
+    await B.waitForSelector('.page-head')
+    await B.fill('.drive-filter input', rota.title)
+    await B.waitForTimeout(1000)
+    if (await B.$(`a.list-row[href="/d/${rota.id}"]`)) throw new Error('someone who left the group still has the document')
+    if (await B.evaluate((id) => fetch(`/api/docs/${id}/state`).then((r) => r.status), rota.id) !== 403) throw new Error('someone who left the group can still read it')
+    // The 403s are the point (the colleague's device may also have asked for it ahead).
+    problems.splice(0, problems.length, ...problems.filter((p) => !p.includes(rota.id) && !/^colleague console: Failed to load resource: .* 403/.test(p)))
+    ok('out of the group, out of the document')
+    await json('PUT', `/api/v1/groups/${groupId}/members/${grace.id}`, { role: 'viewer' })
+    await json('DELETE', '/api/docs/' + rota.id)
+
+    // Files and folders get the role choice too (t06.10), and a file's
+    // dialog lists who has it through its folder.
+    const folder = await json('POST', '/api/files/folders', { name: 'Shared ' + stamp })
+    const file = await A.evaluate((parent) => fetch(`/api/files/upload?name=list.txt&parent=${parent}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'names' }).then((r) => r.json()), folder.id)
+    await A.goto(BASE + '/files/folder/' + folder.id)
+    await A.click('[aria-label="Share this folder"]')
+    if ((await A.$$eval('.modal select[aria-label="Role for who you add"] option', (o) => o.map((x) => x.value).join())) !== 'edit,view') throw new Error('a folder does not offer edit and view')
+    await A.selectOption('.modal select[aria-label="Role for who you add"]', 'view')
+    await A.fill('.modal input[aria-label="Add people or groups"]', grace.name)
+    await A.keyboard.press('Enter')
+    await A.waitForSelector(`.modal [data-share="u:${grace.id}"]`)
+    await A.click('.modal >> text=Done')
+    await A.click(`${row('list.txt')} [aria-label="More"]`)
+    await A.click(`${row('list.txt')} .menu >> text=Share`)
+    await A.waitForSelector(`.modal [data-via="u:${grace.id}"]:has-text("via")`)
+    await A.fill('.modal input[aria-label="Add people or groups"]', grace.name)
+    await A.waitForSelector('.modal >> text=No one by that name, or they are on the list already.')
+    await A.click('.modal >> text=Done')
+    const graceFile = await B.evaluate((id) => fetch('/api/files').then((r) => r.json()).then((l) => l.nodes.find((n) => n.id === id)?.role), file.id)
+    if (graceFile !== 'view') throw new Error('the file in the folder shared to view has role ' + graceFile)
+    ok('a folder is shared to view, and its file lists her as having it through the folder')
+    await json('DELETE', '/api/files/' + folder.id)
+
     // The group is deleted while the colleague's device still lists it, and
     // Mail is opened again from the bare shell (as the service worker serves
     // it on https): the group's mailbox is never asked for (a 404 before).

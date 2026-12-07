@@ -146,6 +146,21 @@ export function trail(id) {
   return out
 }
 
+// viaFolders lists who can open an item through the folders above it, as
+// shares with a from (the folder's name): the people and groups each folder
+// is shared with, and a folder's owner when it is not the item's. Nearest
+// folder first, each person or group once.
+export function viaFolders(parent, owner) {
+  const out = []
+  const seen = new Set([owner])
+  const add = (key, share, from) => !seen.has(key) && seen.add(key) && out.push({ ...share, from })
+  for (let f = nodeById.value[parent], guard = 0; f && guard < 40; f = nodeById.value[f.parent], guard++) {
+    add(f.owner, { user: f.owner, role: 'owner' }, f.name)
+    for (const s of f.shares || []) add(s.group || s.user, s, f.name)
+  }
+  return out
+}
+
 export const itemHref = (i) => (i.type === 'folder' ? '/files/folder/' + i.id : i.type === 'file' ? '/files/file/' + i.id : docPath(i.ref))
 // A file's content, named by its version so the browser keeps it (the server
 // sends it cacheable when v matches).

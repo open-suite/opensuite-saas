@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
 import { AlignLeft, Bell, Check, Clock, Copy, Globe, MapPin, Pencil, Repeat, Trash2, Users, Video, X, CalendarDays, CircleHelp } from 'lucide-preact'
-import { user, toast } from '../lib/store.js'
+import { user, toast, demoOutside } from '../lib/store.js'
 import { newMeeting, meetLink } from '../lib/docs.js'
 import { cx, copyText } from '../lib/util.js'
 import { Avatar, Button, IconButton, Modal } from '../ui.jsx'
@@ -534,6 +534,7 @@ export function EventEditor() {
           <div class="ev-row"><Users size={17} />
             <div class="grow">
               <GuestField guests={f.guests} onChange={(guests) => set({ guests })} />
+              {demoOutside(f.guests.map((g) => g.email)) && <div class="demo-note" role="status" style={{ marginTop: 8 }}>The public demo invites only people with Open Suite addresses. The event is saved, but guests elsewhere are not told.</div>}
               <Availability form={f} startMs={startMs} endMs={endMs} self={d.ev.uid} />
             </div>
           </div>

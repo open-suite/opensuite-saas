@@ -149,7 +149,7 @@ func (src *imapSource) source() importSource {
 }
 
 type fakeEmail struct {
-	box, msgID, receivedAt string
+	id, box, msgID, receivedAt string
 	keywords               map[string]bool
 }
 
@@ -186,16 +186,32 @@ func (f *fakeSink) createMailbox(_ context.Context, name, parent, role string) (
 	return id, nil
 }
 
-func (f *fakeSink) messageIDs(_ context.Context, box string) (map[string]bool, error) {
+func (f *fakeSink) messageIDs(_ context.Context, box string) (map[string]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := map[string]bool{}
+	out := map[string]string{}
 	for _, e := range f.emails {
-		if e.box == box && e.msgID != "" {
-			out[e.msgID] = true
+		if (box == "" || e.box == box) && e.msgID != "" {
+			out[e.msgID] = e.id
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeSink) addToMailbox(_ context.Context, ids []string, box string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, id := range ids {
+		if slices.ContainsFunc(f.emails, func(e fakeEmail) bool { return e.id == id && e.box == box }) {
+			continue
+		}
+		if i := slices.IndexFunc(f.emails, func(e fakeEmail) bool { return e.id == id }); i >= 0 {
+			c := f.emails[i]
+			c.box = box
+			f.emails = append(f.emails, c)
+		}
+	}
+	return nil
 }
 
 func (f *fakeSink) upload(_ context.Context, r io.Reader, size int64) (string, error) {
@@ -215,10 +231,10 @@ func (f *fakeSink) upload(_ context.Context, r io.Reader, size int64) (string, e
 	return id, nil
 }
 
-func (f *fakeSink) importEmails(_ context.Context, emails map[string]sinkEmail) (map[string]string, error) {
+func (f *fakeSink) importEmails(_ context.Context, emails map[string]sinkEmail) (map[string]string, map[string]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	refused := map[string]string{}
+	created, refused := map[string]string{}, map[string]string{}
 	for k, e := range emails {
 		raw := f.blobs[e.BlobID]
 		id := messageID(raw)
@@ -227,11 +243,27 @@ func (f *fakeSink) importEmails(_ context.Context, emails map[string]sinkEmail) 
 			refused[k] = "refused for the test"
 			continue
 		}
+		f.n++
+		created[k] = "e" + strconv.Itoa(f.n)
 		for box := range e.MailboxIDs {
-			f.emails = append(f.emails, fakeEmail{box: box, msgID: id, receivedAt: e.ReceivedAt, keywords: e.Keywords})
+			f.emails = append(f.emails, fakeEmail{id: created[k], box: box, msgID: id, receivedAt: e.ReceivedAt, keywords: e.Keywords})
 		}
 	}
-	return refused, nil
+	return created, refused, nil
+}
+
+// boxesOf lists the folders one message is in.
+func (f *fakeSink) boxesOf(msgID string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, e := range f.emails {
+		if e.msgID == msgID {
+			out = append(out, e.box)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (f *fakeSink) count(box string) int {
@@ -302,7 +334,7 @@ func TestImportResume(t *testing.T) {
 
 	sink := newFakeSink()
 	target := &importTarget{Email: "alice@office.test", Account: "acct", OrgID: orgID}
-	id, err := s.upsertImport(orgID, userID, target, src.source(), nil)
+	id, err := s.upsertImport(orgID, userID, target, src.source(), nil, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -527,7 +559,7 @@ func TestImportAuthorization(t *testing.T) {
 		if c.u == alice && !c.group {
 			src.Username = "other" // a second import of the same mailbox
 		}
-		id, err := o.s.upsertImport(tg.OrgID, c.u.ID, tg, src, nil)
+		id, err := o.s.upsertImport(tg.OrgID, c.u.ID, tg, src, nil, 0, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -574,7 +606,7 @@ func TestImportInBackground(t *testing.T) {
 	}
 	bob := o.s.userByID(o.ids["bob"])
 	tg, _, _ := o.s.importTargetFor(bob, "")
-	id, _ := o.s.upsertImport(tg.OrgID, bob.ID, tg, src.source(), nil)
+	id, _ := o.s.upsertImport(tg.OrgID, bob.ID, tg, src.source(), nil, 0, false)
 	o.s.w.Exec(`UPDATE mail_imports SET secret = ? WHERE id = ?`, o.s.sealSecret(id, "old-password"), id)
 	// As after a restart: the pending import is found and resumed.
 	o.s.mailImportResume(context.Background())

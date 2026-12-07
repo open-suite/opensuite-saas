@@ -277,6 +277,12 @@ body:has(.modal-back) .toasts { top: 12px; bottom: auto; }
 .list-row:last-child { border-bottom: 0; }
 a.list-row:hover, .list-row.hover:hover { background: var(--canvas); text-decoration: none; }
 .list-row .sub { color: var(--muted); font-size: 12.5px; }
+/* The Share dialog (apps/docs.jsx): completion under the field, groups' icon. */
+.share-gicon { display: inline-grid; place-items: center; flex: none; border-radius: 50%; background: var(--sunken); color: var(--muted); }
+.share-options { margin-top: 6px; overflow: hidden; }
+.share-options .list-row { width: 100%; min-height: 40px; padding: 6px 12px; gap: 10px; border: 0; border-bottom: 1px solid var(--line); background: transparent; text-align: left; font: inherit; cursor: pointer; }
+.share-options .list-row:last-child { border-bottom: 0; }
+.share-options .list-row.hot { background: var(--sunken); }
 .kind-icon { width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; flex: none; }
 .kind-doc { background: var(--accent-soft); color: var(--accent); }
 .kind-sheet { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
@@ -319,6 +325,12 @@ table.table { width: 100%; border-collapse: collapse; }
 .auth-card h1 { font-size: 21px; }
 .auth-card .foot { text-align: center; color: var(--muted); font-size: 13px; }
 .form-error { padding: 9px 12px; border-radius: var(--radius); background: var(--danger-soft); color: var(--danger); font-weight: 550; font-size: 13px; }
+/* What the shared demo login may not do, said where the control would be. */
+.demo-note { padding: 9px 12px; border-radius: var(--radius); background: var(--accent-soft); color: var(--ink); font-size: 13px; line-height: 1.45; }
+.demo-try { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--canvas); }
+.demo-try .demo-cred { font-family: var(--mono); font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+.auth-or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12.5px; }
+.auth-or::before, .auth-or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
 
 /* --- home ------------------------------------------------------------- */
 .quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 22px; }

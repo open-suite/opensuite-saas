@@ -6,7 +6,7 @@ package main
 // through docs.folder_id.
 //
 // Access works like documents (owner, everyone in the organisation, named
-// people) and is inherited: whoever may open a folder may open what is inside
+// people, groups: shares.go) and is inherited: whoever may open a folder may open what is inside
 // it, and the owner of a folder owns its contents.
 
 import (
@@ -87,7 +87,7 @@ type Node struct {
 	Link    string  `json:"link,omitempty"` // public link token, shown to the owner only
 	Shares  []Share `json:"shares"`
 
-	share string // the caller's own entry in node_shares
+	share string // the caller's own role in node_shares, or through a group
 }
 
 const nodeCols = `n.id, n.kind, n.name, n.parent_id, n.owner_id, n.access, n.mime, n.size, n.created, n.updated, n.trashed, n.link`
@@ -141,9 +141,9 @@ func (s *Server) filePath(id string) string {
 func (s *Server) nodeRole(u *User, id string) (role string, node *Node, trashed bool) {
 	cur := id
 	for depth := 0; cur != "" && depth <= maxNodeDepth+1; depth++ {
-		var share string
-		n, err := scanNode(s.r.QueryRow(`SELECT `+nodeCols+`, coalesce(sh.role, '') FROM nodes n
-			LEFT JOIN node_shares sh ON sh.node_id = n.id AND sh.user_id = ?1 WHERE n.id = ?2 AND n.org_id = ?3`, u.ID, cur, u.OrgID), &share)
+		var share, via string
+		n, err := scanNode(s.r.QueryRow(`SELECT `+nodeCols+`, coalesce(sh.role, ''), `+nodeViaGroups+` FROM nodes n
+			LEFT JOIN node_shares sh ON sh.node_id = n.id AND sh.user_id = ?1 WHERE n.id = ?2 AND n.org_id = ?3`, u.ID, cur, u.OrgID), &share, &via)
 		if err != nil {
 			if depth == 0 {
 				return "", nil, false
@@ -156,7 +156,7 @@ func (s *Server) nodeRole(u *User, id string) (role string, node *Node, trashed 
 		if n.Trashed > 0 {
 			trashed = true
 		}
-		role = bestRole(role, roleOf(u, n.Owner, n.Access, share))
+		role = bestRole(role, roleOf(u, n.Owner, n.Access, bestRole(share, via)))
 		cur = n.Parent
 	}
 	if node != nil {
@@ -178,16 +178,16 @@ type nodeTree struct {
 
 func (s *Server) nodeTree(u *User) *nodeTree {
 	t := &nodeTree{u: u, nodes: map[string]*Node{}, role: map[string]string{}, gone: map[string]bool{}}
-	rows, err := s.r.Query(`SELECT `+nodeCols+`, coalesce(sh.role, '') FROM nodes n
+	rows, err := s.r.Query(`SELECT `+nodeCols+`, coalesce(sh.role, ''), `+nodeViaGroups+` FROM nodes n
 		LEFT JOIN node_shares sh ON sh.node_id = n.id AND sh.user_id = ?1 WHERE n.org_id = ?2`, u.ID, u.OrgID)
 	if err != nil {
 		return t
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var share string
-		if n, err := scanNode(rows, &share); err == nil {
-			n.share = share
+		var share, via string
+		if n, err := scanNode(rows, &share, &via); err == nil {
+			n.share = bestRole(share, via)
 			t.nodes[n.ID] = n
 		}
 	}
@@ -246,33 +246,15 @@ func (s *Server) fileList(u *User) []*Node {
 		out = append(out, n)
 		idx[id] = n
 	}
-	rows, err := s.r.Query(`SELECT sh.node_id, sh.user_id, sh.role FROM node_shares sh JOIN nodes n ON n.id = sh.node_id WHERE n.org_id = ?`, u.OrgID)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			var sh Share
-			rows.Scan(&id, &sh.User, &sh.Role)
-			if n := idx[id]; n != nil {
-				n.Shares = append(n.Shares, sh)
-			}
+	for id, list := range s.orgShares(nodeShareTables, "nodes", u.OrgID) {
+		if n := idx[id]; n != nil {
+			n.Shares = list
 		}
 	}
 	return out
 }
 
-func (s *Server) nodeShares(n *Node) {
-	rows, err := s.r.Query(`SELECT user_id, role FROM node_shares WHERE node_id = ?`, n.ID)
-	if err != nil {
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var sh Share
-		rows.Scan(&sh.User, &sh.Role)
-		n.Shares = append(n.Shares, sh)
-	}
-}
+func (s *Server) nodeShares(n *Node) { n.Shares = s.itemShares(nodeShareTables, n.ID) }
 
 func (s *Server) orgFileBytes(orgID string) int64 {
 	var n int64
@@ -597,15 +579,7 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request, u *Use
 		}
 		if in.Shares != nil {
 			if tx, err := s.w.Begin(); err == nil {
-				tx.Exec(`DELETE FROM node_shares WHERE node_id = ?`, id)
-				for _, sh := range *in.Shares {
-					if sh.Role != "view" {
-						sh.Role = "edit"
-					}
-					// Only people in the same organisation can be added.
-					tx.Exec(`INSERT OR IGNORE INTO node_shares(node_id, user_id, role) SELECT ?, id, ? FROM users WHERE id = ? AND org_id = ?`,
-						id, sh.Role, sh.User, u.OrgID)
-				}
+				writeShares(tx, nodeShareTables, id, u.OrgID, *in.Shares, "edit", "view")
 				tx.Commit()
 			}
 		}

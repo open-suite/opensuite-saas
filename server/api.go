@@ -222,7 +222,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, u *User) {
 	_, g := s.apiCaller(r)
 	ok(w, map[string]any{
 		"user":     map[string]any{"id": u.ID, "name": u.Name, "email": u.Email, "role": u.Role, "agent": u.isAgent()},
-		"org":      map[string]any{"id": u.OrgID, "name": orgName, "plan": plan, "limits": planFor(plan)},
+		"org":      map[string]any{"id": u.OrgID, "name": orgName, "plan": plan, "limits": s.limitsFor(u.OrgID, plan)},
 		"readOnly": g != nil && g.ReadOnly,
 	})
 }
@@ -382,14 +382,14 @@ func (s *Server) fileOps() []*apiOp {
 			Body: object(js{"name": str(""), "parent": str("Parent folder id; absent for your top level.")}, "name"), Result: ref("Node"), H: s.handleFolderCreate},
 		{Method: "PATCH", Path: "/api/v1/files/{id}", ID: "update_file", Tag: "Files", Summary: "Rename, move, trash, share or publish a file or folder", Write: true,
 			Desc: "Everyone who may edit can rename and move within a shared folder. Only the owner can change access, share, put in the trash or switch the public link on and off. " +
-				"`shares` replaces the whole list of people it is shared with.",
+				"`shares` replaces the whole list of people and groups it is shared with.",
 			Params: []apiParam{id},
 			Body: object(js{
 				"name":    str("New name."),
 				"parent":  str("Folder to move it into; empty string for your top level."),
 				"access":  enum("org lets everyone in the organisation edit.", "private", "org"),
 				"trashed": boolean("Put in or take out of the trash."),
-				"shares":  array(object(js{"user": str("Member id."), "role": enum("", "view", "edit")}, "user"), "People it is shared with."),
+				"shares":  array(object(js{"user": str("Member id. Give either user or group."), "group": str("Group id: everyone in the group has the role, as its membership changes."), "role": enum("", "view", "edit")}, "role"), "People and groups it is shared with."),
 				"link":    boolean("Switch the public link on or off. Anyone with the link can download."),
 			}),
 			Result: with(ref("Node"), js{"publicUrl": str("")}), H: s.handleFileUpdateV1},
@@ -524,7 +524,7 @@ func (s *Server) docOps() []*apiOp {
 				"folder":  str("Folder to file it in; empty string for the owner's top level."),
 				"access":  enum("org lets everyone in the organisation edit.", "private", "org"),
 				"trashed": boolean(""),
-				"shares":  array(shareSchema, "People it is shared with."),
+				"shares":  array(shareSchema, "People and groups it is shared with."),
 			}),
 			Result: ref("Doc"), H: s.handleDocUpdateV1},
 		{Method: "DELETE", Path: "/api/v1/documents/{id}", ID: "delete_document", Tag: "Documents", Summary: "Delete a document for good", Write: true,
