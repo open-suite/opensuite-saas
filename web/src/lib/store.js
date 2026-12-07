@@ -61,6 +61,9 @@ export function demoOutside(emails) {
 }
 
 export const peopleById = computed(() => Object.fromEntries(people.value.map((p) => [p.id, p])))
+// The organisation's groups (shared inboxes), with their members.
+export const groups = computed(() => boot.value?.groups || [])
+export const groupsById = computed(() => Object.fromEntries(groups.value.map((g) => [g.id, g])))
 export const peopleByMx = computed(() => Object.fromEntries(people.value.map((p) => [p.mx, p])))
 export const peopleByEmail = computed(() => Object.fromEntries(people.value.map((p) => [p.email.toLowerCase(), p])))
 

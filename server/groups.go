@@ -694,7 +694,9 @@ func (s *Server) handleGroupDelete(w http.ResponseWriter, r *http.Request, u *Us
 		fail(w, 502, "The mail service could not delete the group. Try again in a minute.")
 		return
 	}
+	shared := s.groupDocs(g.ID) // before the delete takes its shares with it
 	s.w.Exec(`DELETE FROM mail_groups WHERE id = ?`, g.ID)
+	s.groupAccessChanged(shared, g.orgID)
 	go s.refreshPolicies(u.OrgID)
 	ok(w, map[string]bool{"ok": true})
 }
@@ -767,6 +769,7 @@ func (s *Server) handleGroupMemberRemove(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Server) memberChanged(g *Group) {
+	s.groupAccessChanged(s.groupDocs(g.ID), g.orgID)
 	if g.Posting == "members" {
 		go s.refreshPolicies(g.orgID)
 	}

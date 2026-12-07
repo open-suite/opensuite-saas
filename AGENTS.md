@@ -398,6 +398,20 @@ quick reconnect are not offline.
   seed's (`groups` in `demo/seed.json`), importing their mail through a
   member's account. The engine refuses to delete a group that still has
   members, so `groupDeleteMail` drops memberships in the same call.
+- **Sharing with a group** (`server/shares.go`, added 2026-12-07, #16).
+  `doc_group_shares` and `node_group_shares` beside the people tables; a
+  `Share` is `{user}` or `{group}` with a role. Nothing is copied to the
+  members: `viaGroups` is an SQL expression folded into the person's own
+  share in `docRole`, `nodeRole`, `nodeTree`, `docList` and `searchDocs`,
+  so access is whatever the membership is now (every group role counts).
+  `writeShares` is the only writer and keeps people and groups to the
+  organisation. A membership change or deletion calls `groupAccessChanged`
+  with `groupDocs` (listed before a delete): open editors of those documents
+  reconnect with their new role, and Files screens list again. The Share
+  dialog (`ShareDialog` in `apps/docs.jsx`) completes people and groups from
+  the boot object, takes the role before adding, and lists access through
+  folders (`viaFolders` in `lib/files.js`); files and folders keep edit and
+  view only. Checks: `TestShareWithGroup`, `tests/e2e-groups.cjs`.
 - **Web**: `lib/mail.js` makes one box per mailbox (`own`, `boxFor(group)`)
   and routes pushes by account id; the old single-mailbox exports remain
   for home, calendar and search. `apps/groups.jsx` is Admin → Groups and the
