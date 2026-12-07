@@ -54,6 +54,66 @@ const (
 type demoConfig struct {
 	org       string
 	passwords map[string]string // login (the part before the @) -> password
+	// public is the login whose address and password the sign-in page shows
+	// to everyone (OS_DEMO_PUBLIC), "" for none; publicEmail is its address.
+	public, publicEmail string
+}
+
+// demoSettings reads OS_DEMO and OS_DEMO_PUBLIC. The public login is shared
+// with anyone who opens the sign-in page, so it must never be a platform
+// operator: an operator has power over every organisation. The server does
+// not start with such a setting.
+func demoSettings(cfg Config) (*demoConfig, error) {
+	public := strings.ToLower(strings.TrimSpace(cfg.DemoPublic))
+	if cfg.Demo == "" {
+		if public != "" {
+			return nil, errf("OS_DEMO_PUBLIC is set but OS_DEMO is not: there is no demo organisation to sign in to")
+		}
+		return nil, nil
+	}
+	c, err := parseDemo(cfg.Demo)
+	if err != nil || public == "" {
+		return c, err
+	}
+	public = strings.TrimSuffix(public, "@"+cfg.MailDomain)
+	if c.passwords[public] == "" {
+		return nil, errf("OS_DEMO_PUBLIC: %q is not one of the logins in OS_DEMO", public)
+	}
+	email := public + "@" + cfg.MailDomain
+	if slices.Contains(cfg.Operators, email) || slices.Contains(cfg.Operators, public) {
+		return nil, errf("OS_DEMO_PUBLIC: %s is in OS_OPERATORS. Its password is shown to everyone, and an operator has power over every organisation. Make a separate operator login (an account in another organisation) and name that in OS_OPERATORS instead", email)
+	}
+	c.public, c.publicEmail = public, email
+	return c, nil
+}
+
+// demoPublic tells whether u is the demo login anyone may use. What visitors
+// share they must not be able to take for themselves: its password, name and
+// address, API tokens and connected apps, and its place in the organisation.
+func (s *Server) demoPublic(u *User) bool {
+	return u != nil && s.demo != nil && s.demo.public != "" && strings.EqualFold(u.Email, s.demo.publicEmail)
+}
+
+// demoOpen tells whether orgID is the demo organisation with a public login.
+// Whatever its plan, it mails only addresses hosted here: anyone could
+// otherwise use it to send spam.
+func (s *Server) demoOpen(orgID string) bool {
+	return s.demo != nil && s.demo.public != "" && orgID == s.demo.org
+}
+
+// limitsFor is the plan's limits as they apply to this organisation.
+func (s *Server) limitsFor(orgID, plan string) Plan {
+	p := planFor(plan)
+	if s.demoOpen(orgID) {
+		p.MailOutside = false
+	}
+	return p
+}
+
+// demoRefused is the answer to anything the public demo login may not do.
+// The app does not offer these controls to it; this is for other callers.
+func demoRefused(w http.ResponseWriter, what string) {
+	fail(w, 403, "Not in the public demo: "+what+" Sign up for your own organisation to do this.")
 }
 
 // The story. Times are relative to the reset: hours before it, days before

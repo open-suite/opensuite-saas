@@ -102,6 +102,8 @@ function People() {
   const list = people.value
   const lim = org.value.limits
   const mailDomains = org.value.mailDomains || [boot.value.mailDomain]
+  // The public demo's shared login: the server refuses any change to it.
+  const shared = org.value.demo && boot.value.demo?.login
   // A role or status change shows at once and is sent behind; a refusal puts
   // the row back. A new password has to come from the server.
   const act = async (p, body, done) => {
@@ -154,11 +156,13 @@ function People() {
                 <td>
                   <div class="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                     {p.status === 'suspended' ? <span class="badge badge-warn">Suspended</span> : <span class={cx('badge', p.role !== 'member' && 'badge-accent')}>{roleName[p.role]}</span>}
-                    {p.agent && <span class="badge" title="No password. Works through the API with tokens.">Agent</span>}                  </div>
+                    {p.agent && <span class="badge" title="No password. Works through the API with tokens.">Agent</span>}
+                    {p.email === shared && <span class="badge" title="Everyone trying the demo signs in as this person, so nobody can change, suspend or remove them.">Shared demo sign-in</span>}
+                  </div>
                 </td>
                 <td class="muted">{p.seen ? when(p.seen * 1000) : 'Never'}</td>
                 <td style={{ textAlign: 'right' }}>
-                  {p.id !== me.id && (p.role !== 'owner' || me.role === 'owner') && (
+                  {p.id !== me.id && p.email !== shared && (p.role !== 'owner' || me.role === 'owner') && (
                     <Menu align="right" trigger={<IconButton icon={MoreHorizontal} label={'Manage ' + p.name} />} items={[
                       p.role !== 'member' && { label: 'Make member', icon: ShieldCheck, onSelect: () => act(p, { role: 'member' }, 'Role changed') },
                       p.role !== 'admin' && { label: 'Make administrator', icon: ShieldCheck, onSelect: () => act(p, { role: 'admin' }, 'Role changed') },
@@ -332,7 +336,7 @@ function Organisation() {
         <div class="row"><span class="grow">People</span><b>{people.value.length} / {lim.maxUsers}</b></div>
         <div class="row"><span class="grow">Groups</span><b>{groups.value.length} / {lim.maxGroups}</b></div>
         <div class="row"><span class="grow">Custom domains</span><b>{data ? data.domains.filter((d) => !d.included).length : '…'} / {lim.domains}</b></div>
-        <div class="row"><span class="grow">Mail to other providers</span><b>{lim.mailOutside ? 'Yes' : 'No, Open Suite addresses only'}</b></div>
+        <div class="row"><span class="grow">Mail to other providers</span><b>{lim.mailOutside ? 'Yes' : org.value.demo ? 'Not in the public demo' : 'No, Open Suite addresses only'}</b></div>
         <div class="row"><span class="grow">Storage <span class="muted">· files {bytes(data?.usage?.files || 0)}, documents {bytes(Math.max(0, used - (data?.usage?.files || 0)))}</span></span><b>{bytes(used)} / {lim.storageGB} GB</b></div>
         <div style={{ height: 6, borderRadius: 3, background: 'var(--sunken)', overflow: 'hidden' }}><div style={{ width: pct + '%', height: '100%', background: 'var(--accent)' }} /></div>
       </div>

@@ -222,7 +222,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, u *User) {
 	_, g := s.apiCaller(r)
 	ok(w, map[string]any{
 		"user":     map[string]any{"id": u.ID, "name": u.Name, "email": u.Email, "role": u.Role, "agent": u.isAgent()},
-		"org":      map[string]any{"id": u.OrgID, "name": orgName, "plan": plan, "limits": planFor(plan)},
+		"org":      map[string]any{"id": u.OrgID, "name": orgName, "plan": plan, "limits": s.limitsFor(u.OrgID, plan)},
 		"readOnly": g != nil && g.ReadOnly,
 	})
 }

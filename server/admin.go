@@ -92,7 +92,7 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request, u *
 		"people":  s.people(u.OrgID),
 		"domains": s.orgDomains(u.OrgID),
 		"usage":   map[string]any{"storage": s.orgUsage(u.OrgID), "files": s.orgFileBytes(u.OrgID)},
-		"limits":  planFor(plan),
+		"limits":  s.limitsFor(u.OrgID, plan),
 		"plan":    plan,
 	})
 }
@@ -223,6 +223,13 @@ func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request, u *Use
 		fail(w, 400, "bad request")
 		return
 	}
+	// Visitors share the demo login, so nobody may take it from the others:
+	// not its name, role or password, and it is never suspended.
+	if s.demoPublic(t) && ((in.Name != nil && strings.TrimSpace(*in.Name) != "" && strings.TrimSpace(*in.Name) != t.Name) ||
+		(in.Role != nil && *in.Role != t.Role) || (in.Status != nil && *in.Status != t.Status) || in.ResetPassword) {
+		demoRefused(w, t.Name+" is the demo's shared sign-in, so it stays as it is.")
+		return
+	}
 	if in.ResetPassword && t.isAgent() {
 		fail(w, 409, "Agents have no password. They sign in with API tokens.")
 		return
@@ -286,6 +293,10 @@ func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request, u *Use
 	}
 	if t.ID == u.ID {
 		fail(w, 409, "You can't delete your own account.")
+		return
+	}
+	if s.demoPublic(t) {
+		demoRefused(w, t.Name+" is the demo's shared sign-in, so it can't be removed.")
 		return
 	}
 	if t.Role == "owner" && (u.Role != "owner" || s.ownerCount(u.OrgID) <= 1) {

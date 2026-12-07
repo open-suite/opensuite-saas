@@ -286,6 +286,28 @@ quick reconnect are not offline.
   paragraph, or the editor's trailing paragraph rewrites it on first open.
   Chat cannot run on macOS, so the chat part is only exercised on a server.
 
+- **Public demo login** (`OS_DEMO_PUBLIC`, `demoSettings` and `demoPublic`
+  in `server/demo.go`, added 2026-12-07). One login of `OS_DEMO` (ada, the
+  owner) is shown with its password on the sign-in page, with "Try the demo"
+  (one `POST /api/login`). The boot object carries only that login's
+  password (`boot.demo`), signed in or out, so the sign-in page has it after
+  signing out. The server will not start if that login is in
+  `OS_OPERATORS`: an operator rules every organisation. Limits, all checked
+  on the server: the shared login cannot change its password or name, make
+  API tokens (its own or an agent's) or approve OAuth connections; nobody
+  can rename, demote, suspend, reset or remove it (`handleUserUpdate`,
+  `handleUserDelete`); no route changes anyone's sign-in address. The demo
+  organisation mails only addresses hosted here whatever its plan
+  (`limitsFor`, used by `recipientsAllowed` and in boot and the admin
+  overview). Its sign-in limit is 60 per 5 minutes per network address,
+  not 10, because the password is public and visitors share networks. The
+  app hides those controls and shows a `.demo-note` instead
+  (`user.demo`, `org.demo`, `demoOutside` in `lib/store.js` for mail and
+  invitations to other providers). Everything else, the plan's limits
+  included, is as for any organisation; the morning reset is the cleanup.
+  Tests: `server/demo_public_test.go`, the last part of
+  `tests/e2e-signup.cjs`.
+
 ## The public API, MCP server and agents (added 2026-11-26)
 
 - **One table.** Every operation of `/api/v1` is an `apiOp` in `api.go` (or
@@ -525,10 +547,21 @@ go-imap gotchas:
   `het` on Tailscale (`ssh -o ProxyCommand='ssh -W %h:%p root@100.67.188.28'`).
 - An unused organisation "Kenton Asian" (`4568p3mjep`) is left there from
   a mix-up; Kenton Asian has its own installation (below).
-- Deploy: `OS_OPERATORS=ada@demo.opensuite.online OS_SIGNUP=open OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_DEMO=file:/etc/opensuite/demo OS_ORG_DOMAIN_SUFFIX=opensuite.online OS_MAIL_HOST=mail.opensuite.online deploy/deploy.sh root@95.217.109.206 office.demo.opensuite.online file:/etc/opensuite/acme-email demo.opensuite.online`
+- Deploy: `OS_OPERATORS=ops@ops.opensuite.online OS_DEMO_PUBLIC=ada OS_SIGNUP=open OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_DEMO=file:/etc/opensuite/demo OS_ORG_DOMAIN_SUFFIX=opensuite.online OS_MAIL_HOST=mail.opensuite.online deploy/deploy.sh root@95.217.109.206 office.demo.opensuite.online file:/etc/opensuite/acme-email demo.opensuite.online`
   The settings are rewritten on every deploy, so pass all of them each time.
   `/etc/opensuite/demo` names "Analytical Engines" (`j7axt4urdx`) and the
-  two demo passwords. The `opensuite-demo-reset` systemd timer on the box
+  two demo passwords. ada's password is public (`OS_DEMO_PUBLIC`), so ada is
+  no longer an operator and the server refuses to start if she is.
+- The operator login `ops@ops.opensuite.online` is an account in its own
+  organisation, not the demo's (the demo reset would remove it, and anyone
+  signed in as ada could see it). Until 2026-12-07 ada was the operator, so
+  the owner makes it once, before the first deploy with `OS_DEMO_PUBLIC`: open
+  `https://office.demo.opensuite.online/signup`, organisation "Open Suite
+  operators" with the address `ops` (giving the domain
+  `ops.opensuite.online`), name "Operator", address `ops`, a long password
+  kept in the handover notes. If `ops` is taken, use another name and put
+  its address in `OS_OPERATORS`. Then deploy with the line above; Admin →
+  All organisations (and the demo reset) are then reached as that login. The `opensuite-demo-reset` systemd timer on the box
   belonged to the old k3s stack and has nothing left to reset.
 - Mail there is `@demo.opensuite.online` (the old stack's domain, whose MX,
   SPF, DKIM and DMARC already exist for Brevo). Outbound goes through Brevo
@@ -538,8 +571,9 @@ go-imap gotchas:
   That is safe only because free organisations cannot mail other providers
   (`recipientsAllowed` in `server/mail.go`); the demo's own organisation is on
   the team plan. Keep that check before anything else that sends mail.
-- Test accounts: `ada` (owner and operator) and `grace.hopper`; passwords are
-  in the handover notes, not in the repo. `opensuite move-address <old> <new>`
+- Test accounts: `ada` (owner, the public demo login shown on the sign-in
+  page) and `grace.hopper`; passwords are in the handover notes, not in the
+  repo. The operator is the separate `ops` login above. `opensuite move-address <old> <new>`
   moved them from `@office.demo.opensuite.online`.
 - The production name `office.opensuite.online` has no DNS record yet (DNS is
   at Namecheap; no API access from here).

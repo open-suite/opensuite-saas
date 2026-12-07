@@ -674,6 +674,9 @@ func (s *Server) callsAllowed(ctx context.Context, u *User, acct *mailAccount, c
 		return 403, "That is not available in a group's mailbox."
 	}
 	if !s.recipientsAllowed(u, calls) {
+		if s.demoOpen(u.OrgID) {
+			return 403, "The public demo sends mail only to addresses on Open Suite."
+		}
 		return 403, "Your organisation's plan sends mail only to addresses on Open Suite."
 	}
 	if !s.sendersAllowed(ctx, u, acct, calls) {
@@ -695,7 +698,7 @@ type jmapAddr struct {
 func (s *Server) recipientsAllowed(u *User, calls [][]json.RawMessage) bool {
 	var plan string
 	s.r.QueryRow(`SELECT plan FROM orgs WHERE id = ?`, u.OrgID).Scan(&plan)
-	if planFor(plan).MailOutside {
+	if s.limitsFor(u.OrgID, plan).MailOutside {
 		return true
 	}
 	created := map[string]bool{}  // made with Email/set

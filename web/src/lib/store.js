@@ -26,7 +26,7 @@ function initial() {
 // signing out (or a reload) that screen paints at once instead of waiting
 // for the server. ended is the address of a session the server ended (a
 // password reset, a suspension), for the sign-in screen to explain and fill in.
-export const signedOut = (b, ended) => ({ domain: b?.domain, mailDomain: b?.mailDomain, signup: b?.signup, orgDomainSuffix: b?.orgDomainSuffix, user: null, ...(ended && { ended }) })
+export const signedOut = (b, ended) => ({ domain: b?.domain, mailDomain: b?.mailDomain, signup: b?.signup, orgDomainSuffix: b?.orgDomainSuffix, demo: b?.demo, user: null, ...(ended && { ended }) })
 
 function persist(b) {
   try {
@@ -45,6 +45,20 @@ export const people = computed(() => boot.value?.people || [])
 export const docs = computed(() => boot.value?.docs || [])
 export const meetings = computed(() => boot.value?.meetings || [])
 export const isAdmin = computed(() => ['owner', 'admin'].includes(user.value?.role))
+
+// demoOutside: in the public demo, whether any of these addresses is on a
+// domain not hosted here, as far as the device can tell, so a note can say
+// before sending that such mail is not sent. The server decides
+// (server/demo.go); another organisation's own domain looks outside.
+export function demoOutside(emails) {
+  const b = boot.value
+  if (!b?.org?.demo) return false
+  const hosted = [b.mailDomain, ...(b.org.mailDomains || [])]
+  return emails.some((a) => {
+    const d = (a.split('@')[1] || '').toLowerCase()
+    return /\.[a-z]{2,}$/.test(d) && !hosted.includes(d) && !(b.orgDomainSuffix && d.endsWith('.' + b.orgDomainSuffix))
+  })
+}
 
 export const peopleById = computed(() => Object.fromEntries(people.value.map((p) => [p.id, p])))
 export const peopleByMx = computed(() => Object.fromEntries(people.value.map((p) => [p.mx, p])))
