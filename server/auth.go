@@ -314,7 +314,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if ambiguous {
 		key = typed
 	}
-	if !s.lim.allow("login:"+clientIP(r)+":"+key, 10, 5*time.Minute) {
+	// The public demo's password is on the sign-in page, so there is nothing
+	// to guess, and many visitors can share one network (a classroom, an
+	// office). Its limit only keeps one address from making the server hash
+	// passwords all day.
+	limit := 10
+	if s.demo != nil && s.demo.public != "" && email == s.demo.publicEmail {
+		limit = 60
+	}
+	if !s.lim.allow("login:"+clientIP(r)+":"+key, limit, 5*time.Minute) {
 		fail(w, 429, "Too many attempts. Wait a few minutes and try again.")
 		return
 	}
@@ -357,6 +365,10 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSetPassword(w http.ResponseWriter, r *http.Request, u *User) {
+	if s.demoPublic(u) {
+		demoRefused(w, "the demo's password is shared, so it can't be changed.")
+		return
+	}
 	var in struct{ Current, Password string }
 	if readJSON(r, &in) != nil || len(cleanPassword(in.Password)) < 10 {
 		fail(w, 400, "Choose a password of at least 10 characters.")
@@ -389,6 +401,10 @@ func (s *Server) handleSetPassword(w http.ResponseWriter, r *http.Request, u *Us
 }
 
 func (s *Server) handleSetProfile(w http.ResponseWriter, r *http.Request, u *User) {
+	if s.demoPublic(u) {
+		demoRefused(w, "the demo account's name can't be changed.")
+		return
+	}
 	var in struct{ Name string }
 	if readJSON(r, &in) != nil || strings.TrimSpace(in.Name) == "" {
 		fail(w, 400, "Enter a name.")
@@ -412,6 +428,11 @@ func (s *Server) boot(u *User) map[string]any {
 		// Set when organisations get <slug>.<suffix> (orgdomain.go).
 		"orgDomainSuffix": s.cfg.OrgDomainSuffix,
 	}
+	// The demo login anyone may use, for the sign-in page's "Try the demo".
+	// Only this one: the demo's other passwords never leave the server.
+	if s.demo != nil && s.demo.public != "" {
+		base["demo"] = map[string]string{"login": s.demo.publicEmail, "password": s.demo.passwords[s.demo.public]}
+	}
 	if u == nil {
 		base["user"] = nil
 		return base
@@ -421,9 +442,12 @@ func (s *Server) boot(u *User) map[string]any {
 	base["user"] = map[string]any{
 		"id": u.ID, "name": u.Name, "email": u.Email, "role": u.Role,
 		"mustChange": u.MustChange, "operator": s.isOperator(u), "agent": u.isAgent(),
+		// The shared demo login: the app shows a note instead of the
+		// controls it may not use (demo.go).
+		"demo": s.demoPublic(u),
 	}
-	base["org"] = map[string]any{"id": u.OrgID, "name": orgName, "plan": plan, "limits": planFor(plan),
-		"mailDomains": s.mailDomainsFor(u.OrgID)}
+	base["org"] = map[string]any{"id": u.OrgID, "name": orgName, "plan": plan, "limits": s.limitsFor(u.OrgID, plan),
+		"mailDomains": s.mailDomainsFor(u.OrgID), "demo": s.demoOpen(u.OrgID)}
 	base["people"] = s.people(u.OrgID)
 	base["groups"] = s.orgGroups(u.OrgID, u)
 	base["docs"] = s.docList(u)

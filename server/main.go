@@ -38,6 +38,7 @@ type Config struct {
 	PublicIPs  []string // addresses a custom domain must resolve to
 	Operators  []string // platform operator logins
 	Demo       string   // the public demo organisation and its passwords (demo.go)
+	DemoPublic string   // the demo login shown on the sign-in page (demo.go)
 
 	LiveKitKey    string
 	LiveKitSecret string
@@ -74,6 +75,8 @@ type Server struct {
 	// and into a stand-in mailbox.
 	importAnyHost bool
 	testSink      func(account string) mailSink
+	// importFollowGap overrides how often a following import checks (tests).
+	importFollowGap time.Duration
 }
 
 func env(k, def string) string {
@@ -133,6 +136,7 @@ func main() {
 		PublicIPs:     splitList(env("OS_PUBLIC_IPS", "")),
 		Operators:     splitList(env("OS_OPERATORS", "")),
 		Demo:          env("OS_DEMO", ""),
+		DemoPublic:    env("OS_DEMO_PUBLIC", ""),
 		LiveKitKey:    env("OS_LIVEKIT_KEY", ""),
 		LiveKitSecret: env("OS_LIVEKIT_SECRET", ""),
 		MatrixURL:     strings.TrimRight(env("OS_MATRIX_URL", ""), "/"),
@@ -163,10 +167,8 @@ func main() {
 	s.hub = newHub(s)
 	s.tls = newCertManager(s)
 	s.engine = newContentEngine(cfg)
-	if cfg.Demo != "" {
-		if s.demo, err = parseDemo(cfg.Demo); err != nil {
-			log.Fatal(err)
-		}
+	if s.demo, err = demoSettings(cfg); err != nil {
+		log.Fatal(err)
 	}
 
 	// "opensuite mail-setup <engine url>" is run once by the installer.

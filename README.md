@@ -96,7 +96,10 @@ else), `OS_MAIL_RELAY_ACCOUNTS` (`mxroute:<username>:<api key>`, or
 so new groups send at once; `server/relayaccounts.go`), `OS_DEMO`
 (`<org id>,<login>:<password>,...`, or `file:/path`: a public demo
 organisation, put back to the example story in `server/demo/` every morning at
-04:00 Berlin time and from Admin → All organisations), and
+04:00 Berlin time and from Admin → All organisations), `OS_DEMO_PUBLIC` (one
+of the demo's logins, e.g. `ada`, shown with its password on the sign-in page
+with a "Try the demo" button; the server refuses to start if it is also in
+`OS_OPERATORS`, so name a separate operator), and
 `OS_ORG_DOMAIN_SUFFIX` (e.g. `opensuite.online`: every new organisation gets
 `<name>.opensuite.online` for its addresses; publish a wildcard MX record for
 the suffix pointing at `OS_MAIL_HOST`), `OS_MAIL_HOST` (the name MX
@@ -194,14 +197,22 @@ client, including the OAuth flow) without a browser.
   towards the plan's people limit like anyone with a mailbox. No extra cost,
   and no limits beyond abuse protection (1,200 calls a minute per token, 200
   messages an hour per member).
+- A public demo: an example organisation, put back to its story every
+  morning, that anyone can open with one click ("Try the demo" on the
+  sign-in page) as its owner, Admin included. The shared login cannot change
+  its password, name or address, make API tokens or connect apps, and nobody
+  can suspend, remove, demote or reset it; the demo organisation mails only
+  addresses this installation hosts, whatever its plan. Where a control is
+  unavailable the app says so in a short note.
 
 Not included yet: wiki, payments, mail and calendar access from other apps
 (IMAP is running but people have no app passwords yet), chat federation with
 other Matrix servers (off by one setting), end-to-end encrypted chat, offline
 editing of spreadsheets beyond the open session, shared calendars, comments
 on spreadsheet cells, charts in Excel files, tables in presentations,
-version history for presentations, and a comment role for files and
-folders (they are shared to edit or to view).
+version history for presentations, a comment role for files and folders
+(they are shared to edit or to view), and a separate copy of the demo per
+visitor (visitors share one demo organisation until the morning reset).
 
 ## Licence
 

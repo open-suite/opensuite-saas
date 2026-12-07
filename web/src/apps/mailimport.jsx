@@ -11,9 +11,11 @@ import { cx, bytes, when } from '../lib/util.js'
 import { Button, Field, IconButton, Modal } from '../ui.jsx'
 import './mailimport.css'
 
-const statusName = { queued: 'Waiting', running: 'Importing', done: 'Done', failed: 'Failed', stopped: 'Stopped', interrupted: 'Interrupted' }
-const statusBadge = { queued: 'badge-accent', running: 'badge-accent', done: 'badge-ok', failed: 'badge-warn', stopped: '', interrupted: 'badge-warn' }
-const active = (i) => i.status === 'queued' || i.status === 'running'
+const statusName = { queued: 'Waiting', running: 'Importing', following: 'Bringing new mail', done: 'Done', failed: 'Failed', stopped: 'Stopped', interrupted: 'Interrupted' }
+const statusBadge = { queued: 'badge-accent', running: 'badge-accent', following: 'badge-ok', done: 'badge-ok', failed: 'badge-warn', stopped: '', interrupted: 'badge-warn' }
+const moving = (i) => i.status === 'queued' || i.status === 'running'
+const active = (i) => moving(i) || i.status === 'following'
+const isGmail = (host) => /(^|\.)(gmail|googlemail)\.com$/.test(host.trim().toLowerCase())
 
 function StartImport({ admin, from, onClose, onStarted }) {
   const me = user.value
@@ -23,6 +25,8 @@ function StartImport({ admin, from, onClose, onStarted }) {
     username: from?.username || '',
     password: '',
     mailbox: from?.mailbox || me.email,
+    since: from?.since || '',
+    follow: from?.follow || false,
   })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -49,6 +53,9 @@ function StartImport({ admin, from, onClose, onStarted }) {
       footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" busy={busy} onClick={submit}>{busy ? 'Connecting…' : 'Start import'}</Button></>}>
       <form class="mi-form" onSubmit={submit}>
         <p class="muted">Copies every folder with its read and starred marks and dates. Nothing is removed from the other provider. Run it again just before you move your domain here to bring over what arrived since.</p>
+        {!from && !f.host && (
+          <p><Button onClick={() => setF({ ...f, host: 'imap.gmail.com', security: 'tls' })}>From Gmail</Button></p>
+        )}
         {error && <div class="form-error">{error}</div>}
         {admin && (
           <Field label="Import into">
@@ -71,9 +78,17 @@ function StartImport({ admin, from, onClose, onStarted }) {
         <Field label="Username" hint="Usually the full address.">
           <input class="input" autocapitalize="none" spellcheck={false} autocomplete="off" value={f.username} onInput={set('username')} required />
         </Field>
-        <Field label="Password" hint="Used for this import only, and forgotten when it ends.">
+        <Field label="Password" hint={(isGmail(f.host) ? 'Gmail needs an app password (Google Account → Security → 2-Step Verification → App passwords), not the usual one. ' : '') +
+          (f.follow ? 'Kept, encrypted, to check for new mail, and forgotten when you stop the import.' : 'Used for this import only, and forgotten when it ends.')}>
           <input class="input" type="password" autocomplete="new-password" value={f.password} onInput={set('password')} required />
         </Field>
+        <Field label="Only mail since" hint="Leave empty to bring everything.">
+          <input class="input" type="date" value={f.since} onInput={set('since')} />
+        </Field>
+        <label class="row mi-check">
+          <input type="checkbox" checked={f.follow} onChange={(e) => setF({ ...f, follow: e.target.checked })} />
+          <span>Keep bringing new mail until I stop it <span class="muted">— for an address, like a shared Gmail, that still gets mail there while you switch</span></span>
+        </label>
       </form>
     </Modal>
   )
@@ -104,7 +119,7 @@ function Problems({ id }) {
 
 function ImportRow({ i, admin, onAgain, reload }) {
   const [open, setOpen] = useState(false)
-  const pct = i.total ? Math.min(100, Math.round((i.done / i.total) * 100)) : active(i) ? 0 : 100
+  const pct = i.total ? Math.min(100, Math.round((i.done / i.total) * 100)) : moving(i) ? 0 : 100
   const stop = async () => {
     try {
       await post(`/api/v1/mail/imports/${i.id}/stop`)
@@ -129,11 +144,12 @@ function ImportRow({ i, admin, onAgain, reload }) {
           <div class="mi-title ellipsis">{i.username} <span class="muted">at {i.host}</span>{admin && <span class="muted"> → {i.mailbox}</span>}</div>
           <div class="mi-sub muted">
             {i.total > 0 && <span>{i.done.toLocaleString()} of {i.total.toLocaleString()} messages</span>}
-            {(i.imported > 0 || !active(i)) && <span>{i.imported.toLocaleString()} imported ({bytes(i.bytes)})</span>}
+            {(i.imported > 0 || !moving(i)) && <span>{i.imported.toLocaleString()} imported ({bytes(i.bytes)})</span>}
             {i.skipped > 0 && <span>{i.skipped.toLocaleString()} already here or deleted</span>}
             {i.failed > 0 && <span class="mi-bad">{i.failed} could not be imported</span>}
-            {active(i) && i.folder && <span>{i.folder}</span>}
-            {!active(i) && i.finished > 0 && <span>{when(i.finished * 1000)}</span>}
+            {i.since && <span>since {i.since}</span>}
+            {moving(i) && i.folder && <span>{i.folder}</span>}
+            {!moving(i) && i.finished > 0 && <span>{i.status === 'following' ? 'checked ' : ''}{when(i.finished * 1000)}</span>}
           </div>
         </div>
         <span class={cx('badge', statusBadge[i.status])}>{statusName[i.status] || i.status}</span>
@@ -161,7 +177,7 @@ export function MailImport({ admin = false }) {
   const [dialog, setDialog] = useState(null) // { from } while the form is open
   const reload = loadImports
   useEffect(() => { reload() }, [])
-  const running = (list || []).some(active)
+  const running = (list || []).some(moving)
   useEffect(() => {
     if (!running) return
     const t = setInterval(reload, 2000)
