@@ -82,6 +82,7 @@
 .compose .line > button { border: 0; background: transparent; color: var(--muted); font-size: 12.5px; }
 .compose .addr-field { position: relative; flex: 1; display: flex; min-width: 0; }
 .compose .addr-field .suggest { top: calc(100% + 1px); }
+.compose .mc-demo { margin: 8px 16px 0; }
 .compose-body { flex: 1; overflow: auto; padding: 14px 16px; outline: none; line-height: 1.55; }
 .compose-body blockquote { margin: 8px 0 0; padding-left: 12px; border-left: 3px solid var(--line-strong); color: var(--muted); }
 .compose > footer { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }

@@ -27,20 +27,25 @@ export function Login() {
   const [email, setEmail] = useState(boot.value?.ended || '')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const submit = async (e) => {
-    e.preventDefault()
-    setBusy(true)
+  const [busy, setBusy] = useState('')
+  const signIn = async (creds, which) => {
+    setBusy(which)
     setError('')
     try {
-      setBoot(await post('/api/login', { email, password }))
+      setBoot(await post('/api/login', creds))
       if (location.pathname === '/signup') navigate('/', { replace: true })
     } catch (err) {
       setError(err.message)
-      setBusy(false)
+      setBusy('')
     }
   }
+  const submit = (e) => {
+    e.preventDefault()
+    signIn({ email, password }, 'form')
+  }
   const b = boot.value
+  // An installation with a public demo shows its shared login (server/demo.go).
+  const demo = b?.demo
   // With their own domains, organisations' addresses are <slug>.<suffix>.
   const example = 'you@' + (b?.orgDomainSuffix ? 'your-organisation.' + b.orgDomainSuffix : b?.mailDomain || 'example.com')
   return (
@@ -48,13 +53,21 @@ export function Login() {
       <form onSubmit={submit} style={{ display: 'contents' }}>
         {error ? <div class="form-error" role="alert">{error}</div>
           : b?.ended && <p class="muted" role="status">You were signed out. This happens when your password is changed or reset, or an administrator suspends your account. Sign in again to carry on.</p>}
+        {demo && (
+          <div class="demo-try">
+            <Button kind="primary" class="btn-lg btn-block" id="try-demo" busy={busy === 'demo'} disabled={!!busy} onClick={() => signIn({ email: demo.login, password: demo.password }, 'demo')}>Try the demo</Button>
+            <div class="demo-cred">Address: {demo.login}<br />Password: {demo.password}</div>
+            <p class="field-hint">A shared example organisation, put back every morning. Anyone can sign in with these, so don't keep anything private in it.</p>
+          </div>
+        )}
+        {demo && <div class="auth-or">or sign in to your own organisation</div>}
         <Field label="Address">
-          <input class="input" autofocus={!b?.ended} autocomplete="username" value={email} onInput={(e) => setEmail(e.target.value)} placeholder={example} required />
+          <input class="input" autofocus={!b?.ended && !demo} autocomplete="username" value={email} onInput={(e) => setEmail(e.target.value)} placeholder={example} required />
         </Field>
         <Field label="Password">
           <input class="input" type="password" autofocus={!!b?.ended} autocomplete="current-password" value={password} onInput={(e) => setPassword(e.target.value)} required />
         </Field>
-        <Button kind="primary" class="btn-lg btn-block" type="submit" busy={busy}>Sign in</Button>
+        <Button kind={demo ? 'default' : 'primary'} class="btn-lg btn-block" type="submit" busy={busy === 'form'} disabled={!!busy}>Sign in</Button>
       </form>
     </Card>
   )

@@ -131,15 +131,27 @@ export function Account() {
         <form class="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 16 }} onSubmit={saveName}>
           <h2>Profile</h2>
           <Picture u={u} />
-          <Field label="Name"><input class="input" value={name} onInput={(e) => setName(e.target.value)} required /></Field>
-          <div><Button kind="primary" type="submit" disabled={!name.trim() || name.trim() === u.name}>Save</Button></div>
+          {u.demo ? (
+            <div class="demo-note">In the demo, everyone signs in as {u.name}, so the name stays as it is. You can try a picture: the demo is put back every morning.</div>
+          ) : (
+            <>
+              <Field label="Name"><input class="input" value={name} onInput={(e) => setName(e.target.value)} required /></Field>
+              <div><Button kind="primary" type="submit" disabled={!name.trim() || name.trim() === u.name}>Save</Button></div>
+            </>
+          )}
         </form>
         <form class="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 16 }} onSubmit={savePw}>
           <h2>Password</h2>
-          {error && <div class="form-error">{error}</div>}
-          <Field label="Current password"><input class="input" type="password" autocomplete="current-password" value={pw.current} onInput={(e) => setPw({ ...pw, current: e.target.value })} required /></Field>
-          <Field label="New password" hint="At least 10 characters."><input class="input" type="password" autocomplete="new-password" minlength={10} value={pw.password} onInput={(e) => setPw({ ...pw, password: e.target.value })} required /></Field>
-          <div><Button kind="primary" type="submit" busy={busy}>Change password</Button></div>
+          {u.demo ? (
+            <div class="demo-note">The demo's password is shared with everyone trying it, so it can't be changed here. In your own organisation, this is where you change yours.</div>
+          ) : (
+            <>
+              {error && <div class="form-error">{error}</div>}
+              <Field label="Current password"><input class="input" type="password" autocomplete="current-password" value={pw.current} onInput={(e) => setPw({ ...pw, current: e.target.value })} required /></Field>
+              <Field label="New password" hint="At least 10 characters."><input class="input" type="password" autocomplete="new-password" minlength={10} value={pw.password} onInput={(e) => setPw({ ...pw, password: e.target.value })} required /></Field>
+              <div><Button kind="primary" type="submit" busy={busy}>Change password</Button></div>
+            </>
+          )}
         </form>
         <Connect view="MailImport" />
         <Connect view="Tokens" />

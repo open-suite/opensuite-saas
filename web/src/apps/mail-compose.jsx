@@ -4,7 +4,7 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Send, Paperclip, X, Bold, Italic, List, FolderOpen, Trash2 } from 'lucide-preact'
 import { attachFile, pickFromFiles } from '../lib/files.js'
-import { toast, user } from '../lib/store.js'
+import { demoOutside, toast, user } from '../lib/store.js'
 import { own, boxFor, myGroups, attachmentURL } from '../lib/mail.js'
 import { cx, bytes } from '../lib/util.js'
 import { Avatar, Button, IconButton } from '../ui.jsx'
@@ -279,6 +279,7 @@ export function Compose({ init, onClose, onFail }) {
         <AddressField id="c-to" autofocus={!init.to} value={f.to} onValue={setAddr('to')} />
         {!showCc && <button onClick={() => setShowCc(true)}>Cc Bcc</button>}
       </div>
+      {demoOutside(inField([f.to, f.cc, f.bcc].join(','))) && <div class="demo-note mc-demo" role="status">The public demo sends mail only to Open Suite addresses, such as your colleagues here. Sign up for your own organisation to mail anyone.</div>}
       {showCc && <div class="line"><label for="c-cc">Cc</label><AddressField id="c-cc" value={f.cc} onValue={setAddr('cc')} /></div>}
       {showCc && <div class="line"><label for="c-bcc">Bcc</label><AddressField id="c-bcc" value={f.bcc} onValue={setAddr('bcc')} /></div>}
       <div class="line"><label for="c-subj">Subject</label><input id="c-subj" value={f.subject} onInput={set('subject')} /></div>
