@@ -138,12 +138,14 @@ quick reconnect are not offline.
   of My files, made on first need; no copy of the file is kept.
   `GET /api/mail/docs?email=` lists a message's, `POST /api/mail/docs`
   files one, or answers with the one made meanwhile (`mailDocsMu`). The
-  100 ms rests on reading ahead: as the cards show, `warmAttachments` asks
-  the server which became documents (their editors then `warmOne` them) and
-  fetches the others' bytes at low priority; once the browser is idle (and
-  only for a message still on screen, since conversions are limited to 30 a
-  minute per person) a text document is converted, then
-  `readImport` (`apps/docs.jsx`) makes the new document's first state on
+  100 ms rests on reading ahead: once a message has been on screen 400 ms
+  (`DWELL`; starting even the requests in the frame that shows it slowed
+  opening mail, and a passed-over message costs nothing), `warmAttachments`
+  asks the server which became documents (their editors then `warmOne`
+  them) and fetches the others' bytes at low priority; a text document is
+  converted at once (not at idle, which could start it seconds late; only
+  for a message still on screen, since conversions are limited to 30 a
+  minute per person), then, at idle, `readImport` (`apps/docs.jsx`) makes the new document's first state on
   the device, one attachment at a time: Docs through `importState` (a
   throwaway editor, `apps/editor.jsx`), Sheets through the engine, Slides
   through `readDeck`, whose pictures get ids minted in the browser
