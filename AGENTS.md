@@ -536,7 +536,7 @@ go-imap gotchas:
   `het` on Tailscale (`ssh -o ProxyCommand='ssh -W %h:%p root@100.67.188.28'`).
 - An unused organisation "Kenton Asian" (`4568p3mjep`) is left there from
   a mix-up; Kenton Asian has its own installation (below).
-- Deploy: `OS_OPERATORS=ada@demo.opensuite.online OS_SIGNUP=open OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_DEMO=file:/etc/opensuite/demo OS_ORG_DOMAIN_SUFFIX=opensuite.online OS_MAIL_HOST=mail.opensuite.online deploy/deploy.sh root@95.217.109.206 office.demo.opensuite.online file:/etc/opensuite/acme-email demo.opensuite.online`
+- Deploy: `OS_OPERATORS=ada@demo.opensuite.online OS_SIGNUP=open OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_DEMO=file:/etc/opensuite/demo OS_ORG_DOMAIN_SUFFIX=opensuite.online OS_MAIL_HOST=mail.opensuite.online OS_WEB_ALIASES=demo.opensuite.online deploy/deploy.sh root@95.217.109.206 office.demo.opensuite.online file:/etc/opensuite/acme-email demo.opensuite.online`
   The settings are rewritten on every deploy, so pass all of them each time.
   `/etc/opensuite/demo` names "Analytical Engines" (`j7axt4urdx`) and the
   two demo passwords. The `opensuite-demo-reset` systemd timer on the box
@@ -562,17 +562,25 @@ go-imap gotchas:
   mail domain `kentonasian.com`. Changes it needs go into this project and
   are then deployed there; no fork, only settings. Reach it through `het`
   like the demo box.
-- Deploy: `OS_SIGNUP=closed OS_OPERATORS=gareth@kentonasian.com OS_MAIL_RELAY=file:/etc/opensuite/mail-relay deploy/deploy.sh ka-server office.kentonasian.com gareth@kentonasian.com kentonasian.com`
+- Deploy: `OS_SIGNUP=closed OS_OPERATORS=gareth@kentonasian.com OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_MAIL_RELAY_ACCOUNTS=file:/etc/opensuite/mail-relay-accounts deploy/deploy.sh ka-server office.kentonasian.com gareth@kentonasian.com kentonasian.com`
 - Outbound goes through MXroute (`sunfire.mxrouting.net:587`), which already
   signs kentonasian.com (DKIM selector `x`, SPF `include:mxroute.com`).
   MXroute refuses any envelope sender or From header but the login's own
-  address, so `/etc/opensuite/mail-relay` holds one line per MXroute mailbox
-  (each address sends as itself), the first (website@) carrying the rest. An
-  address with no MXroute mailbox (bookings@) cannot send until it has one.
+  address, so every address needs an MXroute mailbox of its own.
+  `/etc/opensuite/mail-relay` holds the lines for the mailboxes made by hand
+  (the first, website@, carrying anyone without one);
+  `/etc/opensuite/mail-relay-accounts` holds the MXroute API key, with which
+  the app makes the mailbox of every person and group added since
+  (`relayaccounts.go`, passwords in the `relay_accounts` table).
 - Trial (from 2026-12-04): MX still points at MXroute. The `mx-sync.timer`
   runs `/root/mx/import-all.sh` every 2 minutes, a one-way read-only copy.
 - Organisation `2x74fdcpfe` (team plan): people gareth (owner), al, aldot,
-  isabel, debbie; groups bookings, invoices, reports, website. Their MXroute
+  isabel, debbie; groups bookings, invoices, reports, website, hr. The mail
+  list shows group names without the organisation's name in front
+  (`shortName`, `lib/groups.js`); mail from a group goes out as the
+  organisation's name and the group's ("Kenton Asian HR", `senderName`). A
+  new MXroute mailbox has no line in `import-all.sh`, which lists them by
+  hand: add it there with its `/root/mx/<address>.pw`. Their MXroute
   mail was copied in with `/root/mx/import-all.sh` (passwords in
   `/root/mx/*.pw`); re-running it copies only what is new.
 

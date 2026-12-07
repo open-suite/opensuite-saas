@@ -10,6 +10,7 @@ import { signal, computed, effect, untracked } from '@preact/signals'
 import { boot, confirmed, unread, user, toast } from './store.js'
 import { navigate } from './router.js'
 import { api } from './api.js'
+import { senderName } from './groups.js'
 import { kvGet, kvSet } from './idb.js'
 import { debounce, idle, newId } from './util.js'
 import { isPdf, keepPdf, pdfKey } from './pdf.js'
@@ -419,7 +420,7 @@ function makeBox(group) {
     const email = {
       mailboxIds: { [box.byRole('drafts')?.id]: true },
       keywords: { $draft: true, $seen: true },
-      from: [{ name: box.group ? box.group.name : me?.name || user.value?.name, email: me?.email || box.address() }],
+      from: [{ name: box.group ? senderName(box.group) : me?.name || user.value?.name, email: me?.email || box.address() }],
       to, cc, bcc, subject,
       bodyValues: { t: { value: text }, h: { value: html } },
       textBody: [{ partId: 't', type: 'text/plain' }],
