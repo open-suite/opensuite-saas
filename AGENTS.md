@@ -452,7 +452,28 @@ Admin → Import mail), CLI `opensuite mail-import`.
   app may reach only public addresses on ports 993/143 (resolved, checked and
   dialled by IP with SNI = host name); the CLI may reach anything, and only
   it, with `--insecure-plain`, may use an unencrypted loopback connection.
-- **On the box:** `(set -a; . /etc/opensuite/opensuite.env; . /etc/opensuite/secrets.env; set +a; /opt/opensuite/bin/opensuite mail-import --to <address> --host <imap host> --user <login> --password-file <file> [--folders INBOX,Sent] [--dry-run])`.
+- **Switching from Gmail (added 2026-12-07).** The product offer "move a
+  shared free Gmail address here": make a group, import into it from
+  `imap.gmail.com` with an app password, `since` a day and `follow` on.
+  - Gmail is told by `X-GM-EXT-1` (`sourceHasLabels`). Its folders are
+    labels over one store, so `importRun.labels`: dedupe is by Message-ID
+    across the whole destination account (`seen`), a message already there
+    is added to the label's folder too (`addToMailbox`, one email in several
+    `mailboxIds`), and `\All` ("[Gmail]/All Mail") goes last into Archive,
+    bringing only unlabelled (archived) mail. `gmailSystemFolder` maps
+    "[Gmail]/…" and "[Google Mail]/…" by name when Gmail leaves them
+    unmarked. Label changes made in Gmail after a message came over are not
+    followed.
+  - `since` (Unix day, `--since` on the CLI) searches `SINCE` per folder; the
+    folder's total is then what matched.
+  - `follow`: once done the job stays in the server as `following`, releases
+    its slot and checks again every 2 minutes (`importFollowEvery`) with the
+    sealed password kept; a failed check is shown in `error` and retried, a
+    refused login ends it. Stop erases the password. It resumes after a
+    restart like a queued job.
+  - Kenton Asian uses it: kentonasian@gmail.com → shared@kentonasian.com,
+    since 2026-06-07, following.
+- **On the box:** `(set -a; . /etc/opensuite/opensuite.env; . /etc/opensuite/secrets.env; set +a; /opt/opensuite/bin/opensuite mail-import --to <address> --host <imap host> --user <login> --password-file <file> [--folders INBOX,Sent] [--since YYYY-MM-DD] [--dry-run])`.
   It never stores the password, prints progress every 5 s and a summary at
   the end, and shows up in the UI's list like any other import.
 
@@ -487,7 +508,9 @@ go-imap gotchas:
 - Any non-zero `ListOptions` (e.g. `ReturnSpecialUse`) needs IMAP4rev2 or
   LIST-EXTENDED, or the command fails; check caps first.
 - `imapmemserver` ignores `CreateOptions.SpecialUse`, so special-use mapping
-  is covered by `TestPlanFolder`, not the end-to-end test.
+  is covered by `TestPlanFolder`, not the end-to-end test. Its server also
+  announces only capabilities it knows, so the Gmail tests set
+  `sourceHasLabels` and name the folders as Gmail does.
 
 ## Engines: facts verified on 2026-11-21
 
@@ -564,7 +587,9 @@ go-imap gotchas:
 - Trial (from 2026-12-04): MX still points at MXroute. The `mx-sync.timer`
   runs `/root/mx/import-all.sh` every 2 minutes, a one-way read-only copy.
 - Organisation `2x74fdcpfe` (team plan): people gareth (owner), al, aldot,
-  isabel, debbie; groups bookings, invoices, reports, website, hr. The mail
+  isabel, debbie; groups bookings, invoices, reports, website, hr, shared
+  (kentonasian@gmail.com's mail since 2026-06-07, kept coming by a following
+  import; members gareth admin, al, isabel, debbie). The mail
   list shows group names without the organisation's name in front
   (`shortName`, `lib/groups.js`); mail from a group goes out as the
   organisation's name and the group's ("Kenton Asian HR", `senderName`). A
