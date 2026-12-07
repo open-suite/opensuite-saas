@@ -91,7 +91,9 @@ settings pass through the environment: `OS_SIGNUP` (`open`, `code`, `closed`),
 `file:/path` to read it from a file on the server; relays such as MXroute or
 Gmail only send mail from their login's own address, so the file can hold one
 `host:port:user:password` line per address, the first line carrying everyone
-else), `OS_DEMO`
+else), `OS_MAIL_RELAY_ACCOUNTS` (`mxroute:<username>:<api key>`, or
+`file:/path`: the app makes the relay login of every person and group it adds,
+so new groups send at once; `server/relayaccounts.go`), `OS_DEMO`
 (`<org id>,<login>:<password>,...`, or `file:/path`: a public demo
 organisation, put back to the example story in `server/demo/` every morning at
 04:00 Berlin time and from Admin → All organisations), and

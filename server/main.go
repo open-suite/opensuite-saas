@@ -214,6 +214,7 @@ func main() {
 	go s.janitor(ctx)
 	go s.mailGroupware(ctx)
 	go s.deliveryWatch(ctx)
+	go s.relayEnsureAll()
 	if s.demo != nil {
 		go s.demoSchedule(ctx)
 	}
