@@ -22,8 +22,15 @@ export function KindIcon({ kind }) {
 // importFile asks for a Word, OpenDocument, Markdown, Excel, CSV or PowerPoint
 // file and turns it into a new document, spreadsheet or presentation.
 export async function importFile(folder = '') {
-  const file = await pickFile('.docx,.odt,.md,.xlsx,.csv,.pptx')
+  const file = await pickFile('.docx,.odt,.md,.txt,.xlsx,.ods,.csv,.pptx')
   if (file) await importBlob(file, folder)
+}
+
+// textToHtml makes plain text a document on this device: a blank line
+// starts a paragraph, a single line break stays one.
+export function textToHtml(text) {
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split(/\n\s*\n/).filter((p) => p.trim()).map((p) => '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>').join('')
 }
 
 // importBlob does the same for a file already in hand (one in the drive).
@@ -37,17 +44,19 @@ export async function importBlob(file, folder = '', html = null) {
     if (ext === 'pptx') {
       const { importDeck } = await import('./slides-core.js')
       navigate(docPath(await importDeck(file, title, (kind, opts) => createDoc(kind, { ...opts, folder }))))
-    } else if (ext === 'xlsx' || ext === 'csv') {
+    } else if (ext === 'xlsx' || ext === 'ods' || ext === 'csv') {
       // The spreadsheet engine reads these itself, on this device.
       const sheet = await import('./sheet.jsx')
       const snap = ext === 'csv'
         ? await sheet.csvToSnapshot(await file.text(), title)
-        : await sheet.xlsxToSnapshot(new Uint8Array(await file.arrayBuffer()), title)
+        : ext === 'ods'
+          ? await sheet.odsToSnapshot(new Uint8Array(await file.arrayBuffer()), title)
+          : await sheet.xlsxToSnapshot(new Uint8Array(await file.arrayBuffer()), title)
       const { doc } = createDoc('sheet', { title, folder, snapshot: await toBase64(new Blob([snap])) })
       sheet.keepImported(doc.id, snap)
       navigate(docPath(doc))
     } else {
-      html ??= await (await convert(ext === 'markdown' ? 'md' : ext, 'html', file)).text()
+      html ??= ext === 'txt' ? textToHtml(await file.text()) : await (await convert(ext === 'markdown' ? 'md' : ext, 'html', file)).text()
       const heading = new DOMParser().parseFromString(html, 'text/html').querySelector('h1')?.textContent.replace(/\s+/g, ' ').trim()
       const { doc } = createDoc('doc', { title: heading || title, folder })
       sessionStorage.setItem('os:import:' + doc.id, html)

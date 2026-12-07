@@ -1,20 +1,22 @@
 // A message's attachments as cards: a thumbnail (an image itself, a PDF's
 // first page, otherwise the type's icon), the name cut in the middle so its
 // extension always shows, the type and size on one line, and Download / Save
-// to Files floating over the card. PDFs and images open in the attachment
-// overlay (files.jsx AttachmentPreview), where the arrows step through all of
-// a message's attachments; anything else downloads.
+// to Files (with a folder choice) / Open in Sheets or Docs floating over the
+// card. PDFs and images open in the attachment overlay (files.jsx
+// AttachmentPreview), where the arrows step through all of a message's
+// attachments; anything else downloads.
 import { useEffect, useState } from 'preact/hooks'
-import { Download, FolderDown } from 'lucide-preact'
+import { ChevronDown, Download, FileText, FolderDown, Table2 } from 'lucide-preact'
 import './attachments.css'
-import { saveAttachment, fileType } from '../lib/files.js'
+import { saveAttachment, fileType, opensAs, saveFolder, pickFolder, startFiles } from '../lib/files.js'
 import { attachmentURL, zipURL } from '../lib/mail.js'
 import { closePdf, isPdf, openPreview, pdfKey, prefetchPdf, pdfThumb, pdfThumbNow } from '../lib/pdf.js'
 import { toast } from '../lib/store.js'
 import { navigate } from '../lib/router.js'
 import { bytes, cx } from '../lib/util.js'
 import { IconButton } from '../ui.jsx'
-import { ItemIcon, typeTint } from './files.jsx'
+import { ItemIcon, typeTint, prepare } from './files.jsx'
+import { importBlob } from './docs.jsx'
 
 // The types the server lets a browser show inline (server/mail.go inlineImage).
 const IMAGES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
@@ -34,12 +36,60 @@ export function splitName(name) {
   return [stem.slice(0, stem.length - keep), stem.slice(stem.length - keep) + ext, ext.slice(1).toUpperCase()]
 }
 
-// The copy goes to the top of My files; a name already there gets a number
-// (server freeName), and the toast opens the copy.
-const saveToFiles = (a, group) => saveAttachment(a, group).then(
-  (n) => toast(`Saved "${n.name}" to My files`, 'info', { label: 'Open', run: () => { closePdf(); navigate('/files/file/' + n.id) } }),
-  (e) => toast(e.message, 'error'),
-)
+// The copy goes to the folder chosen last (lib/files saveFolder), the top of
+// My files at first; a name already there gets a number (server freeName).
+// The toast shows at once and becomes the outcome, with Open for the copy.
+const openSaved = (n) => ({ label: 'Open', run: () => { closePdf(); navigate('/files/file/' + n.id) } })
+function saveToFiles(a, group, folder = saveFolder()) {
+  const t = toast(`Saving "${nameOf(a)}" to ${folder.name}…`)
+  return saveAttachment(a, group, folder.id).then(
+    (n) => t.set(`Saved "${n.name}" to ${folder.name}`, 'info', openSaved(n)),
+    (e) => t.set(e.message, 'error'),
+  )
+}
+
+// chooseAndSave asks for the folder first; the choice is remembered.
+const chooseAndSave = (a, group) => pickFolder({ title: `Save "${nameOf(a)}" to…`, action: 'Save to' }).then((f) => f && saveToFiles(a, group, f))
+
+// What an editor can take over: a workbook opens in Sheets, a text
+// document in Docs (lib/files opensAs; presentations stay a download).
+const EDITORS = {
+  sheet: { label: 'Open in Sheets', icon: Table2 },
+  doc: { label: 'Open in Docs', icon: FileText },
+}
+const editorFor = (a) => EDITORS[opensAs({ name: nameOf(a) })]
+const itemOf = (a) => ({ name: nameOf(a), mime: a.type || '' })
+
+// warmOpen fetches the file (and converts a Word or OpenDocument file) the
+// moment an Open in … is in reach, as Files does for "Open as …": the click
+// then only builds the new document. Conversions are rate limited, so only
+// a card pointed at or an attachment in the viewer is warmed.
+function warmOpen(a, group) {
+  if (!editorFor(a)) return
+  startFiles()
+  prepare(itemOf(a), viewSrc(a, group)).catch(() => {})
+  // The OpenDocument reader is not rehearsed at idle as the Excel one is.
+  if (/\.ods$/i.test(nameOf(a))) import('./sheet-ods.js').catch(() => {})
+}
+
+// openIn is Files' "Open as …" for an attachment: the new document or
+// spreadsheet opens at once in the remembered folder, and a copy of the file
+// itself is saved beside it, behind the open.
+async function openIn(a, group) {
+  const folder = saveFolder()
+  const ready = prepare(itemOf(a), viewSrc(a, group))
+  try {
+    const { file, html } = await ready
+    closePdf()
+    await importBlob(file, folder.id, html)
+  } catch (e) {
+    toast(e.message, 'error')
+  }
+  saveAttachment(a, group, folder.id).then(
+    (n) => toast(`Saved "${n.name}" to ${folder.name}`, 'info', openSaved(n)),
+    (e) => toast(e.message, 'error'),
+  )
+}
 
 function Thumb({ a, group }) {
   // The picture itself, at high priority: the viewer shows it from the cache.
@@ -81,6 +131,8 @@ export function Attachments({ list, group, from, subject }) {
         src: viewSrc(x, group),
         download: pdfSrc(x, group),
         onSave: () => saveToFiles(x, group),
+        onPick: () => chooseAndSave(x, group),
+        openIn: editorFor(x) && { ...editorFor(x), title: `${editorFor(x).label}; a copy is saved to Files`, run: () => openIn(x, group), warm: () => warmOpen(x, group) },
       })),
     })
   }
@@ -100,8 +152,9 @@ export function Attachments({ list, group, from, subject }) {
           const [head, tail, ext] = splitName(name)
           const t = fileType({ name, mime: a.type })
           const viewable = isPdf(a) || isImage(a)
+          const ed = editorFor(a)
           return (
-            <div class="attc" key={a.blobId}>
+            <div class="attc" key={a.blobId} onPointerEnter={ed && (() => warmOpen(a, group))} onFocusIn={ed && (() => warmOpen(a, group))}>
               <a class="attc-main" href={pdfSrc(a, group)} download={name} title={name} onClick={(e) => show(e, i)}
                 aria-label={(viewable ? 'Open ' : 'Download ') + name}>
                 <span class={cx('attc-thumb', isImage(a) && 'is-image', isPdf(a) && 'is-pdf')}><Thumb a={a} group={group} /></span>
@@ -114,8 +167,10 @@ export function Attachments({ list, group, from, subject }) {
                 </span>
               </a>
               <div class="attc-actions">
+                {ed && <IconButton icon={ed.icon} size={16} label={ed.label} onClick={() => openIn(a, group)} />}
                 <a class="icon-btn" href={pdfSrc(a, group)} download={name} title={'Download ' + name} aria-label={'Download ' + name}><Download size={16} /></a>
-                <IconButton icon={FolderDown} size={16} label="Save to Files" onClick={() => saveToFiles(a, group)} />
+                <IconButton icon={FolderDown} size={16} label="Save to Files" title={`Save to ${saveFolder().name}`} onClick={() => saveToFiles(a, group)} />
+                <IconButton icon={ChevronDown} size={14} class="attc-pick" label="Save to a folder…" onClick={() => chooseAndSave(a, group)} />
               </div>
             </div>
           )

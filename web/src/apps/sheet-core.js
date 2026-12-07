@@ -199,6 +199,12 @@ export async function xlsxToSnapshot(bytes, name) {
   return importXlsx(bytes, name, timezone)
 }
 
+export async function odsToSnapshot(bytes, name) {
+  await engine()
+  const { importOds } = await import('./sheet-ods.js')
+  return importOds(bytes, name, timezone)
+}
+
 export async function csvToSnapshot(text, name) {
   await engine()
   return csvSnapshot(text, name)
