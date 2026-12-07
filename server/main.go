@@ -301,6 +301,8 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("GET /api/mail/zip/{name}", s.auth(s.handleMailZip))
 	m.HandleFunc("POST /api/mail/upload", s.auth(s.handleMailUpload))
 	m.HandleFunc("GET /api/mail/events", s.auth(s.handleMailEvents))
+	m.HandleFunc("GET /api/mail/docs", s.auth(s.handleMailDocs))
+	m.HandleFunc("POST /api/mail/docs", s.auth(s.handleMailDocCreate))
 	m.HandleFunc("POST /api/calendar/freebusy", s.auth(s.handleFreeBusy))
 
 	// the public API, its OAuth server and the MCP server

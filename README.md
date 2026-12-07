@@ -152,10 +152,12 @@ client, including the OAuth flow) without a browser.
   Every sent message shows, per recipient, whether it was delivered, is
   being retried (and when next), or was refused and why; a refusal raises a
   notice at once and leaves a non-delivery message in the Inbox.
-  Attachments show as cards with previews; any of them can be saved to Files
-  (one click saves to the folder used last, or choose another), and
-  spreadsheets (.xlsx, .ods, .csv) and documents (.docx, .odt, .md, .txt)
-  open straight in Sheets or Docs, with a copy of the file kept in Files.
+  Attachments show as cards with previews, and a click opens one in the
+  app: PDFs and pictures in the viewer, documents (.docx, .odt, .md, .txt)
+  in Docs, spreadsheets (.xlsx, .ods, .csv) in Sheets and presentations
+  (.pptx) in Slides, at once. Opening the same attachment again, on any
+  device or by anyone in a group's mailbox, opens the same document, kept in
+  a "From mail" folder. Download is the one other action.
 - Mail import: copy a mailbox from another provider over IMAP (every folder,
   with read and starred marks and dates) into your own mailbox from Account
   settings, or by an administrator into any person's or group's mailbox from

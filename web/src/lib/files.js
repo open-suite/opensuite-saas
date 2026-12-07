@@ -393,68 +393,6 @@ export async function uploadDropped(dataTransfer, parent = '') {
 
 // --- mail -------------------------------------------------------------------
 
-// saveAttachment copies a mail attachment into the drive, server to server,
-// from the person's own mailbox or a group's.
-export async function saveAttachment(att, group, parent = '') {
-  let node
-  try {
-    node = await write(post('/api/files/from-mail' + groupQuery(group), { id: newId(14), blobId: att.blobId, name: att.name || 'attachment', type: att.type, parent }))
-  } catch (e) {
-    // The remembered folder is gone or no longer ours to write in: the next
-    // save goes to the top of My files.
-    if (parent && [403, 404, 409].includes(e.status) && saveFolder().id === parent) setSaveFolder('')
-    throw e
-  }
-  upsertNode(node)
-  if (storage.value) storage.value = { ...storage.value, usage: storage.value.usage + node.size }
-  return node
-}
-
-// The folder mail attachments are saved to: the last one chosen, kept on
-// this device per person with its name, so the toast can name it before the
-// drive's list has been read. '' is the top of My files.
-const saveKey = () => 'os:save-folder:' + (user.value?.id || '')
-const saveFolderSet = signal(0) // read by saveFolder, so what names the folder redraws when it changes
-export function saveFolder() {
-  saveFolderSet.value
-  let kept = null
-  try {
-    kept = JSON.parse(localStorage.getItem(saveKey()) || 'null')
-  } catch {}
-  if (!kept?.id) return { id: '', name: 'My files' }
-  // Once the drive is known, a folder that has gone (or is only viewable
-  // now) is forgotten rather than failing the save.
-  if (filesLoaded.value) {
-    const f = folders.value[kept.id]
-    if (!f || f.role === 'view') return { id: '', name: 'My files' }
-    return { id: f.id, name: f.name }
-  }
-  return kept
-}
-export function setSaveFolder(id) {
-  const name = id ? folders.value[id]?.name || 'folder' : 'My files'
-  try {
-    if (id) localStorage.setItem(saveKey(), JSON.stringify({ id, name }))
-    else localStorage.removeItem(saveKey())
-  } catch {}
-  saveFolderSet.value++
-  return { id, name }
-}
-
-export const folderPicker = signal(null) // { title, action, at, resolve } while the folder chooser is open
-
-// pickFolder opens the folder chooser and resolves to a folder this person
-// may add to ({ id, name }, id '' for the top of My files), or null.
-export function pickFolder({ title = 'Choose a folder', action = 'Choose' } = {}) {
-  // The folders this device knows show at once; a colleague's new one
-  // arrives with the listing asked for here.
-  if (filesLoaded.value) refreshFiles()
-  startFiles()
-  return new Promise((resolve) => {
-    folderPicker.value = { title, action, at: saveFolder().id, resolve: (f) => { folderPicker.value = null; resolve(f ?? null) } }
-  })
-}
-
 // attachFile hands a file from the drive to the mail engine and returns what
 // the composer needs to attach it, in the mailbox the message is sent from.
 export const attachFile = (node, group) => post('/api/files/' + node.id + '/to-mail' + groupQuery(group), {}, { passive: true })

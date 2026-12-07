@@ -33,12 +33,10 @@
 .attc-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; }
 .attc-ext { flex: none; padding: 0 5px; border-radius: 4px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.03em; line-height: 16px; }
 
-/* Open in Sheets or Docs, Download and Save to Files float over the card:
-   on hover or focus, and always where there is no hover. */
+/* Download floats over the card: on hover or focus, and always where there
+   is no hover. */
 .attc-actions { position: absolute; top: 6px; right: 6px; display: flex; gap: 2px; padding: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow-2); opacity: 0; transition: opacity 0.12s; }
 .attc-actions .icon-btn { width: 30px; height: 30px; }
-/* The folder choice sits against Save to Files, narrower, as one control. */
-.attc-actions .attc-pick { width: 18px; margin-left: -2px; }
 .attc:hover .attc-actions, .attc:focus-within .attc-actions { opacity: 1; }
 @media (hover: none) {
   .attc-actions { opacity: 1; }

@@ -234,7 +234,7 @@ function Message({ email, open, onToggle, group, delivery }) {
       {open && <Delivery email={email} delivery={delivery} />}
       {open && !group && <Invitation email={email} />}
       {open && (email.bodyValues ? <MessageBody email={email} group={group} /> : <div class="msg-body muted">{email.preview}</div>)}
-      {open && files.length > 0 && <Attachments list={files} group={group} from={person(from)} subject={email.subject} />}
+      {open && files.length > 0 && <Attachments list={files} email={email.id} group={group} from={person(from)} subject={email.subject} />}
     </article>
   )
 }

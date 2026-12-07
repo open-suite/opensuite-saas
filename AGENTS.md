@@ -108,37 +108,53 @@ quick reconnect are not offline.
   key when the server answers), so it opens at once the moment it lands. A
   page still being drawn ahead is in `ahead` as a promise; an opening waits
   for it instead of drawing the same page beside it.
-- **Mail attachments** (2026-12-05) are cards (`apps/attachments.jsx`, the
-  only attachment code in `mail.jsx` is one `<Attachments>` line): fixed
-  width, fixed-height thumbnail (picture, PDF page 1 via `pdfThumb`, else the
-  type icon), name cut in the middle (`splitName`) so the extension shows,
-  Download / Save to Files floating on hover (always on touch), "Download
-  all" = `GET /api/mail/zip/{name}` (`server/mailzip.go`, stored, streamed).
-  PDFs and pictures open in `AttachmentPreview` with the whole list (arrows
-  step, `ImageView` zooms); other types download. Pictures are fetched by
-  their thumbnails at high priority (served cacheable, so the viewer is a
-  cache hit) and in the background for the top-of-inbox conversations
+- **Mail attachments** (2026-12-05, simplified 2026-12-07) are cards
+  (`apps/attachments.jsx`, the only attachment code in `mail.jsx` is one
+  `<Attachments>` line): fixed width, fixed-height thumbnail (picture, PDF
+  page 1 via `pdfThumb`, else the type icon), name cut in the middle
+  (`splitName`) so the extension shows, Download the only action floating
+  on hover (always on touch), "Download all" = `GET /api/mail/zip/{name}`
+  (`server/mailzip.go`, stored, streamed). From the owner: the default is to
+  open in the app, Download is the way to download, and nothing else goes
+  on a card ("we don't want a whole app in this one attachment icon"). So
+  there is no Save to Files, folder choice or Open in … button; do not add
+  them back. A click opens: PDFs and pictures in `AttachmentPreview` (its
+  arrows step through the message's PDFs and pictures, Download is its only
+  button; `ImageView` zooms), Word/OpenDocument text/.txt/.md in Docs,
+  .xlsx/.ods/.csv in Sheets, .pptx in Slides (`opensAs`); anything else
+  downloads, and Cmd/Ctrl-click is the browser's own. Pictures are fetched
+  by their thumbnails at high priority (served cacheable, so the viewer is
+  a cache hit) and in the background for the top-of-inbox conversations
   (`keepThreadFiles`). Checks: `tests/e2e-attachments.cjs` (layout, zip,
-  viewer, save folder, Open in Sheets/Docs; OS_SHOTS=dir for screenshots)
-  and the photo cases in `tests/perf-pdf.cjs`.
-- **Save to Files and Open in Sheets/Docs** (2026-12-07, issues #14, #15).
-  The folder attachments go to is remembered per person on the device
-  (`saveFolder`/`setSaveFolder` in `lib/files.js`, with its name so the toast
-  can say it before the drive is read; a folder that has gone falls back to
-  My files). Save to Files shows its toast at once and turns it into the
-  outcome (`toast()` returns `set`); the chevron opens `FolderPicker`
-  (`pickFolder`), which starts in the remembered folder and keeps Escape
-  from reaching the mail screen behind it. Open in Sheets / Docs is Files'
-  "Open as …" (`prepare` in `apps/files.jsx` + `importBlob` in `docs.jsx`)
-  on the attachment's bytes: the fetch, and the conversion for Word and
-  OpenDocument text, start when the card is pointed at or the viewer shows
-  it, so the click only builds the new document; the copy of the file is
-  saved into the same folder after the editor is up. `.txt` becomes a
-  document on the device (`textToHtml`), `.ods` a workbook through
-  `apps/sheet-ods.js` (values, text, formulas rewritten from OpenFormula;
-  no formatting), which loads on hover. Opening from Mail in the first
-  seconds after a page load competes with Mail's own start-up work at idle;
-  measured with the same wait, it is as fast as Open as from Files.
+  viewer, opening in each editor, the same document again, from another
+  device; OS_SHOTS=dir for screenshots) and the photo cases in
+  `tests/perf-pdf.cjs`.
+- **Attachments opened in an editor** (2026-12-07). `server/maildocs.go`
+  keeps which document an attachment became, keyed by mailbox account,
+  message id and blob id (`mail_docs`, cascading with the document), so a
+  second open, another device and everyone in a group's mailbox get the
+  same document (one opened from a group's mailbox is shared with the
+  group, edit). New ones go in the opener's "From mail" folder at the top
+  of My files, made on first need; no copy of the file is kept.
+  `GET /api/mail/docs?email=` lists a message's, `POST /api/mail/docs`
+  files one, or answers with the one made meanwhile (`mailDocsMu`). The
+  100 ms rests on reading ahead: once a message has been on screen 400 ms
+  (`DWELL`; starting even the requests in the frame that shows it slowed
+  opening mail, and a passed-over message costs nothing), `warmAttachments`
+  asks the server which became documents (their editors then `warmOne`
+  them) and fetches the others' bytes at low priority; a text document is
+  converted at once (not at idle, which could start it seconds late; only
+  for a message still on screen, since conversions are limited to 30 a
+  minute per person), then, at idle, `readImport` (`apps/docs.jsx`) makes the new document's first state on
+  the device, one attachment at a time: Docs through `importState` (a
+  throwaway editor, `apps/editor.jsx`), Sheets through the engine, Slides
+  through `readDeck`, whose pictures get ids minted in the browser
+  (`POST /api/blobs?id=`) and show from the file's bytes (`pictureSrc` in
+  `slides-model.js`) until their upload, started by the open, lands. The
+  click then mints the document's id, opens it as one already in memory
+  (`openImport`) and tells the server behind (`createDoc`'s `send`). A click
+  before the reading is done takes that attachment out of every wait. Files'
+  "Open as …" and Import use the same `readImport`/`openImport`.
 
 ## Delivery status of sent mail (added 2026-12-05)
 
@@ -321,7 +337,7 @@ quick reconnect are not offline.
   the pictures and PDF by `web/scripts/demo-pictures.cjs` in the test
   browser. Mails carry attachments (`attachments` in the seed, built into
   multipart/mixed by `demoBody`) so visitors see the cards, the PDF viewer
-  and Open in Docs/Sheets at the top of ada's inbox: the flyer proof PDF and
+  and opening in Docs/Sheets/Slides at the top of ada's inbox: the flyer proof PDF and
   the press photo by `web/scripts/demo-attachments.cjs` (browser), the
   .docx/.xlsx/.pptx/.csv by `web/scripts/demo-office.py` (python-docx,
   openpyxl, python-pptx in a venv). Both write the same bytes on every run.

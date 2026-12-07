@@ -6,17 +6,18 @@
 // photo, a Word file, a short text file) and checks, wide and on a phone:
 // every card is the same width, a size never wraps, a long name is cut in the
 // middle so its extension still shows, the full name is the tooltip, and
-// nothing moves as thumbnails arrive. Then: the PDF card shows page 1, the
-// actions float on hover, "Download all" is a zip of all four, a photo and a
-// PDF open in the viewer, the arrows step through the attachments, Esc
-// closes. Save to Files shows its toast at once, the folder choice saves into
-// another folder and is remembered, Escape in it leaves the message open;
-// Open in Docs (a text file from its card, a Word file from the viewer) and
-// Open in Sheets (.xlsx and .ods) open the new document with the content, in
-// the remembered folder, beside a saved copy of the file.
+// nothing moves as thumbnails arrive. Then: the PDF card shows page 1,
+// Download is the only action floating on hover, "Download all" is a zip of
+// all four, a photo and a PDF open in the viewer (whose arrows step through
+// the two, with Download and nothing else), Esc closes. A click opens the
+// rest in the app: the text file and the Word file in Docs, an Excel and an
+// OpenDocument spreadsheet in Sheets, a PowerPoint file in Slides (its
+// picture shows, and is stored), each in the "From mail" folder, with no copy
+// of the file saved; opening one again opens the same document.
 // OS_SHOTS=<dir> also saves screenshots in light and dark.
 const path = require('path')
 const { connect, login, collect, BASE } = require('./browser.cjs')
+const fs = require('fs')
 const { photoPng, xlsx, ods } = require('./fixtures.cjs')
 
 const RUN = Date.now().toString(36)
@@ -59,16 +60,15 @@ const check = (ok, what) => {
   let page
   let email = null
   let reply = null
-  let saved = []
-  let folder = null
   let sheetsMail = null
+  let fromMailBefore = null
   const made = [] // documents opened from attachments
   try {
     page = await b.open()
     collect(page, 'reader', problems)
     await login(page, process.env.OS_E2E_USER, process.env.OS_E2E_PASS)
-    // Start from the top of My files, whatever an earlier run chose.
-    await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('os:save-folder:')).forEach((k) => localStorage.removeItem(k)))
+    const fromMail = () => page.evaluate(() => fetch('/api/files').then((r) => r.json()).then((l) => l.nodes.find((n) => n.kind === 'folder' && !n.parent && !n.trashed && n.name === 'From mail')))
+    fromMailBefore = await fromMail()
     const run = RUN
     const subject = `Attachments check ${run}`
     const bodies = FILES.map((f) => (f.pdf ? onePagePdf('Settlement ' + run) : f.png ? photoPng(800, 600, 7) : Buffer.from('Attachment check ' + run + '\n'.repeat(3))).toString('base64'))
@@ -97,7 +97,10 @@ const check = (ok, what) => {
 
     const openMessage = async () => {
       await page.goto(BASE + '/mail')
-      await page.click(`.mrow:has-text("${subject}")`)
+      // A reload keeps the conversation that was open (it is a history
+      // step), and on a phone the list is then hidden behind it.
+      await page.waitForSelector('.mrow', { state: 'attached' })
+      if ((await page.$eval('.read-scroll h1', (h) => h.textContent).catch(() => '')) !== subject) await page.click(`.mrow:has-text("${subject}")`)
       await page.waitForFunction((s) => document.querySelector('.read-scroll h1')?.textContent === s && document.querySelectorAll('.attc').length === 4, subject)
     }
     // layout reads every card: its box, and whether its size and name fit.
@@ -137,46 +140,9 @@ const check = (ok, what) => {
 
     await page.hover('.attc:nth-child(3)')
     await page.waitForTimeout(250)
-    check(await page.$eval('.attc:nth-child(3) .attc-actions', (a) => getComputedStyle(a).opacity === '1' && !!a.querySelector('a[download]') && !!a.querySelector('[aria-label="Save to Files"]')), 'hovering a card shows Download and Save to Files')
-    check(await page.$eval('.attc:nth-child(1) .attc-actions', (a) => getComputedStyle(a).opacity === '0'), 'the other cards keep them hidden')
-    await page.hover('.attc:nth-child(4)')
-    // The toast is in the first frame after the click; the server's answer
-    // turns it into "Saved".
-    const atOnce = await page.evaluate(async () => {
-      document.querySelector('.attc:nth-child(4) [aria-label="Save to Files"]').click()
-      await new Promise((r) => requestAnimationFrame(r))
-      return [...document.querySelectorAll('.toast')].some((t) => /^Sav(ing|ed) "notes-/.test(t.textContent))
-    })
-    check(atOnce, 'Save to Files shows its toast in the first frame')
-    await page.waitForFunction((r) => document.body.textContent.includes(`Saved "notes-${r}.txt" to My files`), run)
-    check(true, 'Save to Files on a card saves it to My files')
-    const filesNamed = (name) => page.evaluate((name) => fetch('/api/files').then((res) => res.json()).then((l) => l.nodes.filter((n) => n.name === name)), name)
-    saved = (await filesNamed(`notes-${run}.txt`)).map((n) => n.id)
-
-    // The folder choice: another folder, then remembered for the plain click.
-    const folderName = 'Attachments ' + run
-    folder = await page.evaluate((name) => fetch('/api/files/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }).then((r) => r.json()), folderName)
-    await page.hover('.attc:nth-child(4)')
-    await page.click('.attc:nth-child(4) [aria-label="Save to a folder…"]')
-    await page.waitForSelector('.modal .browser')
-    await page.click(`.modal .browser .list-row:has-text("${folderName}")`)
-    await page.waitForSelector(`.modal footer .btn-primary:has-text("Save to ${folderName}")`)
-    if (process.env.OS_SHOTS) await page.screenshot({ path: path.join(process.env.OS_SHOTS, 'save-to-folder.png') })
-    await page.click('.modal footer .btn-primary')
-    await page.waitForFunction(({ r, f }) => document.body.textContent.includes(`Saved "notes-${r}.txt" to ${f}`), { r: run, f: folderName })
-    await page.hover('.attc:nth-child(4)')
-    check((await page.getAttribute('.attc:nth-child(4) [aria-label="Save to Files"]', 'title')) === `Save to ${folderName}`, 'the card names the remembered folder')
-    await page.click('.attc:nth-child(4) [aria-label="Save to Files"]')
-    await page.waitForFunction(({ r, f }) => document.body.textContent.includes(`Saved "notes-${r} (2).txt" to ${f}`), { r: run, f: folderName })
-    const inFolder = (await page.evaluate(() => fetch('/api/files').then((res) => res.json()).then((l) => l.nodes))).filter((n) => n.parent === folder.id && n.name.startsWith('notes-' + run))
-    saved.push(...inFolder.map((n) => n.id))
-    check(inFolder.length === 2, `the folder choice saves there and the next plain click does too (${inFolder.length} in "${folderName}")`)
-    await page.hover('.attc:nth-child(4)')
-    await page.click('.attc:nth-child(4) [aria-label="Save to a folder…"]')
-    await page.waitForSelector('.modal .browser')
-    await page.keyboard.press('Escape')
-    await page.waitForSelector('.modal', { state: 'detached' })
-    check(!!(await page.$('.attc')), 'Escape closes the folder choice and leaves the message open')
+    check(await page.$eval('.attc:nth-child(3) .attc-actions', (a) => getComputedStyle(a).opacity === '1' && a.children.length === 1 && !!a.querySelector('a[download][aria-label^="Download"]')), 'hovering a card shows Download and nothing else')
+    check(await page.$eval('.attc:nth-child(1) .attc-actions', (a) => getComputedStyle(a).opacity === '0'), 'the other cards keep it hidden')
+    check(await page.$$eval('.attc-main', (l) => l.map((x) => x.getAttribute('aria-label').split(' ')[0]).join()) === 'Open,Open,Open,Open', 'every card opens in the app')
 
     // The scan also finds the Word file's own zip entries; only the four
     // attachment names count.
@@ -215,8 +181,8 @@ const check = (ok, what) => {
     // The viewer: a photo, the arrows, a PDF, Esc.
     await page.click('.attc:nth-child(2) .attc-main')
     await page.waitForSelector('.pdf-overlay .img-stage[data-ready]')
-    check((await page.textContent('.pdf-overlay .preview-count')).trim() === '2 of 4', 'the photo opens in the viewer, "2 of 4"')
-    check(!!(await page.$('.pdf-overlay .preview-float a[download]')) && !!(await page.$('.pdf-overlay .preview-float [aria-label="Save to Files"]')), 'Download and Save to Files float in the viewer')
+    check((await page.textContent('.pdf-overlay .preview-count')).trim() === '2 of 2', 'the photo opens in the viewer, "2 of 2" (the PDF and the photo)')
+    check(await page.$eval('.pdf-overlay .preview-float', (f) => f.children.length === 1 && !!f.querySelector('a[download]')), 'only Download floats in the viewer')
     if (shots) await page.screenshot({ path: path.join(shots, 'viewer-image-light.png') })
     await page.keyboard.press('+')
     await page.waitForFunction(() => document.querySelector('.img-stage.zoomed'))
@@ -225,19 +191,13 @@ const check = (ok, what) => {
     check(true, 'the photo zooms with + and fits again with 0')
     await page.keyboard.press('ArrowLeft')
     await page.waitForSelector('.pdf-overlay .pdf-pages[data-ready]')
-    check((await page.textContent('.pdf-overlay .preview-count')).trim() === '1 of 4', 'ArrowLeft steps to the PDF, which shows')
+    check((await page.textContent('.pdf-overlay .preview-count')).trim() === '1 of 2', 'ArrowLeft steps to the PDF, which shows')
     if (shots) {
       await page.emulateMedia({ colorScheme: 'dark' })
       await page.waitForTimeout(200)
       await page.screenshot({ path: path.join(shots, 'viewer-pdf-dark.png') })
       await page.emulateMedia({ colorScheme: 'light' })
     }
-    await page.keyboard.press('ArrowRight')
-    await page.keyboard.press('ArrowRight')
-    await page.waitForFunction(() => document.querySelector('.pdf-overlay .preview-count')?.textContent.trim() === '3 of 4')
-    // Download floats over every attachment in the viewer (the stage itself has none).
-    check(!!(await page.$('.pdf-overlay .preview-float a[download]')), 'the Word file, stepped to, offers its download')
-    check(!!(await page.$('.pdf-overlay .preview-float [aria-label="Open in Docs"]')) && !!(await page.$('.pdf-overlay .preview-float [aria-label="Save to a folder…"]')), 'the viewer offers Open in Docs and the folder choice for it')
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('.pdf-overlay'))
     check(true, 'Esc closes the viewer')
@@ -252,9 +212,11 @@ const check = (ok, what) => {
     if (shots) await shoot('attachments-phone-light.png')
     await page.setViewportSize({ width: 1440, height: 900 })
 
-    // Open in Docs and Sheets. Each opens a new document with the file's
-    // content, filed in the remembered folder beside a saved copy of the file.
+    // A click opens the rest in the app: each a new document, filed in
+    // "From mail", with no copy of the file saved; a second click opens the
+    // same document.
     const bootDocs = () => page.evaluate(() => fetch('/api/boot').then((r) => r.json()).then((b) => b.docs || []))
+    const filesNamed = (name) => page.evaluate((name) => fetch('/api/files').then((res) => res.json()).then((l) => l.nodes.filter((n) => n.name === name)), name)
     const opened = async (kind, what) => {
       const id = page.url().split('/').pop()
       made.push(id)
@@ -263,43 +225,46 @@ const check = (ok, what) => {
         doc = (await bootDocs()).find((d) => d.id === id)
         if (!doc) await page.waitForTimeout(250)
       }
-      check(doc && doc.kind === kind && doc.folder === folder.id, `${what} is filed in the remembered folder`)
+      const folder = await fromMail()
+      check(doc && doc.kind === kind && folder && doc.folder === folder.id, `${what} is filed in "From mail"`)
+      return id
     }
-    const copies = async (name) => {
-      for (let i = 0; i < 40; i++) {
-        const l = (await filesNamed(name)).filter((n) => n.parent === folder.id)
-        if (l.length) return l
-        await page.waitForTimeout(250)
-      }
-      return []
-    }
+    const docText = (text) => page.waitForFunction((t) => document.querySelector('.paper')?.textContent.includes(t), text)
     await openMessage()
-    await page.hover('.attc:nth-child(4)')
-    await page.click('.attc:nth-child(4) [aria-label="Open in Docs"]')
-    await page.waitForFunction((r) => document.querySelector('.paper')?.textContent.includes('Attachment check ' + r), run)
-    check(true, 'Open in Docs on a text file opens a document with its text')
-    await opened('doc', 'the text file\'s document')
+    await page.click('.attc:nth-child(4) .attc-main')
+    await docText('Attachment check ' + run)
+    check(true, 'a text file opens in Docs with its text')
+    const textDoc = await opened('doc', "the text file's document")
+    await openMessage()
+    await page.click('.attc:nth-child(4) .attc-main')
+    await docText('Attachment check ' + run)
+    check(page.url().endsWith('/d/' + textDoc), 'opening it again opens the same document')
 
     await openMessage()
-    await page.click('.attc:nth-child(1) .attc-main')
-    await page.waitForSelector('.pdf-overlay .pdf-pages[data-ready]')
-    await page.keyboard.press('ArrowRight')
-    await page.keyboard.press('ArrowRight')
-    await page.waitForFunction(() => document.querySelector('.pdf-overlay .preview-count')?.textContent.trim() === '3 of 4')
-    await page.click('.pdf-overlay .preview-float [aria-label="Open in Docs"]')
-    await page.waitForFunction(() => document.querySelector('.paper')?.textContent.includes('The board approved the budget.'))
-    check(!(await page.$('.pdf-overlay')), 'Open in Docs from the viewer closes it and opens the Word file as a document')
+    await page.click('.attc:nth-child(3) .attc-main')
+    await docText('The board approved the budget.')
     await page.waitForFunction(() => document.querySelector('.doc-title')?.value === 'Board minutes')
-    await opened('doc', 'the Word file\'s document')
-    const wordCopies = await copies(FILES[2].name)
-    saved.push(...wordCopies.map((n) => n.id))
-    check(wordCopies.length === 1, 'a copy of the Word file is saved beside it')
+    check(true, 'a Word file opens in Docs, titled by its heading')
+    const wordDoc = await opened('doc', "the Word file's document")
+    // Another device (a fresh page) finds the same document on the server.
+    const other = await b.open()
+    collect(other, 'other device', problems)
+    await login(other, process.env.OS_E2E_USER, process.env.OS_E2E_PASS)
+    await other.goto(BASE + '/mail')
+    await other.click(`.mrow:has-text("${subject}")`)
+    await other.waitForFunction(() => document.querySelectorAll('.attc').length === 4)
+    await other.click('.attc:nth-child(3) .attc-main')
+    await other.waitForFunction((t) => document.querySelector('.paper')?.textContent.includes(t), 'The board approved the budget.')
+    check(other.url().endsWith('/d/' + wordDoc), 'another device opens the same document')
+    await other.close()
+    check((await filesNamed(FILES[2].name)).length === 0 && (await filesNamed(FILES[3].name)).length === 0, 'no copy of the files is saved')
 
-    // Spreadsheets: an Excel and an OpenDocument file, in a message of their own.
+    // Spreadsheets and a presentation, in a message of their own.
     const sheetSubject = 'Spreadsheets check ' + run
     const books = [
       { name: `sales-${run}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: (await xlsx([['Shop', 'Sales'], ['Waterfront', 1200], ['Harbour', 950]])).toString('base64') },
       { name: `takings-${run}.ods`, type: 'application/vnd.oasis.opendocument.spreadsheet', body: (await ods([['Shop', 'Takings'], ['Waterfront', 1200], ['Harbour', 950], ['Total', { f: 'of:=SUM([.B2:.B3])', v: 2150 }]])).toString('base64') },
+      { name: `webinar-${run}.pptx`, type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', body: fs.readFileSync(path.join(__dirname, '../server/demo/loom-webinar.pptx')).toString('base64') },
     ]
     sheetsMail = await page.evaluate(async ({ books, subject }) => {
       const jmap = (calls) => fetch('/api/mail/jmap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ methodCalls: calls }) }).then((r) => r.json()).then((r) => r.methodResponses)
@@ -315,38 +280,50 @@ const check = (ok, what) => {
       const [[, set]] = await jmap([['Email/set', { create: { m: {
         mailboxIds: { [inbox]: true }, keywords: {}, from: [{ name: 'Shops', email: me }], to: [{ email: me }],
         subject, receivedAt: new Date().toISOString(),
-        bodyValues: { t: { value: 'This week\'s figures.' } }, textBody: [{ partId: 't', type: 'text/plain' }], attachments,
+        bodyValues: { t: { value: 'This week\'s figures and the webinar deck.' } }, textBody: [{ partId: 't', type: 'text/plain' }], attachments,
       } } }, '0']])
       return set.created.m.id
     }, { books, subject: sheetSubject })
-    const openSheets = async (nth) => {
+    const openBooks = async () => {
       await page.goto(BASE + '/mail')
       await page.click(`.mrow:has-text("${sheetSubject}")`)
-      await page.waitForFunction(() => document.querySelectorAll('.attc').length === 2)
-      await page.hover(`.attc:nth-child(${nth})`)
-      if (process.env.OS_SHOTS && nth === 1) {
-        await page.waitForTimeout(250)
-        await (await page.$('.attc-wrap')).screenshot({ path: path.join(process.env.OS_SHOTS, 'open-in-sheets-card.png') })
-      }
-      await page.click(`.attc:nth-child(${nth}) [aria-label="Open in Sheets"]`)
+      await page.waitForFunction(() => document.querySelectorAll('.attc').length === 3)
+    }
+    const openSheet = async (nth) => {
+      await openBooks()
+      await page.click(`.attc:nth-child(${nth}) .attc-main`)
       await page.waitForFunction(() => window.__sheet?.model && document.querySelector('.formula-bar .ref')?.textContent === 'A1', null, { timeout: 15000 })
     }
     const cell = (s, r, c) => page.evaluate(([s, r, c]) => window.__sheet.model.getFormattedCellValue(s, r, c), [s, r, c])
-    await openSheets(1)
-    check(await cell(0, 2, 1) === 'Waterfront' && await cell(0, 3, 2) === '950', 'Open in Sheets on an Excel file opens its cells')
-    await opened('sheet', 'the Excel file\'s spreadsheet')
-    await openSheets(2)
+    await openSheet(1)
+    check(await cell(0, 2, 1) === 'Waterfront' && await cell(0, 3, 2) === '950', 'an Excel file opens in Sheets with its cells')
+    const book = await opened('sheet', "the Excel file's spreadsheet")
+    await openSheet(1)
+    check(page.url().endsWith('/s/' + book), 'opening it again opens the same spreadsheet')
+    await openSheet(2)
     const total = await page.evaluate(() => window.__sheet.model.getCellContent(0, 4, 2))
-    check(await cell(0, 4, 2) === '2150' && total === '=SUM(B2:B3)', `Open in Sheets on an OpenDocument file opens its cells and formulas (${total} = ${await cell(0, 4, 2)})`)
+    check(await cell(0, 4, 2) === '2150' && total === '=SUM(B2:B3)', `an OpenDocument file opens in Sheets with its cells and formulas (${total} = ${await cell(0, 4, 2)})`)
     const sheetNames = await page.evaluate(() => window.__sheet.model.getWorksheetsProperties().map((p) => p.name))
     check(sheetNames.includes('Takings') && sheetNames.includes('Notes'), 'every sheet of the OpenDocument file comes across, named (' + sheetNames.join(', ') + ')')
     if (process.env.OS_SHOTS) await page.screenshot({ path: path.join(process.env.OS_SHOTS, 'open-in-sheets-ods.png') })
-    await opened('sheet', 'the OpenDocument file\'s spreadsheet')
-    const odsCopies = await copies(books[1].name)
-    saved.push(...odsCopies.map((n) => n.id))
-    check(odsCopies.length === 1, 'a copy of the OpenDocument file is saved beside it')
-    saved.push(...(await copies(books[0].name)).map((n) => n.id), ...(await filesNamed(`notes-${run}.txt`)).map((n) => n.id))
+    await opened('sheet', "the OpenDocument file's spreadsheet")
 
+    await openBooks()
+    await page.click('.attc:nth-child(3) .attc-main')
+    await page.waitForFunction(() => document.querySelectorAll('.sl-strip .sl-thumb').length === 6, null, { timeout: 15000 })
+    check(true, 'a PowerPoint file opens in Slides with its six slides')
+    await opened('slides', "the PowerPoint file's presentation")
+    // Its picture shows at once from this device and is then stored.
+    const pictures = await page.evaluate(() => window.__deck.ydoc.getMap('slides').toJSON())
+    const srcs = Object.values(pictures).flatMap((sl) => Object.values(sl.els || {})).filter((e) => e.type === 'image').map((e) => e.src)
+    check(srcs.length > 0 && srcs.every((s) => /^\/api\/blobs\/[a-z0-9]{20}$/.test(s)), `the picture is named by the server's address (${srcs.join(', ')})`)
+    let stored = false
+    for (let i = 0; i < 40 && !stored; i++) {
+      stored = await page.evaluate((srcs) => Promise.all(srcs.map((s) => fetch(s).then((r) => r.ok))).then((l) => l.every(Boolean)), srcs)
+      if (!stored) await page.waitForTimeout(250)
+    }
+    check(stored, 'the picture is uploaded behind the open')
+    check((await filesNamed(books[0].name)).length + (await filesNamed(books[2].name)).length === 0, 'no copy of the spreadsheet or presentation is saved')
 
     // Someone answers without the files: Forward still carries them (it
     // carries the conversation's files, not only the last message's).
@@ -378,8 +355,10 @@ const check = (ok, what) => {
       await page.evaluate((id) => fetch('/api/mail/jmap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ methodCalls: [['Email/set', { destroy: id }, '0']] }) }), [email, reply, sheetsMail].filter(Boolean)).catch(() => {})
     }
     if (page && made.length) await page.evaluate((ids) => Promise.all(ids.map((id) => fetch('/api/docs/' + id, { method: 'DELETE' }))), made).catch(() => {})
-    if (page && saved.length) await page.evaluate((ids) => Promise.all([...new Set(ids)].map((id) => fetch('/api/files/' + id, { method: 'DELETE' }))), saved).catch(() => {})
-    if (page && folder) await page.evaluate((id) => fetch('/api/files/' + id, { method: 'DELETE' }), folder.id).catch(() => {})
+    // The "From mail" folder this run made, if there was none before.
+    if (page && fromMailBefore === undefined) {
+      await page.evaluate(() => fetch('/api/files').then((r) => r.json()).then((l) => l.nodes.filter((n) => n.kind === 'folder' && !n.parent && n.name === 'From mail').forEach((n) => fetch('/api/files/' + n.id, { method: 'DELETE' })))).catch(() => {})
+    }
     await b.close()
   }
 })()

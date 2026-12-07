@@ -361,11 +361,16 @@ const files = [
     await A.click('.compose >> text=Send')
     await A.waitForSelector('.compose', { state: 'detached', timeout: 10000 })
     await A.click(`.mrow >> text=${subject}`, { timeout: 15000 })
-    await A.click('.msg [aria-label="Save to Files"]')
-    await A.waitForSelector('text=Saved "launch-notes.md" to My files')
+    // The received Markdown file opens in Docs.
+    await A.click('.msg .attc-main')
+    await A.waitForFunction(() => document.querySelector('.paper')?.textContent.includes('Ship on Friday'))
+    if ((await A.inputValue('.doc-title')) !== 'Launch notes') throw new Error('the attachment opened as ' + (await A.inputValue('.doc-title')))
+    const fromMail = A.url().split('/').pop()
+    await A.evaluate((id) => fetch('/api/docs/' + id, { method: 'DELETE' }), fromMail)
+    ok('mail: attached from Files, received, opened in Docs')
     await A.click('a[href="/files"]')
+    await A.click(row('Project X'))
     await A.waitForSelector(row('launch-notes.md'))
-    ok('mail: attached from Files, received, saved back to Files')
 
     // --- trash, restore, delete for ever ---
     await menu(A, 'launch-notes.md', 'Move to trash')
@@ -385,6 +390,7 @@ const files = [
     await menu(A, 'launch-notes.md', 'Delete for ever')
     if ((await A.textContent('.modal p')).includes('anything inside')) throw new Error('deleting one file mentions what is inside it')
     await A.keyboard.press('Escape')
+    await menu(A, 'launch-notes.md', 'Restore')
     await A.click('.drive-place:has-text("My files")')
     await menu(A, 'Project X', 'Move to trash')
     await A.click('.drive-place:has-text("Trash")')

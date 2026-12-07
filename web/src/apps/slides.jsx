@@ -23,14 +23,14 @@ import {
   W, H, themes, themeIds, fonts, fontKey, layouts, layoutIds, tokenLabels, palette, fontSizes, roleStyle, resolve,
   isLine, isShape, outer, union, shifted, resized, snap, rotate,
 } from './slides-model.js'
-import { Deck, prewarm, uploadImage, imageData } from './slides-core.js'
+import { Deck, prewarm, warmOne, uploadImage, imageData } from './slides-core.js'
 import { isBlank } from './slides-text.js'
 import { SlideView } from './slides-render.jsx'
 import { Show, Presenter } from './slides-show.jsx'
 import { slideMenus } from './slides-menus.jsx'
 import { MenuBar } from '../menubar.jsx'
 
-export { prewarm }
+export { prewarm, warmOne }
 
 let clip = null // the last thing copied here, for the menus
 const CLIP_TYPE = 'application/x-opensuite-slides'
