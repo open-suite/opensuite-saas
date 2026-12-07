@@ -110,7 +110,7 @@ func (s *Server) orgUsage(orgID string) int64 {
 }
 
 func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request, u *User) {
-	id, code, msg := s.storeBlob(u, r.URL.Query().Get("name"), r.Header.Get("Content-Type"), http.MaxBytesReader(w, r.Body, 50<<20))
+	id, code, msg := s.storeBlob(u, r.URL.Query().Get("id"), r.URL.Query().Get("name"), r.Header.Get("Content-Type"), http.MaxBytesReader(w, r.Body, 50<<20))
 	if code != 0 {
 		fail(w, code, msg)
 		return
@@ -121,16 +121,24 @@ func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request, u *User) 
 }
 
 // storeBlob keeps a picture used inside a document (body at most 50 MB).
-func (s *Server) storeBlob(u *User, name, mime string, body io.Reader) (string, int, string) {
+// The app may mint the id (20 letters and digits), so a presentation made
+// from a file can name its pictures before they have been uploaded.
+func (s *Server) storeBlob(u *User, id, name, mime string, body io.Reader) (string, int, string) {
 	var plan string
 	s.r.QueryRow(`SELECT plan FROM orgs WHERE id = ?`, u.OrgID).Scan(&plan)
 	if s.orgUsage(u.OrgID) > int64(planFor(plan).StorageGB)<<30 {
 		return "", 507, "Your organisation's storage is full."
 	}
-	id := newID(20)
+	minted := len(id) == 20 && strings.Trim(id, idAlphabet) == ""
+	if !minted {
+		id = newID(20)
+	}
 	path := filepath.Join(s.cfg.DataDir, "blobs", id)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o640)
 	if err != nil {
+		if minted && os.IsExist(err) {
+			return "", 409, "That picture already exists."
+		}
 		return "", 500, "storage error"
 	}
 	n, err := io.Copy(f, io.LimitReader(body, 50<<20+1))

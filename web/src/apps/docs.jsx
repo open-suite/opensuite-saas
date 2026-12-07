@@ -36,35 +36,61 @@ export function textToHtml(text) {
 // importBlob does the same for a file already in hand (one in the drive).
 // html is a document's conversion when it has been made already.
 export async function importBlob(file, folder = '', html = null) {
+  try {
+    openImport(await readImport(file, html), folder)
+  } catch (e) {
+    toast(e.message, 'error')
+  }
+}
+
+// textHtml is a text document's conversion: plain text on this device,
+// Word, OpenDocument and Markdown by the server.
+export async function textHtml(file) {
+  const ext = file.name.split('.').pop().toLowerCase()
+  return ext === 'txt' ? textToHtml(await file.text()) : (await convert(ext === 'markdown' ? 'md' : ext, 'html', file)).text()
+}
+
+// readImport makes everything a new document needs from a file, without
+// making the document: { kind, title, snapshot, keep(id) }. The spreadsheet
+// and presentation are read on this device; a text document is its
+// conversion (textHtml, or html when that is done already) on a throwaway
+// editor. Mail does this as soon as an attachment's card shows, so a click
+// only opens the result.
+export async function readImport(file, html = null) {
   const ext = file.name.split('.').pop().toLowerCase()
   // "Staff-handbook.docx" is "Staff handbook"; a document's own first
   // heading wins over its file name.
   const title = file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim()
-  try {
-    if (ext === 'pptx') {
-      const { importDeck } = await import('./slides-core.js')
-      navigate(docPath(await importDeck(file, title, (kind, opts) => createDoc(kind, { ...opts, folder }))))
-    } else if (ext === 'xlsx' || ext === 'ods' || ext === 'csv') {
-      // The spreadsheet engine reads these itself, on this device.
-      const sheet = await import('./sheet.jsx')
-      const snap = ext === 'csv'
-        ? await sheet.csvToSnapshot(await file.text(), title)
-        : ext === 'ods'
-          ? await sheet.odsToSnapshot(new Uint8Array(await file.arrayBuffer()), title)
-          : await sheet.xlsxToSnapshot(new Uint8Array(await file.arrayBuffer()), title)
-      const { doc } = createDoc('sheet', { title, folder, snapshot: await toBase64(new Blob([snap])) })
-      sheet.keepImported(doc.id, snap)
-      navigate(docPath(doc))
-    } else {
-      html ??= ext === 'txt' ? textToHtml(await file.text()) : await (await convert(ext === 'markdown' ? 'md' : ext, 'html', file)).text()
-      const heading = new DOMParser().parseFromString(html, 'text/html').querySelector('h1')?.textContent.replace(/\s+/g, ' ').trim()
-      const { doc } = createDoc('doc', { title: heading || title, folder })
-      sessionStorage.setItem('os:import:' + doc.id, html)
-      navigate(docPath(doc))
-    }
-  } catch (e) {
-    toast(e.message, 'error')
+  if (ext === 'pptx') {
+    const { readDeck } = await import('./slides-core.js')
+    const deck = await readDeck(file)
+    return { kind: 'slides', title, snapshot: deck.snapshot, keep: deck.keep }
   }
+  if (ext === 'xlsx' || ext === 'ods' || ext === 'csv') {
+    // The spreadsheet engine reads these itself, on this device.
+    const sheet = await import('./sheet.jsx')
+    const snap = ext === 'csv'
+      ? await sheet.csvToSnapshot(await file.text(), title)
+      : ext === 'ods'
+        ? await sheet.odsToSnapshot(new Uint8Array(await file.arrayBuffer()), title)
+        : await sheet.xlsxToSnapshot(new Uint8Array(await file.arrayBuffer()), title)
+    return { kind: 'sheet', title, snapshot: await toBase64(new Blob([snap])), keep: (id) => sheet.keepImported(id, snap) }
+  }
+  html ??= await textHtml(file)
+  const heading = new DOMParser().parseFromString(html, 'text/html').querySelector('h1')?.textContent.replace(/\s+/g, ' ').trim()
+  const editor = await import('./editor.jsx')
+  const state = editor.importState(html)
+  return { kind: 'doc', title: heading || title, snapshot: await toBase64(new Blob([state])), keep: (id) => editor.keepImported(id, state) }
+}
+
+// openImport opens what readImport made as a new document at once, the
+// server learning of it behind (create is lib/docs createDoc or one with its
+// shape). It returns createDoc's { doc, saved }.
+export function openImport(made, folder = '', create = createDoc) {
+  const out = create(made.kind, { title: made.title, folder, snapshot: made.snapshot })
+  made.keep(out.doc.id)
+  navigate(docPath(out.doc))
+  return out
 }
 
 function toBase64(file) {

@@ -112,10 +112,6 @@ button.drive-th:not(:disabled):hover, .drive-th.on { color: var(--ink); }
 .preview-float { position: absolute; right: 18px; bottom: 18px; z-index: 2; display: flex; gap: 6px; padding: 5px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-2); }
 .preview-float .btn { height: 34px; }
 .preview-float .btn:hover { text-decoration: none; }
-/* Save to Files and its folder choice read as one button. */
-.preview-float .split { display: flex; align-items: center; }
-.preview-float .split .btn { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.preview-float .split .icon-btn { width: 26px; height: 34px; border: 1px solid var(--line); border-left: 0; border-radius: 0 var(--radius) var(--radius) 0; }
 .preview-count { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* The PDF and image viewers' floating tools: pages and zoom. */

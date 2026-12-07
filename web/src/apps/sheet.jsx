@@ -22,7 +22,7 @@ import { setFilter, removeFilter, dataBlock, pivotOn } from './sheet-meta.js'
 import { FilterMenu, ListMenu, SortDialog, ViewBar, newView, ValidationPanel, CondPanel, PivotCreate, PivotPanel, FindDialog, SizeDialog } from './sheet-panels.jsx'
 import { ChartLayer, ChartPanel, insertChart, readCharts, removeChart } from './charts.jsx'
 
-export { xlsxToSnapshot, odsToSnapshot, csvToSnapshot, keepImported } from './sheet-core.js'
+export { xlsxToSnapshot, odsToSnapshot, csvToSnapshot, keepImported, warmSheet as warmOne } from './sheet-core.js'
 
 export const prewarm = () => prewarmSheets(docs.value.filter((d) => d.kind === 'sheet' && !d.trashed).slice(0, 8).map((d) => d.id))
 

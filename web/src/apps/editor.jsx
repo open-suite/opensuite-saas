@@ -96,6 +96,28 @@ function extensionsFor(ydoc, awareness, who, hint = () => 'Start writing…') {
   ]
 }
 
+// importState makes a converted file (Word, OpenDocument, Markdown, text)
+// a document's first state, with the page setup it came with, on a
+// throwaway editor: done before the document exists (docs.jsx readImport),
+// so the new document opens like one already held in memory, with its
+// content in the first frame and history starting after it.
+export function importState(html) {
+  const tmp = new Y.Doc()
+  const aw = new Awareness(tmp)
+  const ed = new Editor({ element: document.createElement('div'), extensions: extensionsFor(tmp, aw, { name: '', color: '#000' }) })
+  ed.commands.setContent(importCopy(html))
+  const page = pageFromHTML(html)
+  if (page) setPage(tmp, page)
+  const state = Y.encodeStateAsUpdate(tmp)
+  ed.destroy()
+  aw.destroy()
+  tmp.destroy()
+  return state
+}
+
+// keepImported holds what importState made as the new document's copy.
+export const keepImported = (id, state) => keepWarm(id, state)
+
 let rehearsed = false
 // rehearse builds and discards one editor so that the first real one runs on
 // code the browser has already compiled.
@@ -116,29 +138,32 @@ function rehearse() {
 // fetched and stored, so a first open here is as fast as any other.
 export async function prewarm() {
   rehearse()
-  let stored
+  const stored = await storedDocs()
+  if (!stored) return
+  for (const d of docs.value.filter((x) => x.kind === 'doc' && !x.trashed).slice(0, 8)) await warmOne(d.id, stored)
+}
+
+const storedDocs = () => indexedDB.databases().then((list) => new Set(list.map((d) => d.name)), () => null)
+
+// warmOne holds one document in memory, from the device or the server: a
+// recent one at idle, or one a mail attachment was opened as before.
+export async function warmOne(id, stored) {
+  stored ??= await storedDocs()
+  if (!stored || warm.has(id)) return
+  const name = 'os-doc-' + id
+  const tmp = new Y.Doc()
+  const store = new IndexeddbPersistence(name, tmp)
   try {
-    stored = new Set((await indexedDB.databases()).map((d) => d.name))
-  } catch {
-    return
-  }
-  for (const d of docs.value.filter((x) => x.kind === 'doc' && !x.trashed).slice(0, 8)) {
-    if (warm.has(d.id)) continue
-    const name = 'os-doc-' + d.id
-    const tmp = new Y.Doc()
-    const store = new IndexeddbPersistence(name, tmp)
-    try {
-      await store.whenSynced
-      if (!stored.has(name)) {
-        const state = await fetchState(d.id)
-        if (state.base.length) Y.applyUpdate(tmp, state.base)
-        for (const u of state.updates) Y.applyUpdate(tmp, u)
-      }
-      if (!warm.has(d.id)) keepWarm(d.id, Y.encodeStateAsUpdate(tmp))
-    } catch {}
-    await store.destroy()
-    tmp.destroy()
-  }
+    await store.whenSynced
+    if (!stored.has(name)) {
+      const state = await fetchState(id)
+      if (state.base.length) Y.applyUpdate(tmp, state.base)
+      for (const u of state.updates) Y.applyUpdate(tmp, u)
+    }
+    if (!warm.has(id)) keepWarm(id, Y.encodeStateAsUpdate(tmp))
+  } catch {}
+  await store.destroy()
+  tmp.destroy()
 }
 
 // Open a document: local copy first, then the live connection.
@@ -318,19 +343,6 @@ function openDocument(id, element, me, role, onChange) {
     editor.view.dispatch(editor.state.tr.setMeta('addToHistory', false)) // redraws the placeholder
   }
 
-  // A file chosen in "Import" becomes this document's first content, with
-  // the page setup it came with. The document was made a moment ago on this
-  // device, so there is nothing stored to wait for: the content is in the
-  // first frame, and it is where history starts, not a step Undo removes.
-  const imported = 'os:import:' + id
-  const html = isFresh(id) && sessionStorage.getItem(imported)
-  sessionStorage.removeItem(imported)
-  if (html) {
-    editor.commands.setContent(importCopy(html))
-    const page = pageFromHTML(html)
-    if (page) setPage(ydoc, page)
-    yUndoPluginKey.getState(editor.state)?.undoManager.clear()
-  }
   // What this device kept of the document shows without waiting for the server.
   local.whenSynced.then(() => {
     if (ydoc.getXmlFragment('default').length) loaded()

@@ -12,7 +12,7 @@ import { api } from '../lib/api.js'
 import { DocSocket, fetchState } from '../lib/sync.js'
 import { findDoc, whenCreated, isFresh } from '../lib/docs.js'
 import { colorFor, newId } from '../lib/util.js'
-import { W, H, themeOf, slideColors, slideVars, bounds, outer, union, shifted, between, round, isShape, frameCss, textCss, textPad } from './slides-model.js'
+import { W, H, themeOf, slideColors, slideVars, bounds, outer, union, shifted, between, round, isShape, frameCss, textCss, textPad, holdPicture } from './slides-model.js'
 import { isBlank, forget, createTextEditor, formatAll, describeAll, rehearse as rehearseText, ySyncPluginKey, paragraphs } from './slides-text.js'
 import {
   readEl, elJSON, slideJSON, writeEl, writeSlide, layoutEls, buildDeck, seedDeck, slideOrder, elsOf, deckText, deckJSON,
@@ -62,33 +62,36 @@ function keepPicture(src) {
 // first open here is as fast as any other. Their pictures are fetched too.
 export async function prewarm() {
   rehearse()
-  let stored
+  const stored = await storedDocs()
+  if (!stored) return
+  for (const d of docs.value.filter((x) => x.kind === 'slides' && !x.trashed).slice(0, 6)) await warmOne(d.id, stored)
+}
+
+const storedDocs = () => indexedDB.databases().then((list) => new Set(list.map((d) => d.name)), () => null)
+
+// warmOne holds one deck and its pictures in memory: a recent one at idle,
+// or one a mail attachment was opened as before.
+export async function warmOne(id, stored) {
+  stored ??= await storedDocs()
+  if (!stored || warm.has(id)) return
+  const name = 'os-doc-' + id
+  const tmp = new Y.Doc()
+  const store = new IndexeddbPersistence(name, tmp)
   try {
-    stored = new Set((await indexedDB.databases()).map((d) => d.name))
-  } catch {
-    return
-  }
-  for (const d of docs.value.filter((x) => x.kind === 'slides' && !x.trashed).slice(0, 6)) {
-    if (warm.has(d.id)) continue
-    const name = 'os-doc-' + d.id
-    const tmp = new Y.Doc()
-    const store = new IndexeddbPersistence(name, tmp)
-    try {
-      await store.whenSynced
-      if (!stored.has(name)) {
-        // One update, so it is stored as one: a deck opened meanwhile reads
-        // this store too, and must not find the snapshot without its log
-        // (an earlier version of the deck).
-        const state = await fetchState(d.id)
-        const all = [state.base, ...state.updates].filter((u) => u.length)
-        if (all.length) Y.applyUpdate(tmp, Y.mergeUpdates(all))
-      }
-      if (!warm.has(d.id)) keepWarm(d.id, Y.encodeStateAsUpdate(tmp))
-      tmp.getMap('slides').forEach((s) => s.get('els')?.forEach((e) => e.get('type') === 'image' && keepPicture(e.get('src'))))
-    } catch {}
-    await store.destroy()
-    tmp.destroy()
-  }
+    await store.whenSynced
+    if (!stored.has(name)) {
+      // One update, so it is stored as one: a deck opened meanwhile reads
+      // this store too, and must not find the snapshot without its log
+      // (an earlier version of the deck).
+      const state = await fetchState(id)
+      const all = [state.base, ...state.updates].filter((u) => u.length)
+      if (all.length) Y.applyUpdate(tmp, Y.mergeUpdates(all))
+    }
+    if (!warm.has(id)) keepWarm(id, Y.encodeStateAsUpdate(tmp))
+    tmp.getMap('slides').forEach((s) => s.get('els')?.forEach((e) => e.get('type') === 'image' && keepPicture(e.get('src'))))
+  } catch {}
+  await store.destroy()
+  tmp.destroy()
 }
 
 function clientIds(update) {
@@ -140,19 +143,33 @@ function base64(bytes) {
   return btoa(s)
 }
 
-// importDeck makes a new presentation from a .pptx file and returns it,
-// already stored on this device so that it opens at once. The reader loads
-// only now, and the caller hands in createDoc (lib/docs.js).
-export async function importDeck(file, title, createDoc) {
+// readDeck reads a .pptx file into a new presentation's first state without
+// storing anything: its pictures get ids minted here (the server accepts
+// them) and show from this device's copy until they are uploaded, which
+// keep(id) starts as the new presentation opens. The reader loads only now.
+export async function readDeck(file) {
   const { pptxToDeck } = await import('./slides-pptx.js')
-  const data = await pptxToDeck(file, uploadImage)
+  const pictures = []
+  const data = await pptxToDeck(file, async (f) => {
+    const id = newId(20)
+    const src = '/api/blobs/' + id
+    holdPicture(src, f)
+    pictures.push({ id, file: f })
+    return src
+  })
   const tmp = new Y.Doc()
   buildDeck(tmp, data)
   const state = Y.encodeStateAsUpdate(tmp)
   tmp.destroy()
-  const { doc } = createDoc('slides', { title, snapshot: base64(state) })
-  keepWarm(doc.id, state)
-  return doc
+  return {
+    snapshot: base64(state),
+    keep: (id) => {
+      keepWarm(id, state)
+      for (const p of pictures) {
+        api('POST', `/api/blobs?id=${p.id}&name=${encodeURIComponent(p.file.name || 'image')}`, p.file, { type: p.file.type }).catch((e) => e.status !== 409 && toast(e.message, 'error'))
+      }
+    },
+  }
 }
 
 // --- the controller ---------------------------------------------------------

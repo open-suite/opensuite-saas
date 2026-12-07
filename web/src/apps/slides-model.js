@@ -244,3 +244,10 @@ export function shapeCss(el, colors) {
 
 // between returns a sort key that falls between two neighbours.
 export const between = (a, b) => (a == null && b == null ? 1 : a == null ? b - 1 : b == null ? a + 1 : (a + b) / 2)
+
+// Pictures of a presentation just made from a file on this device, shown
+// from the file's own bytes while their upload is on its way (readDeck in
+// slides-core.js): the server's address does not answer until it lands.
+const held = new Map() // /api/blobs/<id> -> object URL
+export const holdPicture = (src, blob) => held.set(src, URL.createObjectURL(blob))
+export const pictureSrc = (src) => held.get(src) || src

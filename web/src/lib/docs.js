@@ -16,12 +16,14 @@ export const docPath = (d) => (docKinds[d.kind]?.path || '/d/') + d.id
 // createDoc opens a new document at once: the id is minted here, the view
 // starts on local state, and the server learns about it in the background.
 // folder is where it is filed ('' is the top level of the person's files).
-export function createDoc(kind, { title = '', snapshot, folder = '' } = {}) {
+// send tells the server, for a document made somewhere with its own
+// endpoint (an attachment opened from mail); it resolves to the answer.
+export function createDoc(kind, { title = '', snapshot, folder = '', send = (body) => post('/api/docs', body) } = {}) {
   const t = Math.floor(Date.now() / 1000)
   const doc = { id: newId(14), kind, title, folder, access: 'private', owner: user.value.id, role: 'owner', created: t, updated: t, shares: [] }
   upsertDoc(doc)
   fresh.add(doc.id)
-  const saved = post('/api/docs', { id: doc.id, kind, title, snapshot, folder }).catch((e) => {
+  const saved = send({ id: doc.id, kind, title, snapshot, folder }).catch((e) => {
     removeDoc(doc.id)
     toast(e.message, 'error')
     throw e

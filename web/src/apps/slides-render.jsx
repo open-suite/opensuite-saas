@@ -5,7 +5,7 @@
 import { h } from 'preact'
 import { ImagePlus } from 'lucide-preact'
 import { cx } from '../lib/util.js'
-import { themeOf, slideColors, slideVars, decor, resolve, placeholders, frameCss, textCss, shapeCss } from './slides-model.js'
+import { themeOf, slideColors, slideVars, decor, resolve, placeholders, frameCss, textCss, shapeCss, pictureSrc } from './slides-model.js'
 import { textHTML } from './slides-text.js'
 
 // memo: redraw only when a prop changed. Slides are pure functions of their
@@ -74,7 +74,7 @@ function Box({ e, layout, colors, mode, editing }) {
 function Picture({ e, mode }) {
   return (
     <div class={cx('sl-el sl-img', !e.src && 'empty')} data-el={e.id} style={frameCss({ ...e, shape: 'rect' })}>
-      {e.src ? <img src={e.src} alt={e.alt || ''} draggable={false} /> : mode === 'edit' ? <div class="sl-img-hint"><ImagePlus size={40} strokeWidth={1.5} /><span>Add a picture</span></div> : null}
+      {e.src ? <img src={pictureSrc(e.src)} alt={e.alt || ''} draggable={false} /> : mode === 'edit' ? <div class="sl-img-hint"><ImagePlus size={40} strokeWidth={1.5} /><span>Add a picture</span></div> : null}
     </div>
   )
 }

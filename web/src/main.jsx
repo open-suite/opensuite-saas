@@ -18,7 +18,7 @@ import { Reminders } from './apps/agenda.jsx'
 import { Avatar, Logo, Menu, Toasts } from './ui.jsx'
 import { Login, Signup, SetPassword } from './apps/auth.jsx'
 import { Home } from './apps/home.jsx'
-import { Drive, FilePicker, FolderPicker, AttachmentPreview } from './apps/files.jsx'
+import { Drive, FilePicker, AttachmentPreview } from './apps/files.jsx'
 import { warmPdf } from './lib/pdf.js'
 import { PublicLink } from './apps/public.jsx'
 import { startFiles } from './lib/files.js'
@@ -186,7 +186,6 @@ function App() {
         <Reminders />
       </main>
       <FilePicker />
-      <FolderPicker />
       <AttachmentPreview />
       <SearchPalette />
       <Toasts />

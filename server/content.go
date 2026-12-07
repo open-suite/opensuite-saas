@@ -83,7 +83,7 @@ func (s *Server) content(w http.ResponseWriter, r *http.Request, u *User, op str
 			if err != nil {
 				return nil
 			}
-			id, code, _ := s.storeBlob(u, a.Name, a.Mime, bytes.NewReader(data))
+			id, code, _ := s.storeBlob(u, "", a.Name, a.Mime, bytes.NewReader(data))
 			if code != 0 {
 				return nil
 			}

@@ -159,22 +159,12 @@ let toastId = 0
 // toast shows a short message; action ({ label, run }) adds a button to it.
 // A success says the last thing went through, so it takes away the error
 // messages still showing (a stale "not valid" reads as if it had failed).
-// It returns set(text, kind, action), which turns the same toast into the
-// outcome ("Saving…" then "Saved") with a fresh time on screen.
 export function toast(text, kind = 'info', action = null) {
   const id = ++toastId
-  let timer
   const close = () => (toasts.value = toasts.value.filter((t) => t.id !== id))
-  const show = (text, kind, action) => {
-    if (kind !== 'error') clearErrors()
-    const t = { id, text, kind, action: action && { label: action.label, run: () => (close(), action.run()) } }
-    const at = toasts.value.findIndex((x) => x.id === id)
-    toasts.value = at < 0 ? [...toasts.value, t] : toasts.value.map((x) => (x.id === id ? t : x))
-    clearTimeout(timer)
-    timer = setTimeout(close, action ? 12000 : kind === 'error' ? 6000 : 3200)
-  }
-  show(text, kind, action)
-  return { set: (text, kind = 'info', action = null) => show(text, kind, action) }
+  if (kind !== 'error') clearErrors()
+  toasts.value = [...toasts.value, { id, text, kind, action: action && { label: action.label, run: () => (close(), action.run()) } }]
+  setTimeout(close, action ? 12000 : kind === 'error' ? 6000 : 3200)
 }
 
 // clearErrors takes away error messages that are not waiting on a choice

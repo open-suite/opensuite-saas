@@ -78,24 +78,29 @@ export async function prewarmSheets(ids) {
   await engine()
   await rehearse()
   await rehearseXlsx()
-  for (const id of ids) {
-    if (warm.has(id) || onScreen.has(id)) continue
-    try {
-      let copy = await deviceCopy(id)
-      // Never replace a copy that has unconfirmed edits: they were made on
-      // top of its seq, not on top of the server's latest state.
-      if (!copy?.bytes && !copy?.pending) {
-        const state = await fetchState(id)
-        await new Promise((go) => idle(go))
-        if (onScreen.has(id)) continue
-        const m = loadModel(state)
-        copy = { seq: state.seq, bytes: m.toBytes() }
-        m.free()
-        kvSet('sheet:' + id, copy)
-      }
-      if (!warm.has(id)) keepWarm(id, copy)
-    } catch {}
-  }
+  for (const id of ids) await warmSheet(id)
+}
+
+// warmSheet holds one spreadsheet in memory: a recent one at idle, or one a
+// mail attachment was opened as before.
+export async function warmSheet(id) {
+  if (warm.has(id) || onScreen.has(id)) return
+  await engine()
+  try {
+    let copy = await deviceCopy(id)
+    // Never replace a copy that has unconfirmed edits: they were made on
+    // top of its seq, not on top of the server's latest state.
+    if (!copy?.bytes && !copy?.pending) {
+      const state = await fetchState(id)
+      await new Promise((go) => idle(go))
+      if (onScreen.has(id)) return
+      const m = loadModel(state)
+      copy = { seq: state.seq, bytes: m.toBytes() }
+      m.free()
+      kvSet('sheet:' + id, copy)
+    }
+    if (!warm.has(id)) keepWarm(id, copy)
+  } catch {}
 }
 
 // rehearse runs the everyday edits once on a throwaway workbook. The browser
