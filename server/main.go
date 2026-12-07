@@ -69,6 +69,8 @@ type Server struct {
 	// and into a stand-in mailbox.
 	importAnyHost bool
 	testSink      func(account string) mailSink
+	// importFollowGap overrides how often a following import checks (tests).
+	importFollowGap time.Duration
 }
 
 func env(k, def string) string {
