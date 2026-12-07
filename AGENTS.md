@@ -317,8 +317,9 @@ quick reconnect are not offline.
 
 - **Public demo login** (`OS_DEMO_PUBLIC`, `demoSettings` and `demoPublic`
   in `server/demo.go`, added 2026-12-07). One login of `OS_DEMO` (ada, the
-  owner) is shown with its password on the sign-in page, with "Try the demo"
-  (one `POST /api/login`). The boot object carries only that login's
+  owner) is filled in on the sign-in form, with a yellow sticky note beside
+  the card (`.demo-overlay`, deliberately unlike the product) saying so and
+  showing the login; Sign in is one `POST /api/login`. The boot object carries only that login's
   password (`boot.demo`), signed in or out, so the sign-in page has it after
   signing out. The server will not start if that login is in
   `OS_OPERATORS`: an operator rules every organisation. Limits, all checked

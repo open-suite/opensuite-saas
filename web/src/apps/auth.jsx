@@ -23,53 +23,53 @@ function Card({ title, children, foot }) {
 const consentReturn = () => (location.pathname === '/oauth/authorize' ? '?next=' + encodeURIComponent(location.pathname + location.search) : '')
 
 export function Login() {
+  const b = boot.value
+  // An installation with a public demo fills in its shared login
+  // (server/demo.go), unless the server just ended someone else's session.
+  const demo = b?.demo && (!b.ended || b.ended === b.demo.login) ? b.demo : null
   // After the server ended a session, its address is filled in.
-  const [email, setEmail] = useState(boot.value?.ended || '')
-  const [password, setPassword] = useState('')
+  const [email, setEmail] = useState(demo?.login || b?.ended || '')
+  const [password, setPassword] = useState(demo?.password || '')
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState('')
-  const signIn = async (creds, which) => {
-    setBusy(which)
+  const [busy, setBusy] = useState(false)
+  const submit = async (e) => {
+    e.preventDefault()
+    setBusy(true)
     setError('')
     try {
-      setBoot(await post('/api/login', creds))
+      setBoot(await post('/api/login', { email, password }))
       if (location.pathname === '/signup') navigate('/', { replace: true })
     } catch (err) {
       setError(err.message)
-      setBusy('')
+      setBusy(false)
     }
   }
-  const submit = (e) => {
-    e.preventDefault()
-    signIn({ email, password }, 'form')
-  }
-  const b = boot.value
-  // An installation with a public demo shows its shared login (server/demo.go).
-  const demo = b?.demo
   // With their own domains, organisations' addresses are <slug>.<suffix>.
   const example = 'you@' + (b?.orgDomainSuffix ? 'your-organisation.' + b.orgDomainSuffix : b?.mailDomain || 'example.com')
   return (
-    <Card title="Sign in" foot={b?.signup !== 'closed' && <>New here? <a href={'/signup' + consentReturn()}>Create an organisation</a></>}>
-      <form onSubmit={submit} style={{ display: 'contents' }}>
-        {error ? <div class="form-error" role="alert">{error}</div>
-          : b?.ended && <p class="muted" role="status">You were signed out. This happens when your password is changed or reset, or an administrator suspends your account. Sign in again to carry on.</p>}
-        {demo && (
-          <div class="demo-try">
-            <Button kind="primary" class="btn-lg btn-block" id="try-demo" busy={busy === 'demo'} disabled={!!busy} onClick={() => signIn({ email: demo.login, password: demo.password }, 'demo')}>Try the demo</Button>
-            <div class="demo-cred">Address: {demo.login}<br />Password: {demo.password}</div>
-            <p class="field-hint">A shared example organisation, put back every morning. Anyone can sign in with these, so don't keep anything private in it.</p>
-          </div>
-        )}
-        {demo && <div class="auth-or">or sign in to your own organisation</div>}
-        <Field label="Address">
-          <input class="input" autofocus={!b?.ended && !demo} autocomplete="username" value={email} onInput={(e) => setEmail(e.target.value)} placeholder={example} required />
-        </Field>
-        <Field label="Password">
-          <input class="input" type="password" autofocus={!!b?.ended} autocomplete="current-password" value={password} onInput={(e) => setPassword(e.target.value)} required />
-        </Field>
-        <Button kind={demo ? 'default' : 'primary'} class="btn-lg btn-block" type="submit" busy={busy === 'form'} disabled={!!busy}>Sign in</Button>
-      </form>
-    </Card>
+    <>
+      <Card title="Sign in" foot={b?.signup !== 'closed' && <>New here? <a href={'/signup' + consentReturn()}>Create an organisation</a></>}>
+        <form onSubmit={submit} style={{ display: 'contents' }}>
+          {error ? <div class="form-error" role="alert">{error}</div>
+            : b?.ended && <p class="muted" role="status">You were signed out. This happens when your password is changed or reset, or an administrator suspends your account. Sign in again to carry on.</p>}
+          <Field label="Address">
+            <input class="input" autofocus={!b?.ended && !demo} autocomplete="username" value={email} onInput={(e) => setEmail(e.target.value)} placeholder={example} required />
+          </Field>
+          <Field label="Password">
+            <input class="input" type="password" autofocus={!!b?.ended && !demo} autocomplete="current-password" value={password} onInput={(e) => setPassword(e.target.value)} required />
+          </Field>
+          <Button kind="primary" class="btn-lg btn-block" type="submit" id="sign-in" busy={busy} autofocus={!!demo}>Sign in</Button>
+        </form>
+      </Card>
+      {demo && (
+        <aside class="demo-overlay" role="note" aria-label="Public demo">
+          <div class="demo-overlay-tag">Public demo</div>
+          <p>The demo login is filled in. Press <b>Sign in</b> to look around.</p>
+          <p class="demo-overlay-cred">{demo.login}<br />{demo.password}</p>
+          <p class="demo-overlay-small">Everyone shares this example organisation and it is put back every morning, so don't keep anything private in it.</p>
+        </aside>
+      )}
+    </>
   )
 }
 
