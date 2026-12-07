@@ -135,6 +135,7 @@ OS_SIGNUP_CODE=${OS_SIGNUP_CODE:-}
 OS_OPERATORS=${OS_OPERATORS:-}
 OS_DEMO=${OS_DEMO:-}
 OS_ORG_DOMAIN_SUFFIX=${OS_ORG_DOMAIN_SUFFIX:-}
+OS_WEB_ALIASES=${OS_WEB_ALIASES:-}
 EOF
 # The app reads the relay's files itself (as opensuite) whenever it adds a
 # relay login, not only mail-setup as root.

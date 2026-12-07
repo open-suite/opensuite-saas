@@ -43,7 +43,9 @@ echo "== install"
 # OS_DEMO (the demo organisation reset every morning, see server/demo.go) and
 # OS_ORG_DOMAIN_SUFFIX (new organisations get <slug>.<suffix>, see
 # server/orgdomain.go) and OS_MAIL_HOST (the name the MX records point at,
-# whose certificate the mail engine presents; default the domain).
+# whose certificate the mail engine presents; default the domain) and
+# OS_WEB_ALIASES (comma-separated other names that redirect to the domain,
+# each with its own certificate; their DNS must point here).
 # OS_MAIL_RELAY, OS_MAIL_RELAY_ACCOUNTS and OS_DEMO may be file:/path to read
 # them from a file on the server.
-ssh "$HOST" "OS_SIGNUP='${OS_SIGNUP:-}' OS_SIGNUP_CODE='${OS_SIGNUP_CODE:-}' OS_OPERATORS='${OS_OPERATORS:-}' OS_MAIL_RELAY='${OS_MAIL_RELAY:-}' OS_MAIL_RELAY_ACCOUNTS='${OS_MAIL_RELAY_ACCOUNTS:-}' OS_DEMO='${OS_DEMO:-}' OS_ORG_DOMAIN_SUFFIX='${OS_ORG_DOMAIN_SUFFIX:-}' OS_MAIL_HOST='${OS_MAIL_HOST:-}' bash $REMOTE/deploy/install.sh '$DOMAIN' '$EMAIL' '$MAIL_DOMAIN'"
+ssh "$HOST" "OS_SIGNUP='${OS_SIGNUP:-}' OS_SIGNUP_CODE='${OS_SIGNUP_CODE:-}' OS_OPERATORS='${OS_OPERATORS:-}' OS_MAIL_RELAY='${OS_MAIL_RELAY:-}' OS_MAIL_RELAY_ACCOUNTS='${OS_MAIL_RELAY_ACCOUNTS:-}' OS_DEMO='${OS_DEMO:-}' OS_ORG_DOMAIN_SUFFIX='${OS_ORG_DOMAIN_SUFFIX:-}' OS_MAIL_HOST='${OS_MAIL_HOST:-}' OS_WEB_ALIASES='${OS_WEB_ALIASES:-}' bash $REMOTE/deploy/install.sh '$DOMAIN' '$EMAIL' '$MAIL_DOMAIN'"
