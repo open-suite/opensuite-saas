@@ -129,13 +129,20 @@ OS_MATRIX_URL=http://127.0.0.1:8008
 OS_MATRIX_NAME=$DOMAIN
 OS_MAIL_URL=http://127.0.0.1:8446
 OS_MAIL_RELAY=${OS_MAIL_RELAY:-}
+OS_MAIL_RELAY_ACCOUNTS=${OS_MAIL_RELAY_ACCOUNTS:-}
 OS_SIGNUP=${OS_SIGNUP:-open}
 OS_SIGNUP_CODE=${OS_SIGNUP_CODE:-}
 OS_OPERATORS=${OS_OPERATORS:-}
 OS_DEMO=${OS_DEMO:-}
 OS_DEMO_PUBLIC=${OS_DEMO_PUBLIC:-}
 OS_ORG_DOMAIN_SUFFIX=${OS_ORG_DOMAIN_SUFFIX:-}
+OS_WEB_ALIASES=${OS_WEB_ALIASES:-}
 EOF
+# The app reads the relay's files itself (as opensuite) whenever it adds a
+# relay login, not only mail-setup as root.
+for f in "${OS_MAIL_RELAY:-}" "${OS_MAIL_RELAY_ACCOUNTS:-}"; do
+  case "$f" in file:*) chgrp opensuite "${f#file:}" && chmod 640 "${f#file:}" ;; esac
+done
 
 say "chat engine (Tuwunel $TUWUNEL_VERSION)"
 chat=0

@@ -2,6 +2,7 @@
 .mail-side { padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; overflow: auto; border-right: 1px solid var(--line); }
 .mail-side .btn-primary { margin: 0 4px 12px; height: 40px; }
 .folder { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); border: 0; background: transparent; width: 100%; text-align: left; font-weight: 500; }
+.folder svg { flex: none; }
 .folder:hover { background: var(--sunken); }
 .folder.on { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
 .folder .n { margin-left: auto; font-size: 12px; font-weight: 650; }

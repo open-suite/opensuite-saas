@@ -3,10 +3,31 @@
 // through the public API, which applies the same rules to the app as to
 // programs, and the boot object is refreshed after each.
 import { computed } from '@preact/signals'
-import { boot, isAdmin, patchBoot, people, peopleById, user } from './store.js'
+import { boot, isAdmin, org, patchBoot, people, peopleById, user } from './store.js'
 import { api, refreshBoot } from './api.js'
 
 export const groups = computed(() => boot.value?.groups || [])
+
+// shortName is a group's name inside its own organisation, where the
+// organisation's name in front of it ("Kenton Asian Bookings") says nothing
+// and pushes the part that does out of a narrow list. Outside, the
+// organisation's name goes in front (senderName).
+export function shortName(g) {
+  const prefix = (org.value?.name || '').trim()
+  if (!prefix || g.name.length <= prefix.length || g.name.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase()) return g.name
+  const rest = g.name.slice(prefix.length).replace(/^[\s\-–—:·|]+/, '')
+  return rest && rest !== g.name.slice(prefix.length) ? rest : g.name
+}
+
+// senderName is the name a group's mail goes out under: "Acme Sales",
+// so a recipient sees who wrote. A group named with the organisation's name
+// already keeps its name. server/groups.go senderName does the same for the
+// API.
+export function senderName(g) {
+  const o = (org.value?.name || '').trim()
+  const name = g.name.trim()
+  return !o || name.toLowerCase().startsWith(o.toLowerCase()) ? name : o + ' ' + name
+}
 
 export const roleName = { viewer: 'Viewer', user: 'User', admin: 'Group admin' }
 export const roleHelp = {

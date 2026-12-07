@@ -260,6 +260,7 @@ func (s *Server) mailRelay(ctx context.Context, base string) error {
 	if err != nil || len(logins) == 0 {
 		return err
 	}
+	logins = s.relayLogins(logins) // and the accounts the app made (relayaccounts.go)
 	// The engine has built-in routes ("mx", "local"); ours are named
 	// "smarthost" and "smarthost-<n>", kept in step with the setting.
 	res, err := s.jmapAdmin(ctx, base, jmapCall{"x:MtaRoute/get", map[string]any{"properties": []string{"name"}}})
@@ -385,6 +386,7 @@ func (s *Server) mailEnsureAccount(ctx context.Context, u *User) {
 	}
 	u.MailReady, u.MailID = true, id
 	s.w.Exec(`UPDATE users SET mail_ready = 1, mail_id = ? WHERE id = ?`, id, u.ID)
+	go s.relayEnsure(u.Email)
 }
 
 // moveAddress changes a person's address. The mailbox moves with them (the
@@ -427,6 +429,7 @@ func (s *Server) moveAddress(ctx context.Context, from, to string) error {
 		return err
 	}
 	s.refreshPolicies(u.OrgID) // restricted groups now hear from the new address
+	s.relayEnsure(to)
 	return nil
 }
 

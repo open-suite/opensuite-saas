@@ -110,7 +110,7 @@ var components = map[string]js{
 		"photo":  integer("Changes when their profile picture does (get_person_photo); absent if they have none."),	}, "id", "name", "email", "role", "status"),
 	"Group": object(js{
 		"id":          str("Group id."),
-		"name":        str("Display name; mail from the group is sent under it."),
+		"name":        str("Display name. Mail from the group goes out under the organisation's name followed by this one (\"Acme Sales\"), unless it already starts with the organisation's name."),
 		"email":       str("The group's address."),		"description": str("What the group is for."),
 		"posting":     enum("Who may send mail to it.", postingRules...),
 		"created":     integer("Unix seconds."),
