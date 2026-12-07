@@ -98,7 +98,12 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  console.error(e)
-  process.exit(1)
-})
+// demo-attachments.cjs draws the mails' attachments in the same style.
+module.exports = { font, ink, accent, soft, mark }
+
+if (require.main === module) {
+  main().catch((e) => {
+    console.error(e)
+    process.exit(1)
+  })
+}

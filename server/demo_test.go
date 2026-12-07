@@ -3,9 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"os"
 	"slices"
 	"strings"
@@ -88,6 +93,24 @@ func TestDemoSeed(t *testing.T) {
 			t.Errorf("mail %s is not in the past", m.Key)
 		}
 		sent[m.Key] = true
+		// An attachment's name, declared type and content agree, so the card
+		// shows the right type and opens in the right place.
+		for _, a := range m.Attachments {
+			b, err := demoFiles.ReadFile("demo/" + a.Asset)
+			if err != nil {
+				t.Errorf("mail %s: attachment %s: %v", m.Key, a.Name, err)
+				continue
+			}
+			if _, byName := fileIdentity(a.Name, "application/octet-stream", nil); byName != a.Mime {
+				t.Errorf("mail %s: %s is declared %s, its name says %s", m.Key, a.Name, a.Mime, byName)
+			}
+			if sniffed := newPeeker(bytes.NewReader(b)).sniff(); sniffed != a.Mime {
+				t.Errorf("mail %s: %s is declared %s, its content says %s", m.Key, a.Name, a.Mime, sniffed)
+			}
+			if len(b) > 400<<10 {
+				t.Errorf("mail %s: %s is %d KB; keep the demo's files small", m.Key, a.Name, len(b)>>10)
+			}
+		}
 	}
 
 	people := map[string]*User{"ada": {ID: "adaid0000001", Email: "ada@x"}, "grace": {ID: "graceid00001", Email: "grace@x"}}
@@ -130,15 +153,16 @@ type fakeMail struct {
 	users   map[string]bool // accounts that were used, by sign-in
 	methods []string
 	emptied map[string]bool
-	gone    []string // accounts destroyed
-	imports []string // accounts mail was imported into
+	gone    []string            // accounts destroyed
+	imports []string            // accounts mail was imported into
+	uploads map[string][][]byte // raw messages uploaded, by account
 	n       int
 }
 
 func (f *fakeMail) reset() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.users, f.methods, f.gone, f.imports = map[string]bool{}, nil, nil, nil
+	f.users, f.methods, f.gone, f.imports, f.uploads = map[string]bool{}, nil, nil, nil, map[string][][]byte{}
 }
 
 func (f *fakeMail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -150,6 +174,9 @@ func (f *fakeMail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if strings.HasPrefix(r.URL.Path, "/jmap/upload/") {
+		account := strings.Trim(strings.TrimPrefix(r.URL.Path, "/jmap/upload/"), "/")
+		body, _ := io.ReadAll(r.Body)
+		f.uploads[account] = append(f.uploads[account], body)
 		f.n++
 		json.NewEncoder(w).Encode(map[string]string{"blobId": "blob" + itoa(f.n)})
 		return
@@ -432,6 +459,52 @@ func TestDemoReset(t *testing.T) {
 	if !slices.Contains(engine.methods, "Email/import") || !slices.Contains(engine.methods, "CalendarEvent/set") || !slices.Contains(engine.methods, "ContactCard/set") {
 		t.Errorf("seed not written to the mail engine: %v", engine.methods)
 	}
+	// Ada's inbox shows off attachments: a PDF, Word, Excel, PowerPoint, a
+	// photo, a screenshot and a CSV, one message with several, each with its
+	// name, type and exact bytes.
+	var adaMail string
+	s.r.QueryRow(`SELECT mail_id FROM users WHERE email = 'ada@office.test'`).Scan(&adaMail)
+	types, most := map[string]bool{}, 0
+	seed, _ := loadDemoSeed()
+	for _, raw := range engine.uploads[adaMail] {
+		msg, err := mail.ReadMessage(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatalf("a demo message does not parse: %v", err)
+		}
+		if !strings.Contains(msg.Header.Get("To"), "ada@office.test") {
+			continue
+		}
+		subject, _ := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject"))
+		var seeded seedMail
+		for _, m := range seed.Mail {
+			if m.Subject == subject && slices.Contains(m.To, "ada") {
+				seeded = m
+			}
+		}
+		got := demoAttachments(t, msg)
+		if len(got) != len(seeded.Attachments) {
+			t.Errorf("%q has %d attachments, the seed %d", subject, len(got), len(seeded.Attachments))
+			continue
+		}
+		for i, a := range seeded.Attachments {
+			if got[i].Name != a.Name || got[i].Mime != a.Mime || !bytes.Equal(got[i].Body, demoAsset(a.Asset)) {
+				t.Errorf("%q attachment %d: %s %s %d bytes, want %s %s %d bytes", subject, i, got[i].Name, got[i].Mime, len(got[i].Body), a.Name, a.Mime, len(demoAsset(a.Asset)))
+			}
+			types[a.Mime] = true
+		}
+		most = max(most, len(got))
+	}
+	for _, want := range []string{"application/pdf", "image/jpeg", "image/png", "text/csv",
+		"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		"application/vnd.openxmlformats-officedocument.presentationml.presentation"} {
+		if !types[want] {
+			t.Errorf("no %s attached in Ada's inbox", want)
+		}
+	}
+	if most < 3 {
+		t.Errorf("no message in Ada's inbox has several attachments (most: %d)", most)
+	}
 
 	// Again, on demand: same story, new documents.
 	if code := bob.do("POST", "/api/operator/demo-reset", nil, nil); code != 403 {
@@ -455,6 +528,43 @@ func TestDemoReset(t *testing.T) {
 		if o.Demo != (o.ID == org) {
 			t.Errorf("organisation %s marked demo: %v", o.ID, o.Demo)
 		}
+	}
+}
+
+type demoPart struct {
+	Name, Mime string
+	Body       []byte
+}
+
+// demoAttachments reads a message's attachments as a mail program would.
+func demoAttachments(t *testing.T, msg *mail.Message) []demoPart {
+	t.Helper()
+	media, params, err := mime.ParseMediaType(msg.Header.Get("Content-Type"))
+	if err != nil || !strings.HasPrefix(media, "multipart/") {
+		return nil
+	}
+	var out []demoPart
+	r := multipart.NewReader(msg.Body, params["boundary"])
+	for {
+		p, err := r.NextPart()
+		if err == io.EOF {
+			return out
+		}
+		if err != nil {
+			t.Fatalf("a demo message's parts: %v", err)
+		}
+		if p.FileName() == "" {
+			continue
+		}
+		typ, tp, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
+		if tp["name"] != p.FileName() || p.Header.Get("Content-Transfer-Encoding") != "base64" {
+			t.Errorf("attachment %s: name %q, encoding %q", p.FileName(), tp["name"], p.Header.Get("Content-Transfer-Encoding"))
+		}
+		body, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, p))
+		if err != nil {
+			t.Errorf("attachment %s: %v", p.FileName(), err)
+		}
+		out = append(out, demoPart{p.FileName(), typ, body})
 	}
 }
 
