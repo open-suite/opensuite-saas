@@ -10,9 +10,11 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -20,6 +22,9 @@ import (
 
 type Config struct {
 	Domain     string // primary web host, e.g. office.opensuite.online
+	// Aliases are other names that lead here (OS_WEB_ALIASES, e.g.
+	// demo.opensuite.online): each gets a certificate and redirects to Domain.
+	Aliases    []string
 	MailDomain string // default mailbox domain
 	// OrgDomainSuffix, when set, gives every new organisation a mail domain of
 	// its own under it: <slug>.<suffix> (orgdomain.go).
@@ -88,6 +93,23 @@ func splitList(s string) []string {
 	return out
 }
 
+// aliasRedirect sends a request for one of the aliases to the same path on
+// the primary name. Certificate challenges reach the app on plain http and
+// must be answered on the alias itself, so they pass through.
+func (s *Server) aliasRedirect(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := strings.ToLower(r.Host)
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		if slices.Contains(s.cfg.Aliases, host) && !strings.HasPrefix(r.URL.Path, "/.well-known/acme-challenge/") {
+			http.Redirect(w, r, "https://"+s.cfg.Domain+r.URL.RequestURI(), http.StatusMovedPermanently)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // derive gives each subsystem its own key from the one master secret.
 func (s *Server) derive(purpose string) []byte {
 	m := hmac.New(sha256.New, s.cfg.Secret)
@@ -107,6 +129,7 @@ func main() {
 		Secret:        []byte(env("OS_SECRET", "")),
 		Signup:        env("OS_SIGNUP", "open"),
 		SignupCode:    env("OS_SIGNUP_CODE", ""),
+		Aliases:       splitList(env("OS_WEB_ALIASES", "")),
 		PublicIPs:     splitList(env("OS_PUBLIC_IPS", "")),
 		Operators:     splitList(env("OS_OPERATORS", "")),
 		Demo:          env("OS_DEMO", ""),
@@ -180,7 +203,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           s.routes(),
+		Handler:           s.aliasRedirect(s.routes()),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -191,6 +214,7 @@ func main() {
 	go s.janitor(ctx)
 	go s.mailGroupware(ctx)
 	go s.deliveryWatch(ctx)
+	go s.relayEnsureAll()
 	if s.demo != nil {
 		go s.demoSchedule(ctx)
 	}

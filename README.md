@@ -91,15 +91,19 @@ settings pass through the environment: `OS_SIGNUP` (`open`, `code`, `closed`),
 `file:/path` to read it from a file on the server; relays such as MXroute or
 Gmail only send mail from their login's own address, so the file can hold one
 `host:port:user:password` line per address, the first line carrying everyone
-else), `OS_DEMO`
+else), `OS_MAIL_RELAY_ACCOUNTS` (`mxroute:<username>:<api key>`, or
+`file:/path`: the app makes the relay login of every person and group it adds,
+so new groups send at once; `server/relayaccounts.go`), `OS_DEMO`
 (`<org id>,<login>:<password>,...`, or `file:/path`: a public demo
 organisation, put back to the example story in `server/demo/` every morning at
 04:00 Berlin time and from Admin → All organisations), and
 `OS_ORG_DOMAIN_SUFFIX` (e.g. `opensuite.online`: every new organisation gets
 `<name>.opensuite.online` for its addresses; publish a wildcard MX record for
-the suffix pointing at `OS_MAIL_HOST`), and `OS_MAIL_HOST` (the name MX
+the suffix pointing at `OS_MAIL_HOST`), `OS_MAIL_HOST` (the name MX
 records point at, e.g. `mail.opensuite.online`; the mail engine presents its
-certificate; default the web domain).
+certificate; default the web domain), and `OS_WEB_ALIASES` (other names whose
+DNS points here, e.g. `demo.opensuite.online`: each gets a certificate and
+redirects to the web domain).
 
 For mail to be accepted by other providers, publish for the mail domain: an
 MX record to the server, SPF, the DKIM keys the mail engine generated (shown

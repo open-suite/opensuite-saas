@@ -3,7 +3,7 @@
 import { useState } from 'preact/hooks'
 import { Plus, Users, Settings2, Mail as MailIcon } from 'lucide-preact'
 import { boot, org } from '../lib/store.js'
-import { groups, postingName, addressProblem, createGroup } from '../lib/groups.js'
+import { groups, postingName, addressProblem, createGroup, senderName } from '../lib/groups.js'
 import { Button, Empty, Field, IconButton, Modal } from '../ui.jsx'
 import { GroupSettings } from './groups.jsx'
 
@@ -39,7 +39,7 @@ function NewGroup({ domains, onClose, onCreated }) {
       <form id="new-group" onSubmit={submit} style={{ display: 'contents' }}>
         <p class="muted">A group is a shared inbox with its own address, like sales@ or orders@. Its members see its mail in Mail beside their own.</p>
         {error && <div class="form-error">{error}</div>}
-        <Field label="Name" hint="Mail from the group is sent under this name."><input class="input" autofocus value={f.name} onInput={named} placeholder="Sales" required pattern=".*\S.*" title="Enter the group's name." /></Field>
+        <Field label="Name" hint={'Mail from the group goes out as “' + senderName({ name: f.name.trim() || 'Sales' }) + '”.'}><input class="input" autofocus value={f.name} onInput={named} placeholder="Sales" required pattern=".*\S.*" title="Enter the group's name." /></Field>
         <Field label="Address" hint="Where people write to the group." error={badAddress}>
           <div class="input-group">
             <input class="input" autocapitalize="none" spellcheck={false} value={f.username} onInput={(e) => { setF({ ...f, username: e.target.value, touched: true }); setBadAddress('') }} required />
