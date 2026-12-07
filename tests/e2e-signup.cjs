@@ -4,7 +4,9 @@
 // nothing but its founder, and Admin → Domains must show the domain as
 // included. Signing out must show the sign-in screen before the server
 // answers, and the founder must sign in again with the bare name (no
-// domain). Fails on any console error or failed request.
+// domain). On a server with a public demo login (OS_DEMO_PUBLIC), "Try the
+// demo" must then sign in with one click. Fails on any console error or
+// failed request.
 //
 //   OS_BASE=https://office.example node tests/e2e-signup.cjs
 //
@@ -74,6 +76,35 @@ const PASS = process.env.OS_E2E_FOUNDER_PASS || 'founder-' + Math.random().toStr
     await page.waitForSelector('.rail, .form-error')
     if (await page.$('.form-error')) throw new Error('signing in with the bare name: ' + (await page.textContent('.form-error')))
     ok('signs in with the bare name fran.' + stamp)
+
+    // With a public demo (OS_DEMO_PUBLIC) the sign-in page shows its login,
+    // and "Try the demo" signs in with one click. The shared login is offered
+    // no password, name or token controls, only a note saying why.
+    const demo = await page.evaluate(() => fetch('/api/boot').then((r) => r.json()).then((x) => x.demo))
+    if (!demo) {
+      ok('no public demo here (OS_DEMO_PUBLIC); "Try the demo" not checked')
+    } else {
+      await page.click('button[aria-label="Your account"]')
+      await page.click('text=Sign out')
+      await page.waitForURL(BASE + '/', { timeout: 10000 })
+      await page.waitForSelector('#try-demo')
+      const cred = await page.textContent('.demo-cred')
+      if (!cred.includes(demo.login) || !cred.includes(demo.password)) throw new Error('the sign-in page does not show the demo login: ' + cred)
+      const t0 = Date.now()
+      await page.click('#try-demo')
+      await page.waitForSelector('.rail, .form-error')
+      const took = Date.now() - t0
+      if (await page.$('.form-error')) throw new Error('Try the demo: ' + (await page.textContent('.form-error')))
+      const me = await page.evaluate(() => fetch('/api/boot').then((r) => r.json()))
+      if (me.user.email !== demo.login || !me.user.demo) throw new Error('Try the demo signed in as ' + me.user.email)
+      ok(`Try the demo signs in as ${demo.login} in one click (${took} ms to the app)`)
+      await page.goto(BASE + '/account')
+      await page.waitForSelector('.demo-note')
+      if (await page.$('input[autocomplete=current-password]')) throw new Error('the shared demo login is offered a password change')
+      await page.waitForSelector('.card-head:has-text("API tokens")')
+      if (await page.$('button:has-text("New token")')) throw new Error('the shared demo login is offered API tokens')
+      ok('Your account shows notes instead of password, name and token controls')
+    }
 
     if (problems.length) throw new Error('problems during the run:\n' + problems.join('\n'))
     console.log('all good')

@@ -110,8 +110,26 @@ quick reconnect are not offline.
   their thumbnails at high priority (served cacheable, so the viewer is a
   cache hit) and in the background for the top-of-inbox conversations
   (`keepThreadFiles`). Checks: `tests/e2e-attachments.cjs` (layout, zip,
-  viewer; OS_SHOTS=dir for screenshots) and the photo cases in
-  `tests/perf-pdf.cjs`.
+  viewer, save folder, Open in Sheets/Docs; OS_SHOTS=dir for screenshots)
+  and the photo cases in `tests/perf-pdf.cjs`.
+- **Save to Files and Open in Sheets/Docs** (2026-12-07, issues #14, #15).
+  The folder attachments go to is remembered per person on the device
+  (`saveFolder`/`setSaveFolder` in `lib/files.js`, with its name so the toast
+  can say it before the drive is read; a folder that has gone falls back to
+  My files). Save to Files shows its toast at once and turns it into the
+  outcome (`toast()` returns `set`); the chevron opens `FolderPicker`
+  (`pickFolder`), which starts in the remembered folder and keeps Escape
+  from reaching the mail screen behind it. Open in Sheets / Docs is Files'
+  "Open as …" (`prepare` in `apps/files.jsx` + `importBlob` in `docs.jsx`)
+  on the attachment's bytes: the fetch, and the conversion for Word and
+  OpenDocument text, start when the card is pointed at or the viewer shows
+  it, so the click only builds the new document; the copy of the file is
+  saved into the same folder after the editor is up. `.txt` becomes a
+  document on the device (`textToHtml`), `.ods` a workbook through
+  `apps/sheet-ods.js` (values, text, formulas rewritten from OpenFormula;
+  no formatting), which loads on hover. Opening from Mail in the first
+  seconds after a page load competes with Mail's own start-up work at idle;
+  measured with the same wait, it is as fast as Open as from Files.
 
 ## Delivery status of sent mail (added 2026-12-05)
 
@@ -297,6 +315,28 @@ quick reconnect are not offline.
   paragraph, or the editor's trailing paragraph rewrites it on first open.
   Chat cannot run on macOS, so the chat part is only exercised on a server.
 
+- **Public demo login** (`OS_DEMO_PUBLIC`, `demoSettings` and `demoPublic`
+  in `server/demo.go`, added 2026-12-07). One login of `OS_DEMO` (ada, the
+  owner) is shown with its password on the sign-in page, with "Try the demo"
+  (one `POST /api/login`). The boot object carries only that login's
+  password (`boot.demo`), signed in or out, so the sign-in page has it after
+  signing out. The server will not start if that login is in
+  `OS_OPERATORS`: an operator rules every organisation. Limits, all checked
+  on the server: the shared login cannot change its password or name, make
+  API tokens (its own or an agent's) or approve OAuth connections; nobody
+  can rename, demote, suspend, reset or remove it (`handleUserUpdate`,
+  `handleUserDelete`); no route changes anyone's sign-in address. The demo
+  organisation mails only addresses hosted here whatever its plan
+  (`limitsFor`, used by `recipientsAllowed` and in boot and the admin
+  overview). Its sign-in limit is 60 per 5 minutes per network address,
+  not 10, because the password is public and visitors share networks. The
+  app hides those controls and shows a `.demo-note` instead
+  (`user.demo`, `org.demo`, `demoOutside` in `lib/store.js` for mail and
+  invitations to other providers). Everything else, the plan's limits
+  included, is as for any organisation; the morning reset is the cleanup.
+  Tests: `server/demo_public_test.go`, the last part of
+  `tests/e2e-signup.cjs`.
+
 ## The public API, MCP server and agents (added 2026-11-26)
 
 - **One table.** Every operation of `/api/v1` is an `apiOp` in `api.go` (or
@@ -387,6 +427,20 @@ quick reconnect are not offline.
   seed's (`groups` in `demo/seed.json`), importing their mail through a
   member's account. The engine refuses to delete a group that still has
   members, so `groupDeleteMail` drops memberships in the same call.
+- **Sharing with a group** (`server/shares.go`, added 2026-12-07, #16).
+  `doc_group_shares` and `node_group_shares` beside the people tables; a
+  `Share` is `{user}` or `{group}` with a role. Nothing is copied to the
+  members: `viaGroups` is an SQL expression folded into the person's own
+  share in `docRole`, `nodeRole`, `nodeTree`, `docList` and `searchDocs`,
+  so access is whatever the membership is now (every group role counts).
+  `writeShares` is the only writer and keeps people and groups to the
+  organisation. A membership change or deletion calls `groupAccessChanged`
+  with `groupDocs` (listed before a delete): open editors of those documents
+  reconnect with their new role, and Files screens list again. The Share
+  dialog (`ShareDialog` in `apps/docs.jsx`) completes people and groups from
+  the boot object, takes the role before adding, and lists access through
+  folders (`viaFolders` in `lib/files.js`); files and folders keep edit and
+  view only. Checks: `TestShareWithGroup`, `tests/e2e-groups.cjs`.
 - **Web**: `lib/mail.js` makes one box per mailbox (`own`, `boxFor(group)`)
   and routes pushes by account id; the old single-mailbox exports remain
   for home, calendar and search. `apps/groups.jsx` is Admin → Groups and the
@@ -463,7 +517,28 @@ Admin → Import mail), CLI `opensuite mail-import`.
   app may reach only public addresses on ports 993/143 (resolved, checked and
   dialled by IP with SNI = host name); the CLI may reach anything, and only
   it, with `--insecure-plain`, may use an unencrypted loopback connection.
-- **On the box:** `(set -a; . /etc/opensuite/opensuite.env; . /etc/opensuite/secrets.env; set +a; /opt/opensuite/bin/opensuite mail-import --to <address> --host <imap host> --user <login> --password-file <file> [--folders INBOX,Sent] [--dry-run])`.
+- **Switching from Gmail (added 2026-12-07).** The product offer "move a
+  shared free Gmail address here": make a group, import into it from
+  `imap.gmail.com` with an app password, `since` a day and `follow` on.
+  - Gmail is told by `X-GM-EXT-1` (`sourceHasLabels`). Its folders are
+    labels over one store, so `importRun.labels`: dedupe is by Message-ID
+    across the whole destination account (`seen`), a message already there
+    is added to the label's folder too (`addToMailbox`, one email in several
+    `mailboxIds`), and `\All` ("[Gmail]/All Mail") goes last into Archive,
+    bringing only unlabelled (archived) mail. `gmailSystemFolder` maps
+    "[Gmail]/…" and "[Google Mail]/…" by name when Gmail leaves them
+    unmarked. Label changes made in Gmail after a message came over are not
+    followed.
+  - `since` (Unix day, `--since` on the CLI) searches `SINCE` per folder; the
+    folder's total is then what matched.
+  - `follow`: once done the job stays in the server as `following`, releases
+    its slot and checks again every 2 minutes (`importFollowEvery`) with the
+    sealed password kept; a failed check is shown in `error` and retried, a
+    refused login ends it. Stop erases the password. It resumes after a
+    restart like a queued job.
+  - Kenton Asian uses it: kentonasian@gmail.com → shared@kentonasian.com,
+    since 2026-06-07, following.
+- **On the box:** `(set -a; . /etc/opensuite/opensuite.env; . /etc/opensuite/secrets.env; set +a; /opt/opensuite/bin/opensuite mail-import --to <address> --host <imap host> --user <login> --password-file <file> [--folders INBOX,Sent] [--since YYYY-MM-DD] [--dry-run])`.
   It never stores the password, prints progress every 5 s and a summary at
   the end, and shows up in the UI's list like any other import.
 
@@ -498,7 +573,9 @@ go-imap gotchas:
 - Any non-zero `ListOptions` (e.g. `ReturnSpecialUse`) needs IMAP4rev2 or
   LIST-EXTENDED, or the command fails; check caps first.
 - `imapmemserver` ignores `CreateOptions.SpecialUse`, so special-use mapping
-  is covered by `TestPlanFolder`, not the end-to-end test.
+  is covered by `TestPlanFolder`, not the end-to-end test. Its server also
+  announces only capabilities it knows, so the Gmail tests set
+  `sourceHasLabels` and name the folders as Gmail does.
 
 ## Engines: facts verified on 2026-11-21
 
@@ -536,10 +613,21 @@ go-imap gotchas:
   `het` on Tailscale (`ssh -o ProxyCommand='ssh -W %h:%p root@100.67.188.28'`).
 - An unused organisation "Kenton Asian" (`4568p3mjep`) is left there from
   a mix-up; Kenton Asian has its own installation (below).
-- Deploy: `OS_OPERATORS=ada@demo.opensuite.online OS_SIGNUP=open OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_DEMO=file:/etc/opensuite/demo OS_ORG_DOMAIN_SUFFIX=opensuite.online OS_MAIL_HOST=mail.opensuite.online OS_WEB_ALIASES=demo.opensuite.online deploy/deploy.sh root@95.217.109.206 office.demo.opensuite.online file:/etc/opensuite/acme-email demo.opensuite.online`
+- Deploy: `OS_OPERATORS=ops@ops.opensuite.online OS_DEMO_PUBLIC=ada OS_SIGNUP=open OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_DEMO=file:/etc/opensuite/demo OS_ORG_DOMAIN_SUFFIX=opensuite.online OS_MAIL_HOST=mail.opensuite.online OS_WEB_ALIASES=demo.opensuite.online deploy/deploy.sh root@95.217.109.206 office.demo.opensuite.online file:/etc/opensuite/acme-email demo.opensuite.online`
   The settings are rewritten on every deploy, so pass all of them each time.
   `/etc/opensuite/demo` names "Analytical Engines" (`j7axt4urdx`) and the
-  two demo passwords. The `opensuite-demo-reset` systemd timer on the box
+  two demo passwords. ada's password is public (`OS_DEMO_PUBLIC`), so ada is
+  no longer an operator and the server refuses to start if she is.
+- The operator login `ops@ops.opensuite.online` is an account in its own
+  organisation, not the demo's (the demo reset would remove it, and anyone
+  signed in as ada could see it). Until 2026-12-07 ada was the operator, so
+  the owner makes it once, before the first deploy with `OS_DEMO_PUBLIC`: open
+  `https://office.demo.opensuite.online/signup`, organisation "Open Suite
+  operators" with the address `ops` (giving the domain
+  `ops.opensuite.online`), name "Operator", address `ops`, a long password
+  kept in the handover notes. If `ops` is taken, use another name and put
+  its address in `OS_OPERATORS`. Then deploy with the line above; Admin →
+  All organisations (and the demo reset) are then reached as that login. The `opensuite-demo-reset` systemd timer on the box
   belonged to the old k3s stack and has nothing left to reset.
 - Mail there is `@demo.opensuite.online` (the old stack's domain, whose MX,
   SPF, DKIM and DMARC already exist for Brevo). Outbound goes through Brevo
@@ -549,8 +637,9 @@ go-imap gotchas:
   That is safe only because free organisations cannot mail other providers
   (`recipientsAllowed` in `server/mail.go`); the demo's own organisation is on
   the team plan. Keep that check before anything else that sends mail.
-- Test accounts: `ada` (owner and operator) and `grace.hopper`; passwords are
-  in the handover notes, not in the repo. `opensuite move-address <old> <new>`
+- Test accounts: `ada` (owner, the public demo login shown on the sign-in
+  page) and `grace.hopper`; passwords are in the handover notes, not in the
+  repo. The operator is the separate `ops` login above. `opensuite move-address <old> <new>`
   moved them from `@office.demo.opensuite.online`.
 - The production name `office.opensuite.online` has no DNS record yet (DNS is
   at Namecheap; no API access from here).
@@ -575,7 +664,9 @@ go-imap gotchas:
 - Trial (from 2026-12-04): MX still points at MXroute. The `mx-sync.timer`
   runs `/root/mx/import-all.sh` every 2 minutes, a one-way read-only copy.
 - Organisation `2x74fdcpfe` (team plan): people gareth (owner), al, aldot,
-  isabel, debbie; groups bookings, invoices, reports, website, hr. The mail
+  isabel, debbie; groups bookings, invoices, reports, website, hr, shared
+  (kentonasian@gmail.com's mail since 2026-06-07, kept coming by a following
+  import; members gareth admin, al, isabel, debbie). The mail
   list shows group names without the organisation's name in front
   (`shortName`, `lib/groups.js`); mail from a group goes out as the
   organisation's name and the group's ("Kenton Asian HR", `senderName`). A

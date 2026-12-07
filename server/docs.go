@@ -28,9 +28,11 @@ type Doc struct {
 	Shares  []Share `json:"shares"`
 }
 
+// Share is one person (User) or one group (Group) an item is shared with.
 type Share struct {
-	User string `json:"user"`
-	Role string `json:"role"`
+	User  string `json:"user,omitempty"`
+	Group string `json:"group,omitempty"`
+	Role  string `json:"role"`
 }
 
 // docKinds are the editors a document can belong to.
@@ -40,9 +42,9 @@ var docKinds = map[string]bool{"doc": true, "sheet": true, "slides": true}
 // filed in a folder is also open to whoever can open that folder.
 func (s *Server) docList(u *User) []Doc {
 	out := []Doc{}
-	rows, err := s.r.Query(`SELECT d.id, d.kind, d.title, d.folder_id, d.access, d.owner_id, d.created, d.updated, d.trashed, coalesce(sh.role, '')
+	rows, err := s.r.Query(`SELECT d.id, d.kind, d.title, d.folder_id, d.access, d.owner_id, d.created, d.updated, d.trashed, coalesce(sh.role, ''), `+docViaGroups+` AS via
 		FROM docs d LEFT JOIN doc_shares sh ON sh.doc_id = d.id AND sh.user_id = ?1
-		WHERE d.org_id = ?2 AND (d.owner_id = ?1 OR d.access = 'org' OR sh.user_id IS NOT NULL OR d.folder_id != '')
+		WHERE d.org_id = ?2 AND (d.owner_id = ?1 OR d.access = 'org' OR sh.user_id IS NOT NULL OR d.folder_id != '' OR via != '')
 		ORDER BY d.updated DESC LIMIT 2000`, u.ID, u.OrgID)
 	if err != nil {
 		return out
@@ -51,9 +53,9 @@ func (s *Server) docList(u *User) []Doc {
 	idx := map[string]int{}
 	for rows.Next() {
 		var d Doc
-		var share string
-		rows.Scan(&d.ID, &d.Kind, &d.Title, &d.Folder, &d.Access, &d.Owner, &d.Created, &d.Updated, &d.Trashed, &share)
-		d.Role = roleOf(u, d.Owner, d.Access, share)
+		var share, via string
+		rows.Scan(&d.ID, &d.Kind, &d.Title, &d.Folder, &d.Access, &d.Owner, &d.Created, &d.Updated, &d.Trashed, &share, &via)
+		d.Role = roleOf(u, d.Owner, d.Access, bestRole(share, via))
 		d.Shares = []Share{}
 		if d.Folder != "" {
 			if tree == nil {
@@ -73,16 +75,9 @@ func (s *Server) docList(u *User) []Doc {
 		out = append(out, d)
 	}
 	rows.Close()
-	srows, err := s.r.Query(`SELECT sh.doc_id, sh.user_id, sh.role FROM doc_shares sh JOIN docs d ON d.id = sh.doc_id WHERE d.org_id = ?`, u.OrgID)
-	if err == nil {
-		defer srows.Close()
-		for srows.Next() {
-			var id string
-			var sh Share
-			srows.Scan(&id, &sh.User, &sh.Role)
-			if i, found := idx[id]; found {
-				out[i].Shares = append(out[i].Shares, sh)
-			}
+	for id, list := range s.orgShares(docShareTables, "docs", u.OrgID) {
+		if i, found := idx[id]; found {
+			out[i].Shares = list
 		}
 	}
 	return out
@@ -102,17 +97,19 @@ func roleOf(u *User, owner, access, share string) string {
 	return ""
 }
 
-// docRole answers "may this user open this document, and how".
+// docRole answers "may this user open this document, and how": as its
+// owner, through the organisation, shared by name or with a group they are
+// in, or through the folder it is filed in.
 func (s *Server) docRole(u *User, id string) (role, kind string) {
-	var owner, access, share, folder string
+	var owner, access, share, via, folder string
 	var trashed int64
-	err := s.r.QueryRow(`SELECT d.owner_id, d.access, d.kind, d.trashed, d.folder_id, coalesce(sh.role, '') FROM docs d
+	err := s.r.QueryRow(`SELECT d.owner_id, d.access, d.kind, d.trashed, d.folder_id, coalesce(sh.role, ''), `+docViaGroups+` FROM docs d
 		LEFT JOIN doc_shares sh ON sh.doc_id = d.id AND sh.user_id = ?1 WHERE d.id = ?2 AND d.org_id = ?3`, u.ID, id, u.OrgID).
-		Scan(&owner, &access, &kind, &trashed, &folder, &share)
+		Scan(&owner, &access, &kind, &trashed, &folder, &share, &via)
 	if err != nil {
 		return "", ""
 	}
-	role = roleOf(u, owner, access, share)
+	role = roleOf(u, owner, access, bestRole(share, via))
 	if folder != "" && role != "owner" {
 		inherited, _, _ := s.nodeRole(u, folder)
 		role = bestRole(role, inherited)
@@ -242,15 +239,7 @@ func (s *Server) handleDocUpdate(w http.ResponseWriter, r *http.Request, u *User
 		if in.Shares != nil {
 			tx, err := s.w.Begin()
 			if err == nil {
-				tx.Exec(`DELETE FROM doc_shares WHERE doc_id = ?`, id)
-				for _, sh := range *in.Shares {
-					if sh.Role != "view" && sh.Role != "comment" {
-						sh.Role = "edit"
-					}
-					// Only people in the same organisation can be added.
-					tx.Exec(`INSERT OR IGNORE INTO doc_shares(doc_id, user_id, role) SELECT ?, id, ? FROM users WHERE id = ? AND org_id = ?`,
-						id, sh.Role, sh.User, u.OrgID)
-				}
+				writeShares(tx, docShareTables, id, u.OrgID, *in.Shares, "edit", "comment", "view")
 				tx.Commit()
 			}
 		}

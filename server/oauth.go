@@ -474,6 +474,10 @@ func (s *Server) handleOAuthRequest(w http.ResponseWriter, r *http.Request, u *U
 }
 
 func (s *Server) handleOAuthApprove(w http.ResponseWriter, r *http.Request, u *User) {
+	if s.demoPublic(u) {
+		demoRefused(w, "connected apps would outlive the visit of whoever connected them.")
+		return
+	}
 	var in struct {
 		Query    string
 		ReadOnly bool

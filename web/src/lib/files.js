@@ -146,6 +146,21 @@ export function trail(id) {
   return out
 }
 
+// viaFolders lists who can open an item through the folders above it, as
+// shares with a from (the folder's name): the people and groups each folder
+// is shared with, and a folder's owner when it is not the item's. Nearest
+// folder first, each person or group once.
+export function viaFolders(parent, owner) {
+  const out = []
+  const seen = new Set([owner])
+  const add = (key, share, from) => !seen.has(key) && seen.add(key) && out.push({ ...share, from })
+  for (let f = nodeById.value[parent], guard = 0; f && guard < 40; f = nodeById.value[f.parent], guard++) {
+    add(f.owner, { user: f.owner, role: 'owner' }, f.name)
+    for (const s of f.shares || []) add(s.group || s.user, s, f.name)
+  }
+  return out
+}
+
 export const itemHref = (i) => (i.type === 'folder' ? '/files/folder/' + i.id : i.type === 'file' ? '/files/file/' + i.id : docPath(i.ref))
 // A file's content, named by its version so the browser keeps it (the server
 // sends it cacheable when v matches).
@@ -184,8 +199,8 @@ export function fileType({ name, mime = '' }) {
 // opensAs says which editor can take a file over (a key of docKinds), or nothing.
 export function opensAs({ name }) {
   const e = ext(name)
-  if (['docx', 'odt', 'md', 'markdown'].includes(e)) return 'doc'
-  if (['xlsx', 'csv'].includes(e)) return 'sheet'
+  if (['docx', 'odt', 'md', 'markdown', 'txt'].includes(e)) return 'doc'
+  if (['xlsx', 'ods', 'csv'].includes(e)) return 'sheet'
   if (e === 'pptx') return 'slides'
   return null
 }
@@ -381,10 +396,63 @@ export async function uploadDropped(dataTransfer, parent = '') {
 // saveAttachment copies a mail attachment into the drive, server to server,
 // from the person's own mailbox or a group's.
 export async function saveAttachment(att, group, parent = '') {
-  const node = await write(post('/api/files/from-mail' + groupQuery(group), { id: newId(14), blobId: att.blobId, name: att.name || 'attachment', type: att.type, parent }))
+  let node
+  try {
+    node = await write(post('/api/files/from-mail' + groupQuery(group), { id: newId(14), blobId: att.blobId, name: att.name || 'attachment', type: att.type, parent }))
+  } catch (e) {
+    // The remembered folder is gone or no longer ours to write in: the next
+    // save goes to the top of My files.
+    if (parent && [403, 404, 409].includes(e.status) && saveFolder().id === parent) setSaveFolder('')
+    throw e
+  }
   upsertNode(node)
   if (storage.value) storage.value = { ...storage.value, usage: storage.value.usage + node.size }
   return node
+}
+
+// The folder mail attachments are saved to: the last one chosen, kept on
+// this device per person with its name, so the toast can name it before the
+// drive's list has been read. '' is the top of My files.
+const saveKey = () => 'os:save-folder:' + (user.value?.id || '')
+const saveFolderSet = signal(0) // read by saveFolder, so what names the folder redraws when it changes
+export function saveFolder() {
+  saveFolderSet.value
+  let kept = null
+  try {
+    kept = JSON.parse(localStorage.getItem(saveKey()) || 'null')
+  } catch {}
+  if (!kept?.id) return { id: '', name: 'My files' }
+  // Once the drive is known, a folder that has gone (or is only viewable
+  // now) is forgotten rather than failing the save.
+  if (filesLoaded.value) {
+    const f = folders.value[kept.id]
+    if (!f || f.role === 'view') return { id: '', name: 'My files' }
+    return { id: f.id, name: f.name }
+  }
+  return kept
+}
+export function setSaveFolder(id) {
+  const name = id ? folders.value[id]?.name || 'folder' : 'My files'
+  try {
+    if (id) localStorage.setItem(saveKey(), JSON.stringify({ id, name }))
+    else localStorage.removeItem(saveKey())
+  } catch {}
+  saveFolderSet.value++
+  return { id, name }
+}
+
+export const folderPicker = signal(null) // { title, action, at, resolve } while the folder chooser is open
+
+// pickFolder opens the folder chooser and resolves to a folder this person
+// may add to ({ id, name }, id '' for the top of My files), or null.
+export function pickFolder({ title = 'Choose a folder', action = 'Choose' } = {}) {
+  // The folders this device knows show at once; a colleague's new one
+  // arrives with the listing asked for here.
+  if (filesLoaded.value) refreshFiles()
+  startFiles()
+  return new Promise((resolve) => {
+    folderPicker.value = { title, action, at: saveFolder().id, resolve: (f) => { folderPicker.value = null; resolve(f ?? null) } }
+  })
 }
 
 // attachFile hands a file from the drive to the mail engine and returns what

@@ -118,8 +118,15 @@ CREATE TABLE IF NOT EXISTS mail_import_errors(
 
 func init() {
 	migrations = append(migrations, func(w *sql.DB) error {
-		_, err := w.Exec(schemaMailImport)
-		return err
+		if _, err := w.Exec(schemaMailImport); err != nil {
+			return err
+		}
+		// since: only mail received from this Unix time on (0: all of it).
+		// follow: once done, keep bringing new mail every few minutes.
+		if err := ensureColumn(w, "mail_imports", "since", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+		return ensureColumn(w, "mail_imports", "follow", "INTEGER NOT NULL DEFAULT 0")
 	})
 	components["MailImport"] = object(js{
 		"id":       str("Import id. Starting an import again with the same mailbox, host and login continues this one."),
@@ -128,7 +135,10 @@ func init() {
 		"port":     integer(""),
 		"security": enum("", "tls", "starttls"),
 		"username": str("Login at the other provider."),
-		"status":   enum("queued and running are in progress; interrupted stopped with the server or the command and resumes when started again.", "queued", "running", "done", "failed", "stopped", "interrupted"),
+		"since":    str("Only mail received on or after this day (YYYY-MM-DD); empty for all of it."),
+		"follow":   boolean("Once the import is done, new mail at the other provider keeps coming over every few minutes until the import is stopped."),
+		"status": enum("queued and running are in progress; following is done and checking for new mail (follow); interrupted stopped with the server or the command and resumes when started again.",
+			"queued", "running", "following", "done", "failed", "stopped", "interrupted"),
 		"error":    str("Why it failed."),
 		"folder":   str("The folder being imported."),
 		"total":    integer("Messages in the source folders."),
@@ -169,6 +179,7 @@ type importFolder struct {
 	Role string   // the destination's standard folder, or ""
 	Path []string // the destination path; for a standard folder its usual name
 	Skip string   // why it is not imported, or ""
+	All  bool     // the source's view of every message (\All; Gmail's All Mail)
 }
 
 func (f importFolder) target() string {
@@ -195,7 +206,9 @@ func planFolder(name string, delim rune, attrs []imap.MailboxAttr) importFolder 
 		switch {
 		case strings.EqualFold(string(a), string(imap.MailboxAttrNoSelect)), strings.EqualFold(string(a), string(imap.MailboxAttrNonExistent)):
 			f.Skip = "not a folder of messages"
-		case strings.EqualFold(string(a), string(imap.MailboxAttrAll)), strings.EqualFold(string(a), string(imap.MailboxAttrFlagged)), strings.EqualFold(string(a), string(imap.MailboxAttrImportant)):
+		case strings.EqualFold(string(a), string(imap.MailboxAttrAll)):
+			f.Skip, f.All = "a view of messages kept in other folders", true
+		case strings.EqualFold(string(a), string(imap.MailboxAttrFlagged)), strings.EqualFold(string(a), string(imap.MailboxAttrImportant)):
 			f.Skip = "a view of messages kept in other folders"
 		}
 	}
@@ -306,9 +319,15 @@ func messageID(header []byte) string {
 type mailSink interface {
 	mailboxes(ctx context.Context) ([]sinkBox, error)
 	createMailbox(ctx context.Context, name, parentID, role string) (string, error)
-	messageIDs(ctx context.Context, mailboxID string) (map[string]bool, error)
+	// messageIDs maps the Message-IDs in a folder (in the whole mailbox for
+	// "") to their emails' ids.
+	messageIDs(ctx context.Context, mailboxID string) (map[string]string, error)
 	upload(ctx context.Context, r io.Reader, size int64) (string, error)
-	importEmails(ctx context.Context, emails map[string]sinkEmail) (map[string]string, error) // key -> error, for those refused
+	// importEmails files messages; created maps keys to the new emails' ids,
+	// refused keys to why.
+	importEmails(ctx context.Context, emails map[string]sinkEmail) (created, refused map[string]string, err error)
+	// addToMailbox puts emails already here into one more folder too.
+	addToMailbox(ctx context.Context, emailIDs []string, mailboxID string) error
 }
 
 type sinkBox struct {
@@ -378,13 +397,17 @@ func (j *jmapSink) createMailbox(ctx context.Context, name, parentID, role strin
 	return "", errf("the folder %q could not be created: %s", name, res[0].Args)
 }
 
-func (j *jmapSink) messageIDs(ctx context.Context, mailboxID string) (map[string]bool, error) {
-	out := map[string]bool{}
+func (j *jmapSink) messageIDs(ctx context.Context, mailboxID string) (map[string]string, error) {
+	out := map[string]string{}
 	const page = 500
+	var filter any
+	if mailboxID != "" {
+		filter = map[string]string{"inMailbox": mailboxID}
+	}
 	for pos := 0; ; pos += page {
 		res, err := j.call(ctx,
-			jmapCall{"Email/query", map[string]any{"accountId": j.account, "filter": map[string]string{"inMailbox": mailboxID}, "position": pos, "limit": page}},
-			jmapCall{"Email/get", map[string]any{"accountId": j.account, "#ids": map[string]string{"resultOf": "0", "name": "Email/query", "path": "/ids"}, "properties": []string{"messageId"}}},
+			jmapCall{"Email/query", map[string]any{"accountId": j.account, "filter": filter, "position": pos, "limit": page}},
+			jmapCall{"Email/get", map[string]any{"accountId": j.account, "#ids": map[string]string{"resultOf": "0", "name": "Email/query", "path": "/ids"}, "properties": []string{"id", "messageId"}}},
 		)
 		if err != nil {
 			return nil, err
@@ -393,13 +416,14 @@ func (j *jmapSink) messageIDs(ctx context.Context, mailboxID string) (map[string
 		json.Unmarshal(res[0].Args, &q)
 		var g struct {
 			List []struct {
+				ID        string   `json:"id"`
 				MessageID []string `json:"messageId"`
 			} `json:"list"`
 		}
 		json.Unmarshal(res[1].Args, &g)
 		for _, m := range g.List {
 			for _, id := range m.MessageID {
-				out[id] = true
+				out[id] = m.ID
 			}
 		}
 		if len(q.IDs) < page {
@@ -460,28 +484,47 @@ func (c *closeSignal) Close() error {
 	return nil
 }
 
-func (j *jmapSink) importEmails(ctx context.Context, emails map[string]sinkEmail) (map[string]string, error) {
+func (j *jmapSink) importEmails(ctx context.Context, emails map[string]sinkEmail) (map[string]string, map[string]string, error) {
 	res, err := j.call(ctx, jmapCall{"Email/import", map[string]any{"accountId": j.account, "emails": emails}})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var r struct {
-		Created    map[string]json.RawMessage `json:"created"`
+		Created map[string]struct {
+			ID string `json:"id"`
+		} `json:"created"`
 		NotCreated map[string]struct {
 			Type        string `json:"type"`
 			Description string `json:"description"`
 		} `json:"notCreated"`
 	}
 	json.Unmarshal(res[0].Args, &r)
-	refused := map[string]string{}
+	created, refused := map[string]string{}, map[string]string{}
 	for k := range emails {
-		if _, made := r.Created[k]; made {
+		if c, made := r.Created[k]; made {
+			created[k] = c.ID
 			continue
 		}
 		e := r.NotCreated[k]
 		refused[k] = strings.TrimSpace("the mail service refused it: " + e.Type + " " + e.Description)
 	}
-	return refused, nil
+	return created, refused, nil
+}
+
+func (j *jmapSink) addToMailbox(ctx context.Context, emailIDs []string, mailboxID string) error {
+	update := map[string]any{}
+	for _, id := range emailIDs {
+		update[id] = map[string]any{"mailboxIds/" + mailboxID: true}
+	}
+	res, err := j.call(ctx, jmapCall{"Email/set", map[string]any{"accountId": j.account, "update": update}})
+	if err != nil {
+		return err
+	}
+	var sr setResult
+	if json.Unmarshal(res[0].Args, &sr); len(sr.NotUpdated) > 0 {
+		return errf("the mail service did not file %d messages in the folder: %s", len(sr.NotUpdated), res[0].Args)
+	}
+	return nil
 }
 
 // boxes resolves destination folders, creating the missing ones.
@@ -674,9 +717,36 @@ func dialSource(ctx context.Context, src importSource, password string, anyHost 
 	return c, nil
 }
 
+// gmailSystemFolder plans Gmail's own folders ("[Gmail]/Sent Mail", "[Google
+// Mail]/All Mail" in some countries) by their names without the prefix, for
+// when the server does not mark them; the marks, when there, still decide.
+func gmailSystemFolder(f importFolder, delim rune, attrs []imap.MailboxAttr) importFolder {
+	for _, prefix := range []string{"[Gmail]", "[Google Mail]"} {
+		rest, ok := strings.CutPrefix(f.Name, prefix+string(delim))
+		if !ok || delim == 0 {
+			continue
+		}
+		g := planFolder(rest, delim, attrs)
+		g.Name, g.All = f.Name, g.All || f.All
+		switch strings.ToLower(rest) {
+		case "all mail":
+			g.All, g.Skip = true, "a view of messages kept in other folders"
+		case "starred", "important":
+			g.Skip = "a view of messages kept in other folders"
+		case "sent mail":
+			g.Role, g.Path = "sent", []string{roleLabel("sent")}
+		}
+		if g.All {
+			g.Skip = "a view of messages kept in other folders"
+		}
+		return g
+	}
+	return f
+}
+
 // listFolders lists the source's folders with where each goes, INBOX first,
 // then the standard ones, then the rest by name.
-func listFolders(c *imapclient.Client) ([]importFolder, error) {
+func listFolders(c *imapclient.Client, labels bool) ([]importFolder, error) {
 	// Dovecot and most others list special-use attributes anyway; asking
 	// for them needs LIST-EXTENDED (or IMAP4rev2).
 	var opts *imap.ListOptions
@@ -689,13 +759,22 @@ func listFolders(c *imapclient.Client) ([]importFolder, error) {
 	}
 	var out []importFolder
 	for _, l := range list {
-		out = append(out, planFolder(l.Mailbox, l.Delim, l.Attrs))
+		f := planFolder(l.Mailbox, l.Delim, l.Attrs)
+		if labels {
+			f = gmailSystemFolder(f, l.Delim, l.Attrs)
+		}
+		if labels && f.All {
+			f.Skip, f.Role, f.Path = "", "archive", []string{roleLabel("archive")}
+		}
+		out = append(out, f)
 	}
 	rank := func(f importFolder) int {
-		switch f.Role {
-		case "inbox":
+		switch {
+		case f.All:
+			return 3 // last: it brings only what no other folder had
+		case f.Role == "inbox":
 			return 0
-		case "":
+		case f.Role == "":
 			return 2
 		}
 		return 1
@@ -715,6 +794,8 @@ type importJob struct {
 	ID, OrgID, Target, Account string
 	Source                     importSource
 	Folders                    []string // only these, by source name or destination path; all when empty
+	Since                      int64    // only mail received from this Unix time on; 0 for all
+	Follow                     bool     // keep bringing new mail once done
 }
 
 type importRun struct {
@@ -728,9 +809,23 @@ type importRun struct {
 	// batch is how many messages are fetched and filed at once.
 	batch int
 	said  time.Time // when progress was last reported
+	// labels is set for a source whose folders are labels on one store of
+	// messages (Gmail): a message under several labels is one message in
+	// several folders here, and the All Mail folder, last, brings only what
+	// had no label (archived mail) into Archive. seen is then every
+	// Message-ID in the destination, with its email's id.
+	labels bool
+	seen   map[string]string
 
 	imported, skipped, failed, bytes int64
 }
+
+// capGmail is Gmail's IMAP extension; its servers keep labels, not folders.
+const capGmail = imap.Cap("X-GM-EXT-1")
+
+// sourceHasLabels tells a Gmail source; tests stand in for one (the test
+// server cannot announce Gmail's extension).
+var sourceHasLabels = func(c *imapclient.Client) bool { return c.Caps().Has(capGmail) }
 
 func (r *importRun) say(format string, a ...any) {
 	if r.report != nil {
@@ -791,7 +886,8 @@ func (r *importRun) once(ctx context.Context) error {
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
-	folders, err := listFolders(c)
+	r.labels = sourceHasLabels(c)
+	folders, err := listFolders(c, r.labels)
 	if err != nil {
 		return err
 	}
@@ -802,6 +898,11 @@ func (r *importRun) once(ctx context.Context) error {
 			return errf("the mail service: %w", err)
 		}
 		bx = &boxes{sink: r.sink, list: list}
+		if r.labels {
+			if r.seen, err = r.sink.messageIDs(ctx, ""); err != nil {
+				return errf("the mail service: %w", err)
+			}
+		}
 	}
 	var todo []importFolder
 	for _, f := range folders {
@@ -870,12 +971,23 @@ func (r *importRun) folder(ctx context.Context, c *imapclient.Client, bx *boxes,
 		}
 		rows.Close()
 	}
+	total := int64(sel.NumMessages)
 	if sel.NumMessages > 0 {
-		data, err := c.UIDSearch(&imap.SearchCriteria{UID: []imap.UIDSet{{{Start: imap.UID(last + 1), Stop: 0}}}}, nil).Wait()
+		// With a start day, the folder is what arrived since: all of it is
+		// searched (for the total), and what is past last is to do.
+		crit := &imap.SearchCriteria{UID: []imap.UIDSet{{{Start: imap.UID(last + 1), Stop: 0}}}}
+		if r.job.Since > 0 {
+			crit = &imap.SearchCriteria{Since: time.Unix(r.job.Since, 0).UTC()}
+		}
+		data, err := c.UIDSearch(crit, nil).Wait()
 		if err != nil {
 			return err
 		}
-		for _, u := range data.AllUIDs() {
+		all := data.AllUIDs()
+		if r.job.Since > 0 {
+			total = int64(len(all))
+		}
+		for _, u := range all {
 			if uint32(u) > last { // "n:*" always matches the last message
 				pending = append(pending, u)
 			}
@@ -883,7 +995,6 @@ func (r *importRun) folder(ctx context.Context, c *imapclient.Client, bx *boxes,
 	}
 	slices.Sort(pending)
 	pending = slices.Compact(pending)
-	total := int64(sel.NumMessages)
 	done := max(0, total-int64(len(pending)))
 
 	if r.dryRun {
@@ -917,9 +1028,15 @@ func (r *importRun) folder(ctx context.Context, c *imapclient.Client, bx *boxes,
 	if err != nil {
 		return permanentError{errf("%s: %w", f.target(), err)}
 	}
-	have, err := r.sink.messageIDs(ctx, boxID)
-	if err != nil {
-		return errf("the mail service: %w", err)
+	// What is already here is not imported again: in this folder, or with
+	// labels anywhere in the mailbox (a label's message already here is put
+	// in this folder too; All Mail's is left where it is).
+	have := r.seen
+	link := r.labels && !f.All
+	if !r.labels {
+		if have, err = r.sink.messageIDs(ctx, boxID); err != nil {
+			return errf("the mail service: %w", err)
+		}
 	}
 	r.say("%-30s -> %-24s %d to import", f.Name, f.target(), len(pending))
 	var sum folderStats
@@ -929,7 +1046,7 @@ func (r *importRun) folder(ctx context.Context, c *imapclient.Client, bx *boxes,
 		}
 		chunk := pending[i:min(i+r.batch, len(pending))]
 		var fs folderStats
-		errs, err := r.chunk(ctx, c, boxID, have, chunk, &fs)
+		errs, err := r.chunk(ctx, c, boxID, have, link, chunk, &fs)
 		if err != nil {
 			return err
 		}
@@ -955,7 +1072,8 @@ type importErr struct {
 
 // chunk imports one batch: their sizes, flags and Message-IDs first, then the
 // messages to import, each streamed into an upload, then one Email/import.
-func (r *importRun) chunk(ctx context.Context, c *imapclient.Client, boxID string, have map[string]bool, uids []imap.UID, fs *folderStats) ([]importErr, error) {
+// With link, a message already here is put in this folder too.
+func (r *importRun) chunk(ctx context.Context, c *imapclient.Client, boxID string, have map[string]string, link bool, uids []imap.UID, fs *folderStats) ([]importErr, error) {
 	header := &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader, HeaderFields: []string{"Message-ID"}, Peek: true}
 	msgs, err := c.Fetch(imap.UIDSetNum(uids...), &imap.FetchOptions{UID: true, Flags: true, InternalDate: true, RFC822Size: true,
 		BodySection: []*imap.FetchItemBodySection{header}}).Collect()
@@ -965,13 +1083,19 @@ func (r *importRun) chunk(ctx context.Context, c *imapclient.Client, boxID strin
 	meta := map[imap.UID]*importMeta{}
 	var want []imap.UID
 	var errs []importErr
+	var also []string // emails already here that go in this folder too
 	for _, m := range msgs {
 		im := &importMeta{uid: m.UID, size: m.RFC822Size, flags: m.Flags, date: m.InternalDate, msgID: messageID(m.FindBodySection(header))}
 		meta[m.UID] = im
 		_, deleted := importKeywords(m.Flags)
 		switch {
-		case deleted, im.msgID != "" && have[im.msgID]:
+		case deleted:
 			fs.skipped++
+		case im.msgID != "" && have[im.msgID] != "":
+			fs.skipped++
+			if link {
+				also = append(also, have[im.msgID])
+			}
 		case im.size > importMaxMessage:
 			fs.failed++
 			errs = append(errs, importErr{m.UID, true, fmt.Sprintf("larger than the %d MB limit (%s)", importMaxMessage/1_000_000, humanBytes(im.size))})
@@ -981,6 +1105,11 @@ func (r *importRun) chunk(ctx context.Context, c *imapclient.Client, boxID strin
 	}
 	// Messages gone from the source since the search are counted as skipped.
 	fs.skipped += int64(len(uids) - len(msgs))
+	if len(also) > 0 {
+		if err := r.sink.addToMailbox(ctx, also, boxID); err != nil {
+			return nil, errf("the mail service: %w", err)
+		}
+	}
 	if len(want) == 0 {
 		return errs, nil
 	}
@@ -1041,7 +1170,7 @@ func (r *importRun) chunk(ctx context.Context, c *imapclient.Client, boxID strin
 		}
 		emails[strconv.FormatUint(uint64(uid), 10)] = e
 	}
-	refused, err := r.sink.importEmails(ctx, emails)
+	created, refused, err := r.sink.importEmails(ctx, emails)
 	if err != nil {
 		return nil, errf("the mail service: %w", err)
 	}
@@ -1056,7 +1185,7 @@ func (r *importRun) chunk(ctx context.Context, c *imapclient.Client, boxID strin
 		fs.imported++
 		fs.bytes += m.size
 		if m.msgID != "" {
-			have[m.msgID] = true
+			have[m.msgID] = created[key]
 		}
 	}
 	return errs, nil
@@ -1146,9 +1275,9 @@ func (s *Server) openSecret(id string, sealed []byte) (string, error) {
 // server's own queue holds an import as "queued" with a fresh heartbeat, which
 // keeps the command line off it; the server itself may then take it.
 func (s *Server) claimImport(id, runner string) bool {
-	busy := `('queued', 'running')`
+	busy := `('queued', 'running', 'following')`
 	if runner == "app" {
-		busy = `('running')`
+		busy = `('running', 'following')`
 	}
 	res, err := s.w.Exec(`UPDATE mail_imports SET status = 'running', runner = ?, heartbeat = ?, error = '', folder = '',
 		imported = 0, skipped = 0, failed = 0, bytes = 0, started = ?, finished = 0
@@ -1219,7 +1348,13 @@ func (s *Server) startImport(ctx context.Context, job *importJob, password strin
 			s.finishImport(job.ID, ctx.Err(), context.Cause(ctx))
 			return
 		}
-		defer func() { <-m.slots }()
+		// The slot is held while messages move, not between follow checks.
+		holding := true
+		defer func() {
+			if holding {
+				<-m.slots
+			}
+		}()
 		if !s.claimImport(job.ID, "app") {
 			return
 		}
@@ -1231,16 +1366,58 @@ func (s *Server) startImport(ctx context.Context, job *importJob, password strin
 				case <-ctx.Done():
 					return
 				case <-beat.C:
-					s.w.Exec(`UPDATE mail_imports SET heartbeat = ? WHERE id = ? AND status = 'running'`, now(), job.ID)
+					s.w.Exec(`UPDATE mail_imports SET heartbeat = ? WHERE id = ? AND status IN ('running', 'following')`, now(), job.ID)
 				}
 			}
 		}()
 		run := &importRun{s: s, job: job, password: password, sink: s.importSink(job.Account), anyHost: s.importAnyHost}
 		err := run.run(ctx)
+		// Following: done, then new mail every few minutes until stopped. A
+		// lost connection or a busy engine is tried again at the next check;
+		// a refused login ends it.
+		var perm permanentError
+		for job.Follow && ctx.Err() == nil && (err == nil || !errors.As(err, &perm)) {
+			msg := ""
+			if err != nil {
+				msg = "The last check for new mail failed (" + err.Error() + "); trying again."
+				log.Printf("mail import %s: %v", job.ID, err)
+			}
+			s.w.Exec(`UPDATE mail_imports SET status = 'following', error = ?, folder = '', finished = ?, heartbeat = ? WHERE id = ?`, msg, now(), now(), job.ID)
+			<-m.slots
+			holding = false
+			select {
+			case <-ctx.Done():
+			case <-time.After(s.importFollowEvery()):
+			}
+			if ctx.Err() != nil {
+				break
+			}
+			select {
+			case m.slots <- struct{}{}:
+				holding = true
+			case <-ctx.Done():
+			}
+			if ctx.Err() != nil {
+				break
+			}
+			s.w.Exec(`UPDATE mail_imports SET status = 'running', heartbeat = ? WHERE id = ?`, now(), job.ID)
+			err = run.run(ctx)
+		}
+		if ctx.Err() != nil && err == nil {
+			err = ctx.Err()
+		}
 		status := s.finishImport(job.ID, err, context.Cause(ctx))
 		log.Printf("mail import %s into %s from %s@%s: %s (imported %d, skipped %d, failed %d)", job.ID, job.Target, job.Source.Username, job.Source.Host, status, run.imported, run.skipped, run.failed)
 	}()
 	return true
+}
+
+// importFollowEvery is how often a following import checks for new mail.
+func (s *Server) importFollowEvery() time.Duration {
+	if s.importFollowGap > 0 {
+		return s.importFollowGap
+	}
+	return 2 * time.Minute
 }
 
 func (s *Server) stopImport(id string) bool {
@@ -1260,8 +1437,8 @@ func (s *Server) mailImportResume(ctx context.Context) {
 	if s.cfg.MailURL == "" {
 		return
 	}
-	s.w.Exec(`UPDATE mail_imports SET status = 'interrupted' WHERE status IN ('queued', 'running') AND secret IS NULL AND heartbeat < ?`, now()-importStale)
-	rows, err := s.r.Query(`SELECT id, secret FROM mail_imports WHERE status IN ('queued', 'running') AND secret IS NOT NULL`)
+	s.w.Exec(`UPDATE mail_imports SET status = 'interrupted' WHERE status IN ('queued', 'running', 'following') AND secret IS NULL AND heartbeat < ?`, now()-importStale)
+	rows, err := s.r.Query(`SELECT id, secret FROM mail_imports WHERE status IN ('queued', 'running', 'following') AND secret IS NOT NULL`)
 	if err != nil {
 		return
 	}
@@ -1293,8 +1470,8 @@ func (s *Server) mailImportResume(ctx context.Context) {
 func (s *Server) importJob(id string) *importJob {
 	j := &importJob{ID: id}
 	var folders string
-	err := s.r.QueryRow(`SELECT org_id, target, account, host, port, security, username, folders FROM mail_imports WHERE id = ?`, id).
-		Scan(&j.OrgID, &j.Target, &j.Account, &j.Source.Host, &j.Source.Port, &j.Source.Security, &j.Source.Username, &folders)
+	err := s.r.QueryRow(`SELECT org_id, target, account, host, port, security, username, folders, since, follow FROM mail_imports WHERE id = ?`, id).
+		Scan(&j.OrgID, &j.Target, &j.Account, &j.Source.Host, &j.Source.Port, &j.Source.Security, &j.Source.Username, &folders, &j.Since, &j.Follow)
 	if err != nil {
 		return nil
 	}
@@ -1304,7 +1481,7 @@ func (s *Server) importJob(id string) *importJob {
 
 // upsertImport finds the import of this source into this mailbox, or makes
 // it. Running the same import again continues it.
-func (s *Server) upsertImport(orgID, createdBy string, t *importTarget, src importSource, folders []string) (string, error) {
+func (s *Server) upsertImport(orgID, createdBy string, t *importTarget, src importSource, folders []string, since int64, follow bool) (string, error) {
 	fj := ""
 	if len(folders) > 0 {
 		b, _ := json.Marshal(folders)
@@ -1313,12 +1490,13 @@ func (s *Server) upsertImport(orgID, createdBy string, t *importTarget, src impo
 	var id string
 	err := s.r.QueryRow(`SELECT id FROM mail_imports WHERE account = ? AND host = ? AND username = ?`, t.Account, src.Host, src.Username).Scan(&id)
 	if err == nil {
-		_, err = s.w.Exec(`UPDATE mail_imports SET port = ?, security = ?, folders = ?, target = ? WHERE id = ?`, src.Port, src.Security, fj, t.Email, id)
+		_, err = s.w.Exec(`UPDATE mail_imports SET port = ?, security = ?, folders = ?, target = ?, since = ?, follow = ? WHERE id = ?`,
+			src.Port, src.Security, fj, t.Email, since, follow, id)
 		return id, err
 	}
 	id = newID(12)
-	_, err = s.w.Exec(`INSERT INTO mail_imports(id, org_id, created_by, target, account, host, port, security, username, folders, status, created)
-		VALUES(?,?,?,?,?,?,?,?,?,?,'queued',?)`, id, orgID, createdBy, t.Email, t.Account, src.Host, src.Port, src.Security, src.Username, fj, now())
+	_, err = s.w.Exec(`INSERT INTO mail_imports(id, org_id, created_by, target, account, host, port, security, username, folders, since, follow, status, created)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'queued',?)`, id, orgID, createdBy, t.Email, t.Account, src.Host, src.Port, src.Security, src.Username, fj, since, follow, now())
 	return id, err
 }
 
@@ -1375,7 +1553,9 @@ func (s *Server) mailImportOps() []*apiOp {
 		{Method: "POST", Path: "/api/v1/mail/imports", ID: "start_mail_import", Tag: "Mail", Summary: "Import mail from another provider", Write: true,
 			Desc: "Copies a mailbox from another provider's IMAP server, folders, read and starred marks and dates included, in the background. " +
 				"Starting it again with the same mailbox, host and login brings over only what is new, so run it once early and again just before moving the domain's mail here. " +
-				"Anyone can import into their own mailbox; administrators into any person's or group's in the organisation. The password is used for this import only and erased when it ends.",
+				"Anyone can import into their own mailbox; administrators into any person's or group's in the organisation. The password is used for this import only and erased when it ends. " +
+				"From Gmail (imap.gmail.com, with an app password) labels become folders, a message under several labels is one message in each, and archived mail goes to Archive. " +
+				"With follow, new mail keeps coming over every few minutes until the import is stopped, so a shared Gmail address can go on receiving while its people work here; the password is then kept, encrypted, until it is stopped.",
 			Body: object(js{
 				"host":     str("IMAP server, e.g. imap.example.com."),
 				"port":     integer("993 (default) or 143."),
@@ -1384,6 +1564,8 @@ func (s *Server) mailImportOps() []*apiOp {
 				"password": str(""),
 				"mailbox":  str("Address or id of the mailbox to import into; default your own."),
 				"folders":  array(str(""), "Only these folders (source names, or names here such as Inbox); default all."),
+				"since":    str("Only mail received on or after this day, YYYY-MM-DD; default all of it."),
+				"follow":   boolean("Keep bringing new mail every few minutes once done, until stopped."),
 			}, "host", "username", "password"),
 			Result: ref("MailImport"), H: s.handleImportStart},
 		{Method: "GET", Path: "/api/v1/mail/imports/{id}", ID: "get_mail_import", Tag: "Mail", Summary: "Get a mail import's progress",
@@ -1414,6 +1596,8 @@ type importView struct {
 	Bytes    int64  `json:"bytes"`
 	Started  int64  `json:"started"`
 	Finished int64  `json:"finished"`
+	Since    string `json:"since"`
+	Follow   bool   `json:"follow"`
 	Folders  []importFolderView `json:"folders,omitempty"`
 	Errors   []importErrorView  `json:"errors,omitempty"`
 
@@ -1436,13 +1620,17 @@ type importErrorView struct {
 	Error  string `json:"error"`
 }
 
-const importCols = `i.id, i.org_id, i.account, i.target, i.host, i.port, i.security, i.username, i.status, i.error, i.folder, i.imported, i.skipped, i.failed, i.bytes, i.started, i.finished,
+const importCols = `i.id, i.org_id, i.account, i.target, i.host, i.port, i.security, i.username, i.status, i.error, i.folder, i.imported, i.skipped, i.failed, i.bytes, i.started, i.finished, i.since, i.follow,
 	(SELECT coalesce(sum(total),0) FROM mail_import_folders f WHERE f.import_id = i.id), (SELECT coalesce(sum(done),0) FROM mail_import_folders f WHERE f.import_id = i.id)`
 
 func scanImport(row interface{ Scan(...any) error }) (*importView, error) {
 	v := &importView{}
+	var since int64
 	err := row.Scan(&v.ID, &v.orgID, &v.account, &v.Mailbox, &v.Host, &v.Port, &v.Security, &v.Username, &v.Status, &v.Error, &v.Folder,
-		&v.Imported, &v.Skipped, &v.Failed, &v.Bytes, &v.Started, &v.Finished, &v.Total, &v.Done)
+		&v.Imported, &v.Skipped, &v.Failed, &v.Bytes, &v.Started, &v.Finished, &since, &v.Follow, &v.Total, &v.Done)
+	if since > 0 {
+		v.Since = time.Unix(since, 0).UTC().Format("2006-01-02")
+	}
 	return v, err
 }
 
@@ -1533,7 +1721,7 @@ func (s *Server) handleImportDelete(w http.ResponseWriter, r *http.Request, u *U
 	if v == nil {
 		return
 	}
-	if v.Status == "running" || v.Status == "queued" {
+	if v.Status == "running" || v.Status == "queued" || v.Status == "following" {
 		fail(w, 409, "Stop the import first.")
 		return
 	}
@@ -1543,12 +1731,18 @@ func (s *Server) handleImportDelete(w http.ResponseWriter, r *http.Request, u *U
 
 func (s *Server) handleImportStart(w http.ResponseWriter, r *http.Request, u *User) {
 	var in struct {
-		Host, Security, Username, Password, Mailbox string
-		Port                                        int
-		Folders                                     []string
+		Host, Security, Username, Password, Mailbox, Since string
+		Port                                               int
+		Folders                                            []string
+		Follow                                             bool
 	}
 	if readJSON(r, &in) != nil {
 		fail(w, 400, "bad request")
+		return
+	}
+	since, msg := parseSince(in.Since)
+	if msg != "" {
+		fail(w, 400, msg)
 		return
 	}
 	if s.cfg.MailURL == "" {
@@ -1580,7 +1774,7 @@ func (s *Server) handleImportStart(w http.ResponseWriter, r *http.Request, u *Us
 	var id, status string
 	var beat int64
 	if s.r.QueryRow(`SELECT id, status, heartbeat FROM mail_imports WHERE account = ? AND host = ? AND username = ?`, t.Account, src.Host, src.Username).Scan(&id, &status, &beat) == nil &&
-		(s.importRunning(id) || (status == "running" || status == "queued") && beat > now()-importStale) {
+		(s.importRunning(id) || (status == "running" || status == "queued" || status == "following") && beat > now()-importStale) {
 		fail(w, 409, "That import is already running.")
 		return
 	}
@@ -1599,7 +1793,7 @@ func (s *Server) handleImportStart(w http.ResponseWriter, r *http.Request, u *Us
 	}
 	c.Logout().Wait()
 	c.Close()
-	id, err = s.upsertImport(t.OrgID, u.ID, t, src, in.Folders)
+	id, err = s.upsertImport(t.OrgID, u.ID, t, src, in.Folders, since, in.Follow)
 	if err != nil {
 		fail(w, 500, "database error")
 		return
@@ -1620,6 +1814,18 @@ func (s *Server) lifetime() context.Context {
 		return s.baseCtx
 	}
 	return context.Background()
+}
+
+// parseSince reads a start day, YYYY-MM-DD ("" for none), as Unix time.
+func parseSince(v string) (int64, string) {
+	if v = strings.TrimSpace(v); v == "" {
+		return 0, ""
+	}
+	t, err := time.Parse("2006-01-02", v)
+	if err != nil {
+		return 0, "The start day is YYYY-MM-DD, e.g. 2026-06-01."
+	}
+	return t.Unix(), ""
 }
 
 func upperFirst(s string) string {
@@ -1674,11 +1880,17 @@ func (s *Server) mailImportCLI(args []string) int {
 	pwFile := fl.String("password-file", "", "file holding the password (- for standard input)")
 	folders := fl.String("folders", "", "comma-separated folders to import (source names or names here); default all")
 	dry := fl.Bool("dry-run", false, "list what would be imported, change nothing")
+	sinceDay := fl.String("since", "", "only mail received on or after this day (YYYY-MM-DD)")
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}
+	since, msg := parseSince(*sinceDay)
+	if msg != "" {
+		fmt.Fprintln(os.Stderr, "mail-import:", msg)
+		return 2
+	}
 	if *to == "" || *host == "" || *user == "" || *pwFile == "" {
-		fmt.Fprintln(os.Stderr, "usage: opensuite mail-import --to <address> --host <imap host> [--port 993] [--starttls] --user <login> --password-file <path> [--folders a,b] [--dry-run]")
+		fmt.Fprintln(os.Stderr, "usage: opensuite mail-import --to <address> --host <imap host> [--port 993] [--starttls] --user <login> --password-file <path> [--folders a,b] [--since YYYY-MM-DD] [--dry-run]")
 		return 2
 	}
 	if s.cfg.MailURL == "" || s.cfg.MailAdmin == "" {
@@ -1719,7 +1931,7 @@ func (s *Server) mailImportCLI(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	say := func(line string) { fmt.Printf("%s %s\n", time.Now().Format("15:04:05"), line) }
-	job := &importJob{OrgID: t.OrgID, Target: t.Email, Account: t.Account, Source: src, Folders: only}
+	job := &importJob{OrgID: t.OrgID, Target: t.Email, Account: t.Account, Source: src, Folders: only, Since: since}
 	run := &importRun{s: s, job: job, password: password, anyHost: true, dryRun: *dry, report: say, sink: s.importSink(t.Account)}
 	if *dry {
 		// Read-only: find an earlier import to report against, write nothing.
@@ -1731,7 +1943,7 @@ func (s *Server) mailImportCLI(args []string) int {
 		say(fmt.Sprintf("dry run: %d messages (%s) would be imported into %s", run.imported, humanBytes(run.bytes), t.Email))
 		return 0
 	}
-	job.ID, err = s.upsertImport(t.OrgID, "", t, src, only)
+	job.ID, err = s.upsertImport(t.OrgID, "", t, src, only, since, false)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mail-import:", err)
 		return 1

@@ -6,7 +6,7 @@ import {
   Folder, FolderPlus, FolderUp, FolderInput, File as FileIcon, FileText, FileImage, FileVideo, FileAudio, FileArchive, FileSpreadsheet,
   Presentation, Plus, Upload, MoreHorizontal, Trash2, Users, Pencil, RotateCcw, Search, Download, Share2, Link2, Clock, HardDrive,
   ChevronRight, ChevronLeft, LayoutGrid, List as ListIcon, ArrowUp, ArrowDown, X, Check, FileInput, ExternalLink, FolderDown,
-  ZoomIn, ZoomOut, Maximize2,
+  ZoomIn, ZoomOut, Maximize2, ChevronDown,
 } from 'lucide-preact'
 import './files.css'
 import { user, peopleById, toast } from '../lib/store.js'
@@ -15,7 +15,7 @@ import { docKinds, openNew, convert } from '../lib/docs.js'
 import {
   nodes, filesLoaded, storage, uploads, items, folders, itemByKey, listing, trail, itemHref, contentUrl, publicUrl, fileLink, fileType, opensAs,
   startFiles, refreshFiles, createFolder, uploadFiles, uploadDropped, cancelUpload, renameItem, moveItem, trashItem, deleteItem, shareItem,
-  setPublicLink, canMoveInto, picker, fetchText, fetchFile,
+  setPublicLink, canMoveInto, picker, folderPicker, setSaveFolder, fetchText, fetchFile,
 } from '../lib/files.js'
 import { markdownToHtml } from '../lib/markdown.js'
 import { viewer, loadViewer, pdfKey, prefetchPdf, isPdf, pdfOpen, closePdf } from '../lib/pdf.js'
@@ -148,7 +148,7 @@ const converts = new Set(['docx', 'odt', 'md', 'markdown'])
 const prepared = new Map() // src -> Promise<{ file, html }>, oldest first
 // Conversions that are done, so a preview shows one in its first frame.
 const preparedNow = (src) => prepared.get(src)?.done
-function prepare(item, src) {
+export function prepare(item, src) {
   let p = prepared.get(src)
   if (!p) {
     p = (async () => {
@@ -787,6 +787,31 @@ export function FilePicker() {
   )
 }
 
+// FolderPicker is mounted once in the shell; lib/files pickFolder() opens it.
+// It starts in the folder chosen last.
+export function FolderPicker() {
+  const p = folderPicker.value
+  return p ? <FolderDialog p={p} /> : null
+}
+
+function FolderDialog({ p }) {
+  const [at, setAt] = useState(() => (p.at && folders.value[p.at] ? p.at : ''))
+  const dest = at === 'shared' ? null : at
+  const f = dest ? folders.value[dest] : null
+  const ok = dest === '' || (!!f && f.role !== 'view')
+  const name = dest ? f?.name || 'this folder' : 'My files'
+  // Focus starts on the save button (Enter saves where it opened), and keys
+  // stay in the dialog: the screen behind would take Escape for its own.
+  const body = useRef()
+  useLayoutEffect(() => { body.current?.closest('.modal')?.querySelector('footer .btn-primary')?.focus() }, [])
+  return (
+    <Modal title={p.title} onClose={() => p.resolve(null)} width={500}
+      footer={<><Button onClick={() => p.resolve(null)}>Cancel</Button><Button kind="primary" disabled={!ok} onClick={() => p.resolve(setSaveFolder(dest))}>{ok ? `${p.action} ${name}` : 'Choose a folder'}</Button></>}>
+      <div ref={body}><Browser at={at} setAt={setAt} /></div>
+    </Modal>
+  )
+}
+
 // --- preview ---------------------------------------------------------------
 
 // The rendered Markdown lives in its own script-less frame, which cannot see
@@ -964,7 +989,8 @@ function Preview({ item, siblings, onShare, onOpenAs }) {
 
 // AttachmentPreview shows files from elsewhere in the suite (a message's
 // attachments) in the same preview, over the whole window. The arrows step
-// through them; Download and Save to Files float in the corner.
+// through them; Download, Save to Files (with a folder choice) and, for
+// what an editor can take over, Open in Sheets / Docs float in the corner.
 export function AttachmentPreview() {
   const p = pdfOpen.value
   const root = useRef()
@@ -982,7 +1008,8 @@ export function AttachmentPreview() {
     if (!open) return
     root.current?.focus()
     const key = (e) => {
-      if (e.target.closest?.('input, textarea, select, .modal')) return
+      // A dialog over the viewer (the folder chooser) has the keys.
+      if (e.target.closest?.('input, textarea, select, .modal') || document.querySelector('.modal')) return
       if (e.key === 'Escape') closePdf()
       else if (e.key === 'ArrowLeft') step(-1)
       else if (e.key === 'ArrowRight') step(1)
@@ -992,6 +1019,8 @@ export function AttachmentPreview() {
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
   }, [open])
+  // An attachment that opens in an editor is made ready while it shows.
+  useEffect(() => { list[at]?.openIn?.warm?.() }, [list[at]?.src])
   if (!p) return null
   const cur = list[at]
   const { item } = cur
@@ -1011,7 +1040,13 @@ export function AttachmentPreview() {
       <div class="preview-body">
         <PreviewBody key={cur.src} item={item} src={cur.src} download={cur.download} turnPages={list.length === 1} />
         <div class="preview-float" onMouseDown={keepFocus}>
-          {cur.onSave && <Button icon={FolderDown} onClick={cur.onSave} aria-label="Save to Files" title="Save to Files"><span class="wide-only">Save to Files</span></Button>}
+          {cur.openIn && <Button icon={cur.openIn.icon} onClick={cur.openIn.run} onPointerEnter={cur.openIn.warm} aria-label={cur.openIn.label} title={cur.openIn.title}><span class="wide-only">{cur.openIn.label}</span></Button>}
+          {cur.onSave && (
+            <span class="split">
+              <Button icon={FolderDown} onClick={cur.onSave} aria-label="Save to Files" title="Save to Files"><span class="wide-only">Save to Files</span></Button>
+              {cur.onPick && <IconButton icon={ChevronDown} size={15} label="Save to a folder…" onClick={cur.onPick} />}
+            </span>
+          )}
           <a class="btn btn-primary" href={cur.download} download={item.name} aria-label="Download" title={'Download ' + item.name}><Download size={16} /><span class="wide-only">Download</span></a>
         </div>
       </div>

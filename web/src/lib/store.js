@@ -26,7 +26,7 @@ function initial() {
 // signing out (or a reload) that screen paints at once instead of waiting
 // for the server. ended is the address of a session the server ended (a
 // password reset, a suspension), for the sign-in screen to explain and fill in.
-export const signedOut = (b, ended) => ({ domain: b?.domain, mailDomain: b?.mailDomain, signup: b?.signup, orgDomainSuffix: b?.orgDomainSuffix, user: null, ...(ended && { ended }) })
+export const signedOut = (b, ended) => ({ domain: b?.domain, mailDomain: b?.mailDomain, signup: b?.signup, orgDomainSuffix: b?.orgDomainSuffix, demo: b?.demo, user: null, ...(ended && { ended }) })
 
 function persist(b) {
   try {
@@ -46,7 +46,24 @@ export const docs = computed(() => boot.value?.docs || [])
 export const meetings = computed(() => boot.value?.meetings || [])
 export const isAdmin = computed(() => ['owner', 'admin'].includes(user.value?.role))
 
+// demoOutside: in the public demo, whether any of these addresses is on a
+// domain not hosted here, as far as the device can tell, so a note can say
+// before sending that such mail is not sent. The server decides
+// (server/demo.go); another organisation's own domain looks outside.
+export function demoOutside(emails) {
+  const b = boot.value
+  if (!b?.org?.demo) return false
+  const hosted = [b.mailDomain, ...(b.org.mailDomains || [])]
+  return emails.some((a) => {
+    const d = (a.split('@')[1] || '').toLowerCase()
+    return /\.[a-z]{2,}$/.test(d) && !hosted.includes(d) && !(b.orgDomainSuffix && d.endsWith('.' + b.orgDomainSuffix))
+  })
+}
+
 export const peopleById = computed(() => Object.fromEntries(people.value.map((p) => [p.id, p])))
+// The organisation's groups (shared inboxes), with their members.
+export const groups = computed(() => boot.value?.groups || [])
+export const groupsById = computed(() => Object.fromEntries(groups.value.map((g) => [g.id, g])))
 export const peopleByMx = computed(() => Object.fromEntries(people.value.map((p) => [p.mx, p])))
 export const peopleByEmail = computed(() => Object.fromEntries(people.value.map((p) => [p.email.toLowerCase(), p])))
 
@@ -142,12 +159,22 @@ let toastId = 0
 // toast shows a short message; action ({ label, run }) adds a button to it.
 // A success says the last thing went through, so it takes away the error
 // messages still showing (a stale "not valid" reads as if it had failed).
+// It returns set(text, kind, action), which turns the same toast into the
+// outcome ("Saving…" then "Saved") with a fresh time on screen.
 export function toast(text, kind = 'info', action = null) {
   const id = ++toastId
+  let timer
   const close = () => (toasts.value = toasts.value.filter((t) => t.id !== id))
-  if (kind !== 'error') clearErrors()
-  toasts.value = [...toasts.value, { id, text, kind, action: action && { label: action.label, run: () => (close(), action.run()) } }]
-  setTimeout(close, action ? 12000 : kind === 'error' ? 6000 : 3200)
+  const show = (text, kind, action) => {
+    if (kind !== 'error') clearErrors()
+    const t = { id, text, kind, action: action && { label: action.label, run: () => (close(), action.run()) } }
+    const at = toasts.value.findIndex((x) => x.id === id)
+    toasts.value = at < 0 ? [...toasts.value, t] : toasts.value.map((x) => (x.id === id ? t : x))
+    clearTimeout(timer)
+    timer = setTimeout(close, action ? 12000 : kind === 'error' ? 6000 : 3200)
+  }
+  show(text, kind, action)
+  return { set: (text, kind = 'info', action = null) => show(text, kind, action) }
 }
 
 // clearErrors takes away error messages that are not waiting on a choice

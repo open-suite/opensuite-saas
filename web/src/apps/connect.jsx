@@ -141,26 +141,32 @@ function ConfirmRevoke({ t, onClose, onConfirm }) {
   )
 }
 
+// The shared demo login makes no tokens and connects no apps (server/demo.go).
+const demoNoTokens = "API tokens and connected apps aren't available in the public demo: they would keep working after your visit, for whoever made them. Sign up for your own organisation to use the API."
+
 // Your account → API tokens.
 export function Tokens() {
   const base = '/api/v1/tokens'
   const { items, load, revoke } = useTokens(base)
   const [dialog, setDialog] = useState(null)
   const mcp = location.origin + '/mcp'
+  const demo = user.value.demo
   return (
     <div class="card" style={{ marginBottom: 16 }}>
       <div class="card-head">
         <h2>API tokens</h2>
-        <Button icon={Plus} onClick={() => setDialog({ type: 'create' })}>New token</Button>
+        {!demo && <Button icon={Plus} onClick={() => setDialog({ type: 'create' })}>New token</Button>}
       </div>
       <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 14, borderBottom: '1px solid var(--line)' }}>
         <p class="muted">A token lets a script or another app use Open Suite as you. <a href={DOCS} target="_blank" rel="noopener">API documentation</a></p>
-        <Field label="Connect Claude or ChatGPT" hint="Add this address as a connector in the app, then allow it here when asked.">
-          <div class="row">
-            <input class="input grow cn-mono" readOnly value={mcp} onFocus={select} aria-label="Connector address" />
-            <Button icon={Copy} onClick={() => copy(mcp)}>Copy</Button>
-          </div>
-        </Field>
+        {demo ? <div class="demo-note">{demoNoTokens}</div> : (
+          <Field label="Connect Claude or ChatGPT" hint="Add this address as a connector in the app, then allow it here when asked.">
+            <div class="row">
+              <input class="input grow cn-mono" readOnly value={mcp} onFocus={select} aria-label="Connector address" />
+              <Button icon={Copy} onClick={() => copy(mcp)}>Copy</Button>
+            </div>
+          </Field>
+        )}
       </div>
       {items && items.length === 0 && <Empty icon={KeyRound} title="No tokens" text="Tokens you create and apps you connect appear here." />}
       {items?.map((t) => <TokenRow key={t.id} t={t} onRevoke={(t) => setDialog({ type: 'revoke', t })} />)}
@@ -179,6 +185,14 @@ export function AgentTokens({ person, added, onClose }) {
   const [step, setStep] = useState(added ? 'added' : 'list')
   const [first, setFirst] = useState(!!added)
   const back = () => { setFirst(false); setStep('list'); load() }
+  if (user.value.demo) {
+    return (
+      <Modal title={added ? 'Agent added' : `Tokens for ${person.name}`} onClose={onClose} footer={<Button kind="primary" onClick={onClose}>Done</Button>}>
+        {added && <p><b>{person.name}</b> · <span class="cn-mono">{person.email}</span></p>}
+        <div class="demo-note">{demoNoTokens}</div>
+      </Modal>
+    )
+  }
   if (step === 'added') {
     return (
       <Modal title="Agent added" onClose={onClose} footer={<><Button onClick={onClose}>Later</Button><Button kind="primary" icon={KeyRound} onClick={() => setStep('create')}>Create token</Button></>}>
@@ -269,9 +283,10 @@ export function Consent() {
               </label>
             )}
             <p class="muted" style={{ fontSize: 13 }}>Signed in as {u.email} (<a href="#" onClick={(e) => { e.preventDefault(); signOut({ to: location.pathname + location.search }) }}>not you?</a>). You can disconnect it at any time in Your account.</p>
+            {u.demo && <div class="demo-note">{demoNoTokens}</div>}
             <div class="row">
               <Button class="btn-lg grow" busy={busy === 'deny'} disabled={!!busy} onClick={() => answer(false)}>Cancel</Button>
-              <Button kind="primary" class="btn-lg grow" busy={busy === 'allow'} disabled={!!busy} onClick={() => answer(true)}>Allow</Button>
+              {!u.demo && <Button kind="primary" class="btn-lg grow" busy={busy === 'allow'} disabled={!!busy} onClick={() => answer(true)}>Allow</Button>}
             </div>
           </>
         )}
