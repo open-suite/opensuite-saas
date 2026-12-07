@@ -561,7 +561,10 @@ go-imap gotchas:
 - Trial (from 2026-12-04): MX still points at MXroute. The `mx-sync.timer`
   runs `/root/mx/import-all.sh` every 2 minutes, a one-way read-only copy.
 - Organisation `2x74fdcpfe` (team plan): people gareth (owner), al, aldot,
-  isabel, debbie; groups bookings, invoices, reports, website. Their MXroute
+  isabel, debbie; groups bookings, invoices, reports, website, hr (hr@ made
+  2026-12-07 with no MXroute mailbox, so it is internal only until MX moves
+  or MXroute gets an hr@ mailbox). The mail list shows group names without the
+  organisation's name in front (`shortName`, `lib/groups.js`). Their MXroute
   mail was copied in with `/root/mx/import-all.sh` (passwords in
   `/root/mx/*.pw`); re-running it copies only what is new.
 
