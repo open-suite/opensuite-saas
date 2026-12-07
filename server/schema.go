@@ -92,9 +92,10 @@ func resolveRefs(v any) any {
 }
 
 var shareSchema = object(js{
-	"user": str("A member's id."),
-	"role": enum("What they may do.", "view", "comment", "edit"),
-}, "user", "role")
+	"user":  str("A member's id. Give either user or group."),
+	"group": str("A group's id: everyone in the group has the role, as its membership changes."),
+	"role":  enum("What they may do.", "view", "comment", "edit"),
+}, "role")
 
 // components are the named shapes the API returns.
 var components = map[string]js{
@@ -140,7 +141,7 @@ var components = map[string]js{
 		"created": integer("Unix seconds."),
 		"updated": integer("Unix seconds."),
 		"trashed": integer("When it was put in the trash (Unix seconds); absent if not."),
-		"shares":  array(shareSchema, "People it is shared with by name."),
+		"shares":  array(shareSchema, "People and groups it is shared with by name."),
 		"url":     str("Where it opens in the app."),
 	}, "id", "kind", "title", "role"),
 	"Node": object(js{

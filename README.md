@@ -51,7 +51,7 @@ at that distance, 47 KB). Memory in use for the whole suite: about 500 MB.
 
 | Path | What |
 | --- | --- |
-| `server/` | Go backend. `main.go` routes, `auth.go`, `admin.go`, `docs.go` (sync hub), `versions.go` (history), `files.go` (drive), `search.go` (index), `mail.go`, `delivery.go` (delivery status of sent mail), `mailimport.go` (IMAP import), `groups.go` (shared inboxes), `calendar.go`, `chat.go`, `meet.go`, `tls.go` (ACME), `web.go`, `convert.go` (pandoc), `demo.go` (daily demo reset; its story and files in `server/demo/`). The public API: `api.go` (the operation table), `mailapi.go`, `calapi.go`, `chatapi.go`, `content.go` with `engine.go` (document content), `tokens.go`, `oauth.go`, `mcp.go`, `openapi.go`, `schema.go`. |
+| `server/` | Go backend. `main.go` routes, `auth.go`, `admin.go`, `docs.go` (sync hub), `versions.go` (history), `files.go` (drive), `shares.go` (sharing with groups), `search.go` (index), `mail.go`, `delivery.go` (delivery status of sent mail), `mailimport.go` (IMAP import), `groups.go` (shared inboxes), `calendar.go`, `chat.go`, `meet.go`, `tls.go` (ACME), `web.go`, `convert.go` (pandoc), `demo.go` (daily demo reset; its story and files in `server/demo/`). The public API: `api.go` (the operation table), `mailapi.go`, `calapi.go`, `chatapi.go`, `content.go` with `engine.go` (document content), `tokens.go`, `oauth.go`, `mcp.go`, `openapi.go`, `schema.go`. |
 | `web/` | Preact app. `src/lib/` data layers (`store`, `api`, `sync`, `mail`, `calendar`, `contacts`, `files`, `search`, `matrix`), `src/apps/` screens, `src/sw.js` offline shell. `src/headless/` builds the app's document code into the content engine (`dist-headless/engine.mjs`). |
 | `deploy/` | `deploy.sh` (build and ship), `install.sh` (server side, idempotent), nginx and systemd files. |
 | `dev/` | `mail.sh` (a loopback mail engine), `run.sh` (build and run a checkout locally). |
@@ -136,7 +136,8 @@ client, including the OAuth flow) without a browser.
   Members see each group in Mail beside their own mailbox, with unread
   counts, search, a choice of sender when writing, and who in the group has
   read and answered each conversation. Groups are listed in Contacts and
-  complete in address fields.
+  complete in address fields. Documents, files and folders can be shared
+  with a group like with a person; access follows the group's membership.
 - Custom domains for the web address and for mail, verified against DNS, with
   certificates issued automatically.
 - Mail: folders, conversations, search, compose with attachments, reply and
@@ -161,9 +162,12 @@ client, including the OAuth flow) without a browser.
   conversation.
 - Meet: permanent room links, guests join with no account, screen sharing,
   background blur and virtual backgrounds computed on the person's own device.
-- Files: folders, uploads, previews, trash, sharing with colleagues and by
-  public link, a storage quota per organisation. Documents of every kind live
-  in the same folders.
+- Files: folders, uploads, previews, trash, sharing with colleagues, with
+  groups (everyone in the group, as it changes) and by public link, a
+  storage quota per organisation. Documents of every kind live in the same
+  folders. The Share dialog completes people and groups as you type, takes
+  the role (edit, comment on text documents, view) before adding, and lists
+  who has access through the folders above.
 - Docs: rich-text documents with live cursors and offline editing; comments,
   suggestions (tracked changes) and version history; import and export of
   Word, OpenDocument and Markdown; print to PDF.
@@ -191,8 +195,9 @@ Not included yet: wiki, payments, mail and calendar access from other apps
 (IMAP is running but people have no app passwords yet), chat federation with
 other Matrix servers (off by one setting), end-to-end encrypted chat, offline
 editing of spreadsheets beyond the open session, shared calendars, comments
-on spreadsheet cells, charts in Excel files, tables in presentations, and
-version history for presentations.
+on spreadsheet cells, charts in Excel files, tables in presentations,
+version history for presentations, and a comment role for files and
+folders (they are shared to edit or to view).
 
 ## Licence
 

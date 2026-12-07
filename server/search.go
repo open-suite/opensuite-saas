@@ -116,7 +116,7 @@ type DocHit struct {
 
 // searchDocs finds documents the user may open whose title or text matches.
 // The organisation is part of the full-text query itself, and the usual
-// permission rule (owner, shared with the organisation, shared by name) is
+// permission rule (owner, shared with the organisation, shared by name or with a group) is
 // applied on top; trashed documents are left out.
 func (s *Server) searchDocs(u *User, q string, limit int) []DocHit {
 	out := []DocHit{}
@@ -125,14 +125,14 @@ func (s *Server) searchDocs(u *User, q string, limit int) []DocHit {
 		return out
 	}
 	match = `{title body} : (` + match + `) AND org : "` + u.OrgID + `"`
-	rows, err := s.r.Query(`SELECT d.id, d.kind, d.title, d.access, d.owner_id, d.created, d.updated, coalesce(sh.role, ''),
+	rows, err := s.r.Query(`SELECT d.id, d.kind, d.title, d.access, d.owner_id, d.created, d.updated, coalesce(sh.role, ''), `+docViaGroups+` AS via,
 			snippet(doc_fts, 1, char(2), char(3), '…', 18)
 		FROM doc_fts
 		JOIN doc_text t ON t.id = doc_fts.rowid
 		JOIN docs d ON d.id = t.doc_id
 		LEFT JOIN doc_shares sh ON sh.doc_id = d.id AND sh.user_id = ?1
 		WHERE doc_fts MATCH ?2 AND d.org_id = ?3 AND d.trashed = 0
-			AND (d.owner_id = ?1 OR d.access = 'org' OR sh.user_id IS NOT NULL)
+			AND (d.owner_id = ?1 OR d.access = 'org' OR sh.user_id IS NOT NULL OR via != '')
 		ORDER BY bm25(doc_fts, 10.0, 1.0, 0.0), d.updated DESC LIMIT ?4`, u.ID, match, u.OrgID, limit)
 	if err != nil {
 		return out
@@ -140,10 +140,10 @@ func (s *Server) searchDocs(u *User, q string, limit int) []DocHit {
 	defer rows.Close()
 	for rows.Next() {
 		var h DocHit
-		var share string
+		var share, via string
 		var snip sql.NullString
-		if rows.Scan(&h.ID, &h.Kind, &h.Title, &h.Access, &h.Owner, &h.Created, &h.Updated, &share, &snip) == nil {
-			h.Role = roleOf(u, h.Owner, h.Access, share)
+		if rows.Scan(&h.ID, &h.Kind, &h.Title, &h.Access, &h.Owner, &h.Created, &h.Updated, &share, &via, &snip) == nil {
+			h.Role = roleOf(u, h.Owner, h.Access, bestRole(share, via))
 			h.Shares = []Share{}
 			h.Snippet = strings.Join(strings.Fields(snip.String), " ")
 			out = append(out, h)

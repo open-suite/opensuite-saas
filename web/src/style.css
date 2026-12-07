@@ -277,6 +277,12 @@ body:has(.modal-back) .toasts { top: 12px; bottom: auto; }
 .list-row:last-child { border-bottom: 0; }
 a.list-row:hover, .list-row.hover:hover { background: var(--canvas); text-decoration: none; }
 .list-row .sub { color: var(--muted); font-size: 12.5px; }
+/* The Share dialog (apps/docs.jsx): completion under the field, groups' icon. */
+.share-gicon { display: inline-grid; place-items: center; flex: none; border-radius: 50%; background: var(--sunken); color: var(--muted); }
+.share-options { margin-top: 6px; overflow: hidden; }
+.share-options .list-row { width: 100%; min-height: 40px; padding: 6px 12px; gap: 10px; border: 0; border-bottom: 1px solid var(--line); background: transparent; text-align: left; font: inherit; cursor: pointer; }
+.share-options .list-row:last-child { border-bottom: 0; }
+.share-options .list-row.hot { background: var(--sunken); }
 .kind-icon { width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; flex: none; }
 .kind-doc { background: var(--accent-soft); color: var(--accent); }
 .kind-sheet { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
