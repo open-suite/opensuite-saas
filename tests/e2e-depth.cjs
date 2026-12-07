@@ -1,5 +1,5 @@
 // End-to-end check of review features against a live Open Suite: comments,
-// suggestions, version history and spreadsheet charts, each with two people
+// suggestions, version history and spreadsheet charts (Excel round trip included), each with two people
 // working at once. Fails on any console error or failed request.
 //
 //   OS_BASE=... OS_E2E_USER=ada OS_E2E_PASS=... node tests/e2e-depth.cjs [step ...]
@@ -10,6 +10,7 @@
 // a phone's width.
 const fs = require('fs')
 const path = require('path')
+const JSZip = require('../web/node_modules/jszip')
 const { connect, login, collect, BASE } = require('./browser.cjs')
 
 const { state } = require('./browser.cjs').remember()
@@ -526,7 +527,7 @@ const painted = (sel) => { const el = document.querySelector(sel); return !!el &
       // when the sheet is opened again.
       const url = A.url()
       await A.evaluate(() => { const k = window.__sheet.sock; k.connect = () => {}; k.ws.close() })
-      await A.waitForFunction(() => !window.__sheet.online)
+      await A.waitForFunction(() => !window.__sheet.sock.online)
       await A.click('.sheet-main > .grid-wrap .grid-scroll', { position: cell(2, 3) })
       await A.click('[aria-label="Insert chart"]')
       await A.waitForFunction(() => document.querySelectorAll('.chart').length === 2)
@@ -538,9 +539,56 @@ const painted = (sel) => { const el = document.querySelector(sel); return !!el &
       await A.goto(BASE + '/')
       await A.waitForSelector('.rail')
       await A.goto(url)
-      await A.waitForFunction(() => window.__sheet?.online && window.__sheet.saved, null, { timeout: 8000 })
+      await A.waitForFunction(() => window.__sheet?.sock?.online && window.__sheet.saved, null, { timeout: 8000 })
       await B.waitForSelector('.chart .ch-title >> text=Made offline', { timeout: 8000 })
       ok('charts: a chart made offline and closed unconfirmed is kept and reaches the colleague')
+
+      // Excel: both charts go into the download as Excel's own charts, their
+      // series pointing at the cells, and come back when it is uploaded.
+      await A.evaluate(() => {
+        // Keep the file in the page instead of saving it to the Downloads folder.
+        const click = HTMLAnchorElement.prototype.click
+        const make = URL.createObjectURL
+        let last = null
+        URL.createObjectURL = (blob) => make.call(URL, (last = blob))
+        HTMLAnchorElement.prototype.click = function () {
+          if (this.download) window.__saved = { blob: last }
+          else click.call(this)
+        }
+      })
+      await A.click('.mb-btn:text-is("File")')
+      await A.hover('.menu .menu-item:has(.mb-label:text-is("Download"))')
+      await A.click('.menu .menu-item:has(.mb-label:text-is("Microsoft Excel (.xlsx)"))')
+      await A.waitForFunction(() => window.__saved, null, { timeout: 20000 })
+      const b64 = await A.evaluate(async () => {
+        const buf = new Uint8Array(await window.__saved.blob.arrayBuffer())
+        let s = ''
+        for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000))
+        return btoa(s)
+      })
+      if (await A.$('.toast')) throw new Error('a toast after the download: ' + (await A.textContent('.toast')))
+      const zip = await JSZip.loadAsync(Buffer.from(b64, 'base64'))
+      const charts = await Promise.all(Object.keys(zip.files).filter((f) => /^xl\/charts\/chart\d+\.xml$/.test(f)).map((f) => zip.file(f).async('string')))
+      if (charts.length !== 2) throw new Error(`${charts.length} charts in the Excel file`)
+      const main = charts.find((x) => x.includes('Revenue and costs'))
+      if (!main || !main.includes('<c:barChart>') || !main.includes("<c:f>'Sheet1'!$B$3:$B$7</c:f>") || !main.includes("<c:f>'Sheet1'!$A$3:$A$7</c:f>") || !main.includes('<c:legendPos val="r"/>') || !main.includes('<a:t>Euro</a:t>')) throw new Error('the column chart in the Excel file: ' + main?.slice(0, 600))
+      const sheetXml = await zip.file('xl/worksheets/sheet1.xml').async('string')
+      const types = await zip.file('[Content_Types].xml').async('string')
+      if (!/<drawing r:id="rId\d+"\/>/.test(sheetXml) || !types.includes('/xl/drawings/drawing1.xml') || !zip.file('xl/drawings/_rels/drawing1.xml.rels')) throw new Error('the Excel file does not place the charts on the sheet')
+      ok('charts: the Excel download has both as Excel charts, series pointing at the cells, with title, axis title and legend')
+      const back = await A.evaluate(async (data) => {
+        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+        return (await fetch('/api/v1/documents/import?name=Revenue%20back.xlsx', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: bytes })).json()
+      }, b64)
+      if (!back.id) throw new Error('import: ' + JSON.stringify(back))
+      created.push('/api/docs/' + back.id)
+      await A.goto(BASE + '/s/' + back.id)
+      await A.waitForFunction(() => document.querySelectorAll('.chart svg.ch').length === 2, null, { timeout: 15000 })
+      await A.waitForSelector('.chart .ch-title >> text=Revenue and costs')
+      await A.waitForSelector('.chart .ch-title >> text=Made offline')
+      await A.waitForSelector('.chart .ch-axis-title >> text=Euro')
+      await shot(A, 'chart-excel-round-trip', { dark: false, phone: false })
+      ok('charts: uploading that file brings both charts back, drawn')
     }
 
     await A.goto(BASE + '/')

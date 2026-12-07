@@ -168,7 +168,9 @@ client, including the OAuth flow) without a browser.
   suggestions (tracked changes) and version history; import and export of
   Word, OpenDocument and Markdown; print to PDF.
 - Sheets: formulas, formatting, borders, merges, multiple sheets, live
-  cursors, charts, version history; Excel import and export.
+  cursors, charts, version history; Excel import and export, charts
+  included both ways (as Excel's own charts, their series pointing at the
+  cells).
 - Slides: presentations with text, shapes and pictures, layouts and themes,
   speaker notes, a presenter view, live collaboration; PowerPoint import and
   export; print to PDF.
@@ -191,8 +193,11 @@ Not included yet: wiki, payments, mail and calendar access from other apps
 (IMAP is running but people have no app passwords yet), chat federation with
 other Matrix servers (off by one setting), end-to-end encrypted chat, offline
 editing of spreadsheets beyond the open session, shared calendars, comments
-on spreadsheet cells, charts in Excel files, tables in presentations, and
-version history for presentations.
+on spreadsheet cells, Excel chart kinds the app does not draw (an
+upload leaves out radar, bubble and stock charts and keeps one kind of a
+combination) and charts whose series skip columns (they come back with the
+columns between), tables in
+presentations, and version history for presentations.
 
 ## Licence
 

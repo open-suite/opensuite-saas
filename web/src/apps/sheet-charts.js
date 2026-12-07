@@ -43,11 +43,11 @@ export function rangeText(m, ref, relativeTo) {
 
 const formula = (m, ref) => `=ROWS(${quoted(m.getWorksheetsProperties()[ref.sheet].name)}!${colName(ref.c1)}${ref.r1}:${colName(ref.c2)}${ref.r2})`
 
-// readCharts lists every chart in the workbook. Cached until the workbook
-// changes (Sheet.rev).
-export function readCharts(s) {
-  if (s.chartCache?.rev === s.rev && s.chartCache.model === s.model) return s.chartCache.list
-  const m = s.model
+// The colours series are drawn in, here and in Excel downloads.
+export const palette = ['#1269e8', '#ff5a1f', '#0e9f6e', '#7c3aed', '#d4a106', '#0891b2', '#be185d', '#617385', '#4f46e5', '#15803d']
+
+// chartsIn lists every chart in a workbook.
+export function chartsIn(m) {
   const list = []
   for (const sheet of chartSheets(m)) {
     for (const row of m.getRowsWithData(sheet, 1)) {
@@ -61,6 +61,14 @@ export function readCharts(s) {
       } catch {}
     }
   }
+  return list
+}
+
+// readCharts is chartsIn for the open workbook, cached until it changes
+// (Sheet.rev).
+export function readCharts(s) {
+  if (s.chartCache?.rev === s.rev && s.chartCache.model === s.model) return s.chartCache.list
+  const list = chartsIn(s.model)
   s.chartCache = { rev: s.rev, model: s.model, list }
   return list
 }
@@ -81,9 +89,10 @@ function withChartSheet(m, fn) {
 
 const settings = ({ id, ref, at, ...cfg }) => JSON.stringify(cfg)
 
-export function addChart(s, cfg, ref) {
-  const id = newId(8)
-  s.act((m) => withChartSheet(m, (sheet) => {
+// writeChart adds a chart to a workbook and returns its id. Charts read from
+// an Excel file come in this way too.
+export function writeChart(m, cfg, ref, id = newId(8)) {
+  withChartSheet(m, (sheet) => {
     // A row picked at random, so two people adding charts at the same moment
     // do not write over each other.
     const row = 2 + Math.floor(Math.random() * 900000)
@@ -92,7 +101,13 @@ export function addChart(s, cfg, ref) {
     // The id goes in last: a chart exists once its row has one, so a single
     // Undo takes a new chart away again.
     m.setUserInput(sheet, row, 1, id)
-  }))
+  })
+  return id
+}
+
+export function addChart(s, cfg, ref) {
+  const id = newId(8)
+  s.act((m) => writeChart(m, cfg, ref, id))
   return id
 }
 
@@ -111,7 +126,7 @@ export function removeChart(s, id) {
 }
 
 // Formatted cell text back to a number: "€4,200.00", "45%", "(1,234)".
-function toNumber(text, fmt) {
+export function toNumber(text, fmt) {
   if (/[dmyhs]/i.test((fmt || '').replace(/"[^"]*"|\[[^\]]*\]|general/gi, ''))) return NaN // dates read as labels
   let t = text.replace(/[^0-9.eE+\-()%]/g, '')
   const neg = /^\(.*\)$/.test(t)

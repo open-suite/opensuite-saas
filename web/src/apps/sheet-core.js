@@ -125,15 +125,19 @@ async function rehearse() {
   }
 }
 
-// rehearseXlsx does an Excel round trip of an empty workbook, which loads the
-// reader and writer (and their zip library) and compiles the engine's own
-// Excel code; the first import otherwise took 830-900 ms, the first
-// download up to 490.
+// rehearseXlsx does an Excel round trip of a small workbook with a chart,
+// which loads the reader and writer (and their zip libraries) and compiles
+// the engine's own Excel code and ours; the first import otherwise took
+// 830-900 ms, the first download up to 490, and the first with a chart 110.
 async function rehearseXlsx() {
   const { exportXlsx, importXlsx } = await import('./sheet-xlsx.js')
+  const { writeChart } = await import('./sheet-charts.js')
   await new Promise((go) => idle(go))
   const m = blank()
   try {
+    m.setUserInput(0, 1, 1, 'a')
+    m.setUserInput(0, 2, 1, '1')
+    writeChart(m, { type: 'column', sheet: m.getWorksheetsProperties()[0].sheet_id, x: 0, y: 0, w: 300, h: 200, headers: true }, { sheet: 0, r1: 1, c1: 1, r2: 2, c2: 1 })
     await importXlsx(await exportXlsx(m), 'Workbook', timezone)
   } catch (e) {
     console.warn('sheet: rehearsal', e)

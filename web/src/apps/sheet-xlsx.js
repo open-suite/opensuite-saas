@@ -1,11 +1,14 @@
 // Excel files in and out. The engine reads and writes cells, styles, frozen
 // panes, conditional formatting and column widths itself; filters and data
-// validation live in our hidden sheet (sheet-meta.js), so they are added to
-// the file's XML on the way out and read from it on the way in. Shared with
-// the server's headless engine.
+// validation live in our hidden sheet (sheet-meta.js), and charts in theirs
+// (sheet-charts.js, xlsx-charts.js), so they are added to the file's XML on
+// the way out and read from it on the way in. Shared with the server's
+// headless engine.
 import JSZip from 'jszip'
 import { Model } from '@ironcalc/wasm-xlsx'
 import { chartSheetsOf } from './sheet-charts.js'
+import { chartParts, addChartParts, readSheetCharts } from './xlsx-charts.js'
+import { Zip } from './zip-patch.js'
 import { colName, extent } from './sheet-data.js'
 import { metaSheets, readMeta, hiddenRows, columnValues, setFilter, setValidation, filterRange, engineCf, adoptEngineCf, MAXR } from './sheet-meta.js'
 import { parseRange } from './sheet-charts.js'
@@ -101,12 +104,15 @@ function insertBefore(text, re, add) {
 }
 
 // exportXlsx is the workbook as Excel should see it: without our hidden
-// sheets, with filters (rows hidden as they are here) and data validation.
+// sheets, with filters (rows hidden as they are here), data validation and
+// charts.
 export async function exportXlsx(model) {
   const copy = Model.fromBytes(model.toBytes(), 'en')
   let bytes
+  let charts
   const extra = new Map() // sheet name -> { filter, validations }
   try {
+    charts = chartParts(copy)
     const props = copy.getWorksheetsProperties()
     for (const item of readMeta(copy)) {
       if (!item.ref || (item.kind !== 'filter' && item.kind !== 'validation')) continue
@@ -130,13 +136,14 @@ export async function exportXlsx(model) {
   } finally {
     copy.free()
   }
-  if (!extra.size) return bytes
-  return addExtras(bytes, extra)
+  if (!extra.size && !charts.size) return bytes
+  return addExtras(bytes, extra, charts)
 }
 
-async function addExtras(bytes, extra) {
-  const zip = await JSZip.loadAsync(bytes)
+async function addExtras(bytes, extra, charts) {
+  const zip = new Zip(bytes)
   const files = await sheetFiles(zip)
+  await addChartParts(zip, files, charts)
   for (const [name, e] of extra) {
     const path = files.get(name)
     const file = path && zip.file(path)
@@ -147,7 +154,7 @@ async function addExtras(bytes, extra) {
     if (dv.length) text = insertBefore(text, AFTER_DV, `<dataValidations count="${dv.length}">${dv.join('')}</dataValidations>`)
     zip.file(path, text)
   }
-  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
+  return zip.generate()
 }
 
 // --- reading -----------------------------------------------------------------
@@ -165,8 +172,8 @@ function parseArea(m, sheet, text) {
 
 const fromCfOp = Object.fromEntries(Object.entries(cfOps).map(([k, v]) => [v, k]))
 
-// importExtras reads filters and data validation from an Excel file (its
-// opened zip) into a workbook just made from it (Model.fromXlsx).
+// importExtras reads filters, data validation and charts from an Excel file
+// (its opened zip) into a workbook just made from it (Model.fromXlsx).
 async function importExtras(m, zip) {
   adoptEngineCf(m)
   const files = await sheetFiles(zip)
@@ -176,6 +183,7 @@ async function importExtras(m, zip) {
     if (sheet < 0) continue
     const text = await zip.file(path)?.async('string')
     if (!text) continue
+    await readSheetCharts(m, zip, sheet, path, text)
     const af = /<autoFilter\b[^>]*?(?:\/>|>([\s\S]*?)<\/autoFilter>)/.exec(text)
     if (af) {
       const ref = parseArea(m, sheet, attr(af[0], 'ref') || '')
@@ -240,7 +248,7 @@ async function importExtras(m, zip) {
 const PLAIN_STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="12"/><name val="Inter"/><family val="2"/><scheme val="minor"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf borderId="0" fillId="0" fontId="0" numFmtId="0"/></cellStyleXfs><cellXfs count="1"><xf xfId="0" borderId="0" fillId="0" fontId="0" numFmtId="0"/></cellXfs><cellStyles count="1"><cellStyle xfId="0" name="normal" builtinId="0"/></cellStyles><dxfs count="0"/></styleSheet>'
 
 // importXlsx converts an Excel file to the engine's own format, with its
-// filters and data validation. A file it cannot read fails with a plain
+// filters, data validation and charts. A file it cannot read fails with a plain
 // message, never the engine's own.
 export async function importXlsx(bytes, name, tz) {
   let m

@@ -238,7 +238,18 @@ quick reconnect are not offline.
   worksheets must skip the hidden ones. The engine selects every sheet that
   is added (a colleague's diff and Undo included) and its copy and paste act
   on the selected sheet, so `Sheet.keepSheet` puts the open sheet back after
-  every change.
+  every change. Excel downloads write them as Excel's own charts
+  (`apps/xlsx-charts.js`: DrawingML parts, a `oneCellAnchor` so the size in
+  pixels survives Excel's other column widths) and uploads read them back,
+  from any program's file (elements are matched by local name, whatever
+  the namespace prefix). The download patches the engine's zip with
+  `apps/zip-patch.js` (pako, synchronous), not JSZip: JSZip's scheduler and
+  the browser's CompressionStream each yield per part and pushed a download
+  with charts past 100 ms. `rehearseXlsx` exports and imports a chart so
+  that code is compiled before the first real download. Check a change with
+  openpyxl and the ECMA-376 schemas (`dml-chart.xsd`,
+  `dml-spreadsheetDrawing.xsd`); `web/scripts/check-headless.mjs` covers
+  every type's round trip.
 
 - **Call backgrounds** (`lib/backdrop.js`, `lib/matte.js`,
   `apps/backdrop.jsx`, added 2026-11-23). Blur and replacement run in the
