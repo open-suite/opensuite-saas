@@ -14,6 +14,7 @@ import { initSync, Model } from '@ironcalc/wasm-xlsx'
 import { getSchema } from '@tiptap/core'
 import { prosemirrorJSONToYXmlFragment } from '@tiptap/y-tiptap'
 import { formatExtensions } from '../src/apps/doc-format.js'
+import { writeChart, chartsIn } from '../src/apps/sheet-charts.js'
 
 initSync({ module: readFileSync(new URL('../node_modules/@ironcalc/wasm-xlsx/wasm_bg.wasm', import.meta.url)) })
 
@@ -237,6 +238,46 @@ bare.remove('xl/styles.xml')
 const fromBare = await ok('sheet.fromXlsx', { xlsx: b64(await bare.generateAsync({ type: 'uint8array' })), name: 'Bare' })
 assert.match(fromBare.text, /Apples 10/)
 await fails('sheet.fromXlsx', { xlsx: b64(new Uint8Array([1, 2, 3])), name: 'Junk' }, /couldn't be opened/)
+
+// Charts go into the Excel file as Excel's own, one of every type, each
+// series pointing at its cells, and come back from it the same.
+{
+  const cm = new Model('Workbook', 'en', 'UTC', 'en')
+  const rows = [['Month', 'Revenue', 'Costs'], ['Jan', 4200, 3100], ['Feb', 5100, 3300], ['Mar', 4800, 3900]]
+  rows.forEach((r, i) => r.forEach((v, j) => cm.setUserInput(0, i + 1, j + 1, String(v))))
+  cm.renameSheet(0, 'Q1 plan')
+  const sid = cm.getWorksheetsProperties()[0].sheet_id
+  const ref = { sheet: 0, r1: 1, c1: 1, r2: 4, c2: 3 }
+  const kinds = ['column', 'bar', 'line', 'area', 'pie']
+  kinds.forEach((type, i) => writeChart(cm, { type, sheet: sid, x: 300 + 10 * i, y: 40 * i, w: 480, h: 300, headers: true, labels: true, legend: i % 2 ? 'right' : 'bottom', title: `${type} & co`, xTitle: type === 'pie' ? '' : 'Month', yTitle: type === 'pie' ? '' : 'Euro', stacked: type === 'column', values: type === 'pie' }, ref))
+  writeChart(cm, { type: 'line', sheet: sid, x: 20, y: 400, w: 400, h: 260, headers: true, labels: true, byRows: true, legend: 'none', title: '' }, ref)
+  cm.setUserInput(0, 1, 6, 'x')
+  cm.setUserInput(0, 1, 7, 'y')
+  for (const [r, x, y] of [[2, 1, 2], [3, 2, 4.5], [4, 3, 9]]) { cm.setUserInput(0, r, 6, String(x)); cm.setUserInput(0, r, 7, String(y)) }
+  writeChart(cm, { type: 'scatter', sheet: sid, x: 500, y: 400, w: 400, h: 260, headers: true, labels: true, legend: 'bottom', title: 'xy' }, { sheet: 0, r1: 1, c1: 6, r2: 4, c2: 7 })
+  const before = chartsIn(cm)
+  const charted = { base: b64(cm.toBytes()), updates: [] }
+  cm.free()
+  const file = await JSZip.loadAsync(Buffer.from((await ok('sheet.xlsx', { state: charted })).xlsx, 'base64'))
+  const parts = Object.keys(file.files)
+  assert.equal(parts.filter((p) => /^xl\/charts\/chart\d+\.xml$/.test(p)).length, 7)
+  assert.ok(parts.includes('xl/drawings/drawing1.xml') && parts.includes('xl/drawings/_rels/drawing1.xml.rels') && parts.includes('xl/worksheets/_rels/sheet1.xml.rels'))
+  assert.match(await file.file('xl/worksheets/sheet1.xml').async('string'), /<drawing r:id="rId\d+"\/><\/worksheet>$/)
+  const types = await file.file('[Content_Types].xml').async('string')
+  assert.match(types, /PartName="\/xl\/drawings\/drawing1.xml" ContentType="application\/vnd.openxmlformats-officedocument.drawing\+xml"/)
+  assert.equal((types.match(/drawingml.chart\+xml/g) || []).length, 7)
+  const xmls = await Promise.all(parts.filter((p) => /^xl\/charts\/chart\d+\.xml$/.test(p)).map((p) => file.file(p).async('string')))
+  for (const tag of ['barDir val="col"', 'barDir val="bar"', '<c:lineChart>', '<c:areaChart>', '<c:pieChart>', '<c:scatterChart>']) assert.ok(xmls.some((x) => x.includes(tag)), tag)
+  assert.ok(xmls.some((x) => x.includes("<c:f>'Q1 plan'!$B$2:$B$4</c:f>") && x.includes("<c:f>'Q1 plan'!$A$2:$A$4</c:f>") && x.includes('<a:t>column &amp; co</a:t>')))
+  assert.ok(xmls.some((x) => x.includes("<c:xVal><c:numRef><c:f>'Q1 plan'!$F$2:$F$4</c:f>")))
+  const back = await ok('sheet.fromXlsx', { xlsx: b64(await file.generateAsync({ type: 'uint8array' })), name: 'Charts' })
+  const bm = Model.fromBytes(unb64(back.snapshot), 'en')
+  const after = chartsIn(bm)
+  bm.free()
+  const plain = (c) => JSON.stringify({ type: c.type, x: c.x, y: c.y, w: c.w, h: c.h, ref: [c.ref.r1, c.ref.c1, c.ref.r2, c.ref.c2], headers: !!c.headers, labels: !!c.labels, byRows: !!c.byRows, title: c.title || '', xTitle: c.xTitle || '', yTitle: c.yTitle || '', legend: c.legend, stacked: !!c.stacked, values: !!c.values })
+  assert.deepEqual(after.map(plain).sort(), before.map(plain).sort())
+  assert.ok(after.every((c) => c.sheet === after[0].sheet))
+}
 const fromC = await ok('sheet.fromCsv', { csv: 'a;b\n1;2', name: 'Semi' })
 assert.deepEqual((await ok('sheet.read', { state: { base: fromC.snapshot, updates: [] } })).values, [['a', 'b'], ['1', '2']])
 

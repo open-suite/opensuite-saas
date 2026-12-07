@@ -183,8 +183,9 @@ client, including the OAuth flow) without a browser.
   suggestions (tracked changes) and version history; import and export of
   Word, OpenDocument, Markdown and plain text; print to PDF.
 - Sheets: formulas, formatting, borders, merges, multiple sheets, live
-  cursors, charts, version history; Excel import and export, OpenDocument
-  (.ods) and CSV import.
+  cursors, charts, version history; Excel import and export, charts
+  included both ways (as Excel's own charts, their series pointing at the
+  cells); OpenDocument (.ods) and CSV import.
 - Slides: presentations with text, shapes and pictures, layouts and themes,
   speaker notes, a presenter view, live collaboration; PowerPoint import and
   export; print to PDF.
@@ -214,12 +215,14 @@ Not included yet: wiki, payments, mail and calendar access from other apps
 (IMAP is running but people have no app passwords yet), chat federation with
 other Matrix servers (off by one setting), end-to-end encrypted chat, offline
 editing of spreadsheets beyond the open session, shared calendars, comments
-on spreadsheet cells, charts in Excel files, formatting from OpenDocument
-spreadsheets (their values, text and formulas come across), tables in
-presentations, version history for presentations, a comment role for files
-and folders (they are shared to edit or to view), and a separate copy of the
-demo per visitor (visitors share one demo organisation until the morning
-reset).
+on spreadsheet cells, Excel chart kinds the app does not draw (an upload
+leaves out radar, bubble and stock charts and keeps one kind of a
+combination) and charts whose series skip columns (they come back with the
+columns between), formatting from OpenDocument spreadsheets (their values,
+text and formulas come across), tables in presentations, version history for
+presentations, a comment role for files and folders (they are shared to edit
+or to view), and a separate copy of the demo per visitor (visitors share one
+demo organisation until the morning reset).
 
 ## Licence
 

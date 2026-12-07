@@ -1,8 +1,9 @@
 // Chart drawing: plain SVG in the suite's own colours and type. Given a
 // chart's settings and its data (labels + series of numbers), it lays out
 // title, legend, axes and marks for one of six chart types.
+import { palette } from './sheet-charts.js'
+
 export const chartTypes = [['column', 'Column'], ['bar', 'Bar'], ['line', 'Line'], ['area', 'Area'], ['pie', 'Pie'], ['scatter', 'Scatter']]
-export const palette = ['#1269e8', '#ff5a1f', '#0e9f6e', '#7c3aed', '#d4a106', '#0891b2', '#be185d', '#617385', '#4f46e5', '#15803d']
 const hue = (i) => palette[i % palette.length]
 
 const textW = (s, px = 11) => String(s).length * px * 0.56

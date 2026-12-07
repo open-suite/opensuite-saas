@@ -260,7 +260,6 @@ export default function SheetView({ id }) {
     try {
       const { exportXlsx: toXlsx } = await import('./sheet-xlsx.js')
       download(new Blob([await toXlsx(live.model)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${doc.title || 'Untitled'}.xlsx`)
-      if (readCharts(live).length) toast("Charts aren't included in Excel downloads.")
     } catch (e) {
       console.warn(e)
       toast("This spreadsheet couldn't be exported.", 'error')
