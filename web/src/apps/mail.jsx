@@ -13,7 +13,7 @@ import './groups.css'
 import { toast, boot, user, peopleById } from '../lib/store.js'
 import { query, navigate, path } from '../lib/router.js'
 import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled, STARRED, notCalendar, isLocal } from '../lib/mail.js'
-import { mayManage } from '../lib/groups.js'
+import { mayManage, shortName } from '../lib/groups.js'
 import { cx, when, whenFull, escapeHtml, idle } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu, Modal } from '../ui.jsx'
 import { Invitation } from './agenda.jsx'
@@ -574,7 +574,7 @@ export function Mail() {
             <div key={g.id}>
               <div class="gr-box">
                 <button class={cx('folder', box === gb && !boxId && !words && 'on')} onClick={() => choose(g)} title={`${g.name} <${g.email}>`}>
-                  <Users size={17} /><span class="label">{g.name}</span>{n > 0 && <span class="n">{n}</span>}
+                  <Users size={17} /><span class="label">{shortName(g)}</span>{n > 0 && <span class="n">{n}</span>}
                 </button>
                 {mayManage(g) && <IconButton icon={Settings2} size={15} label={'Manage ' + g.name} onClick={() => setSettings(g.id)} />}
               </div>
@@ -592,7 +592,7 @@ export function Mail() {
             choose(myGroups.value.find((x) => x.id === g), id)
           }}>
             {[null, ...myGroups.value].map((g) => (
-              <optgroup key={g?.id || ''} label={g ? g.name : 'My mail'}>
+              <optgroup key={g?.id || ''} label={g ? shortName(g) : 'My mail'}>
                 {boxFor(g).mailboxes.value.flatMap((m) => {
                   const n = m.role === 'drafts' ? m.totalEmails : m.unreadEmails
                   const row = <option key={m.id} value={(g?.id || '') + ' ' + m.id}>{(g && m.role === 'inbox' ? g.name : label(m)) + (n > 0 ? ` (${n})` : '')}</option>
