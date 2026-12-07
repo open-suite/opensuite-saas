@@ -97,9 +97,11 @@ organisation, put back to the example story in `server/demo/` every morning at
 04:00 Berlin time and from Admin → All organisations), and
 `OS_ORG_DOMAIN_SUFFIX` (e.g. `opensuite.online`: every new organisation gets
 `<name>.opensuite.online` for its addresses; publish a wildcard MX record for
-the suffix pointing at `OS_MAIL_HOST`), and `OS_MAIL_HOST` (the name MX
+the suffix pointing at `OS_MAIL_HOST`), `OS_MAIL_HOST` (the name MX
 records point at, e.g. `mail.opensuite.online`; the mail engine presents its
-certificate; default the web domain).
+certificate; default the web domain), and `OS_WEB_ALIASES` (other names whose
+DNS points here, e.g. `demo.opensuite.online`: each gets a certificate and
+redirects to the web domain).
 
 For mail to be accepted by other providers, publish for the mail domain: an
 MX record to the server, SPF, the DKIM keys the mail engine generated (shown

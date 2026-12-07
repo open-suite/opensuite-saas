@@ -76,7 +76,7 @@ func (c *CertManager) run(ctx context.Context) {
 }
 
 func (c *CertManager) domains() []string {
-	out := []string{c.s.cfg.Domain}
+	out := append([]string{c.s.cfg.Domain}, c.s.cfg.Aliases...)
 	if h := c.s.cfg.MailHost; h != "" && h != c.s.cfg.Domain {
 		out = append(out, h)
 	}

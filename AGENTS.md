@@ -525,7 +525,7 @@ go-imap gotchas:
   `het` on Tailscale (`ssh -o ProxyCommand='ssh -W %h:%p root@100.67.188.28'`).
 - An unused organisation "Kenton Asian" (`4568p3mjep`) is left there from
   a mix-up; Kenton Asian has its own installation (below).
-- Deploy: `OS_OPERATORS=ada@demo.opensuite.online OS_SIGNUP=open OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_DEMO=file:/etc/opensuite/demo OS_ORG_DOMAIN_SUFFIX=opensuite.online OS_MAIL_HOST=mail.opensuite.online deploy/deploy.sh root@95.217.109.206 office.demo.opensuite.online file:/etc/opensuite/acme-email demo.opensuite.online`
+- Deploy: `OS_OPERATORS=ada@demo.opensuite.online OS_SIGNUP=open OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_DEMO=file:/etc/opensuite/demo OS_ORG_DOMAIN_SUFFIX=opensuite.online OS_MAIL_HOST=mail.opensuite.online OS_WEB_ALIASES=demo.opensuite.online deploy/deploy.sh root@95.217.109.206 office.demo.opensuite.online file:/etc/opensuite/acme-email demo.opensuite.online`
   The settings are rewritten on every deploy, so pass all of them each time.
   `/etc/opensuite/demo` names "Analytical Engines" (`j7axt4urdx`) and the
   two demo passwords. The `opensuite-demo-reset` systemd timer on the box
