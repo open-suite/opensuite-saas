@@ -42,6 +42,15 @@ however useful it is; find a way that keeps the speed or leave it out.
   "rehearse" and prewarm recent documents into memory, including fetching
   ones this device has never held (`/api/docs/{id}/state`).
 - Editors mount in a layout effect so content is in the frame after the click.
+- A document opens in a spare editor (`makeSpare` in `apps/editor.jsx`),
+  made at idle after sign-in and then just after each document's first
+  paint, never at idle between clicks (it is ~25 ms of extensions, schema
+  and plugins, and landed on the next click). The text goes in while it is
+  off the page, then the view joins the page. The editor's base style stays
+  in the page. Transactions from the shared document skip autolink, and the
+  device store (y-indexeddb) opens after the first paint when the document
+  was in memory, and is folded to one entry at idle (it writes the whole
+  document again on every open).
 
 ## Sync model
 

@@ -11,7 +11,7 @@ import { Attachments } from './attachments.jsx'
 import './mail.css'
 import './groups.css'
 import { toast, boot, user, peopleById } from '../lib/store.js'
-import { query, navigate, path } from '../lib/router.js'
+import { query, navigate, path, layer, openLayer, closeLayer } from '../lib/router.js'
 import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled, STARRED, notCalendar, isLocal } from '../lib/mail.js'
 import { mayManage, shortName } from '../lib/groups.js'
 import { cx, when, whenFull, escapeHtml, idle } from '../lib/util.js'
@@ -350,6 +350,7 @@ const placeSaved = () => {
 
 const shortcuts = [['c', 'Write a message'], ['j / k', 'Next / previous conversation'], ['Esc', 'Back to the list'], ['r', 'Reply'], ['e', 'Archive'], ['#', 'Delete'], ['?', 'These shortcuts']]
 let composeSeq = 0
+const READING = 'mail-read' // the history layer of an open conversation
 
 export function Mail() {
   const params = new URLSearchParams(query.value)
@@ -373,7 +374,19 @@ export function Mail() {
     const t = setTimeout(() => setSearch(words), 250)
     return () => clearTimeout(t)
   }, [words])
-  const [openId, setOpenId] = useState(params.get('open'))
+  // The open conversation is a history step (lib/router layer): Back closes
+  // it, and coming back to Mail from another screen reopens it.
+  const [openId, setOpenId] = useState(() => params.get('open') || layer(READING)?.thread || null)
+  const read = (id) => {
+    if (id) openLayer(READING, { thread: id })
+    else if (closeLayer(READING)) return
+    setOpenId(id)
+  }
+  useEffect(() => {
+    const back = () => setOpenId(layer(READING)?.thread || null)
+    addEventListener('popstate', back)
+    return () => removeEventListener('popstate', back)
+  }, [])
   const [expanded, setExpanded] = useState({})
   const [compose, setCompose] = useState(null)
   const [settings, setSettings] = useState(null) // the group whose settings are open
@@ -474,7 +487,7 @@ export function Mail() {
     setBoxId(folderId)
     setTyped(keep)
     setSearch(keep)
-    setOpenId(null)
+    read(null)
   }
   // resume opens a saved draft for writing, at once when its body is on the
   // device (the top of Drafts is fetched ahead).
@@ -486,7 +499,7 @@ export function Mail() {
   const open = (e) => {
     if (folder?.role === 'drafts' && !words) return resume(e)
     if (e.threadId === openId) return markSeen()
-    setOpenId(e.threadId)
+    read(e.threadId)
     setExpanded({})
   }
   // step moves through the list and stops at its ends.
@@ -500,7 +513,7 @@ export function Mail() {
     const i = rows.findIndex((e) => e.threadId === openId)
     const next = rows[i + 1] || rows[i - 1]
     if (next) open(next)
-    else setOpenId(null)
+    else read(null)
   }
   const moveHere = (dest, words) => {
     const ids = here()
@@ -531,7 +544,7 @@ export function Mail() {
       if (e.defaultPrevented || pdfOpen.value || help || forever || e.target.closest('input,textarea,select,[contenteditable],.modal') || e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === 'c') { e.preventDefault(); startCompose() }
       else if (e.key === '?') setHelp(true)
-      else if (e.key === 'Escape' && openId) setOpenId(null)
+      else if (e.key === 'Escape' && openId) read(null)
       else if (e.key === 'j') openId ? step(1) : rows[0] && open(rows[0])
       else if (e.key === 'k') openId && step(-1)
       else if (!last || !writer) return
@@ -649,7 +662,7 @@ export function Mail() {
         ) : (
           <>
             <div class="read-bar">
-              <IconButton icon={ArrowLeft} label="Back to list" class="only-narrow" onClick={() => setOpenId(null)} />
+              <IconButton icon={ArrowLeft} label="Back to list" class="only-narrow" onClick={() => read(null)} />
               {writer && <IconButton icon={Reply} label="Reply (r)" onClick={() => startCompose(draftFor('reply', last, box))} />}
               {writer && <IconButton icon={ReplyAll} label="Reply all" onClick={() => startCompose(draftFor('all', last, box))} />}
               <IconButton icon={Forward} label="Forward" onClick={() => startCompose(draftFor('forward', last, box, said))} />
@@ -658,7 +671,7 @@ export function Mail() {
               {writer && <IconButton icon={Trash2} label={folder?.role === 'trash' ? 'Delete for ever' : 'Delete (#)'} onClick={remove} />}
               {writer && <IconButton icon={Star} label={starred ? 'Unstar' : 'Star'} active={starred} onClick={() => box.setKeyword(said.map((e) => e.id), '$flagged', !starred)} />}
               {/* A group's read state is shared; only those who answer its mail change it back. */}
-              {writer && <IconButton icon={MailIcon} label="Mark unread" onClick={() => { box.markUnread(said.map((e) => e.id)); setOpenId(null) }} />}
+              {writer && <IconButton icon={MailIcon} label="Mark unread" onClick={() => { box.markUnread(said.map((e) => e.id)); read(null) }} />}
               <span class="grow" />
               {writer && <Menu align="right" trigger={<Button class="btn-ghost" icon={Folder}>Move</Button>} items={box.mailboxes.value.filter((m) => m.id !== current).map((m) => ({
                 label: label(m), icon: folderIcon[m.role] || Folder, onSelect: () => moveHere(m.id, `Moved to ${label(m)}.`),

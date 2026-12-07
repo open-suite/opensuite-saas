@@ -3,14 +3,14 @@
 // and backup. Losing the connection changes nothing except the status label.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import * as Y from 'yjs'
-import { IndexeddbPersistence } from 'y-indexeddb'
+import { IndexeddbPersistence, storeState } from 'y-indexeddb'
 import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness'
 import * as decoding from 'lib0/decoding'
-import { Editor } from '@tiptap/core'
+import { Editor, Extension } from '@tiptap/core'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
 import { Placeholder, CharacterCount } from '@tiptap/extensions'
-import { yXmlFragmentToProseMirrorRootNode, yUndoPluginKey } from '@tiptap/y-tiptap'
+import { yXmlFragmentToProseMirrorRootNode, yUndoPluginKey, ySyncPluginKey } from '@tiptap/y-tiptap'
 import { NodeSelection } from '@tiptap/pm/state'
 import {
   ArrowLeft, Undo2, Redo2, Bold, Italic, Underline, Strikethrough, Highlighter, Baseline, Link2, List, ListOrdered, ListChecks,
@@ -70,10 +70,23 @@ function keepWarm(id, state) {
 // never sits over the text (or under the toolbar) for long.
 const nameTag = (tag) => tag.animate?.([{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 2500, fill: 'forwards' })
 
+// Text that arrives from the shared document (opening it, a colleague's
+// typing, undo) is not scanned for web addresses to link: whoever typed it
+// had that done as they typed. Scanned, opening a document read every
+// paragraph through the link finder (about 8 ms for the launch brief).
+const RemoteNoAutolink = Extension.create({
+  name: 'remoteNoAutolink',
+  dispatchTransaction({ transaction, next }) {
+    if (transaction.getMeta(ySyncPluginKey)) transaction.setMeta('preventAutolink', true)
+    next(transaction)
+  },
+})
+
 function extensionsFor(ydoc, awareness, who, hint = () => 'Start writing…') {
   return [
     ...formatExtensions(who),
     Collaboration.configure({ document: ydoc }),
+    RemoteNoAutolink,
     CollaborationCaret.configure({
       provider: { awareness },
       user: who,
@@ -105,6 +118,8 @@ export function importState(html) {
   const tmp = new Y.Doc()
   const aw = new Awareness(tmp)
   const ed = new Editor({ element: document.createElement('div'), extensions: extensionsFor(tmp, aw, { name: '', color: '#000' }) })
+  // The base style stays in the page (see buildEditor).
+  ed.css = null
   ed.commands.setContent(importCopy(html))
   const page = pageFromHTML(html)
   if (page) setPage(tmp, page)
@@ -118,26 +133,72 @@ export function importState(html) {
 // keepImported holds what importState made as the new document's copy.
 export const keepImported = (id, state) => keepWarm(id, state)
 
-let rehearsed = false
-// rehearse builds and discards one editor so that the first real one runs on
-// code the browser has already compiled.
-function rehearse() {
-  if (rehearsed) return
-  rehearsed = true
-  const tmp = new Y.Doc()
-  const aw = new Awareness(tmp)
+// An editor with its own empty document, built off the page: its extensions,
+// schema, plugins and node views are the same for every document, and making
+// them is most of the cost of an editor (about 25 ms). `hooks` connect it to
+// the document it is later given.
+function buildEditor(me) {
+  const ydoc = new Y.Doc()
+  const awareness = new Awareness(ydoc)
+  const who = { name: me.name, color: colorFor(me.id), id: me.id }
+  const hooks = { loading: () => false, change: () => {}, files: () => false }
+  const editor = new Editor({
+    element: null,
+    extensions: extensionsFor(ydoc, awareness, who, () => (hooks.loading() ? '' : 'Start writing…')),
+    editorProps: {
+      attributes: { class: 'paper', spellcheck: 'true' },
+      handlePaste: (view, e) => hooks.files([...(e.clipboardData?.files || [])]),
+      handleDrop: (view, e) => hooks.files([...(e.dataTransfer?.files || [])]),
+    },
+    onTransaction: () => hooks.change(),
+  })
+  editor.mount(document.createElement('div'))
+  // The editor's base style stays in the page for good. Each editor would
+  // otherwise take it out when it closes (no editor is left on the page:
+  // the spare is off it) and put it back when the next one mounts, and each
+  // time the whole page's style is worked out again.
+  editor.css = null
+  return { ydoc, awareness, editor, hooks, user: me.id }
+}
+
+// The next document to open takes this editor, so opening one only puts the
+// text in it. It is made at idle after sign-in and then just after each
+// document has been painted on screen: there, the next click or key is
+// still a human reaction away, so the work never stands between an input
+// and its frame (idle work did, in the gap tests and people leave between
+// two clicks).
+let spare = null
+
+function makeSpare() {
+  const me = user.value
+  if (!me || spare?.user === me.id) return
   try {
-    new Editor({ element: document.createElement('div'), extensions: extensionsFor(tmp, aw, { name: '', color: '#000' }) }).destroy()
+    spare = buildEditor(me)
   } catch {}
-  aw.destroy()
-  tmp.destroy()
+}
+
+// Two frames on: the frame that shows the document has been painted.
+const afterPaint = (fn) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(fn, 0)))
+
+function takeSpare(me) {
+  const s = spare
+  spare = null
+  if (s && s.user === me.id && s.ydoc.getXmlFragment('default').length === 0) return s
+  if (s) dropEditor(s)
+  return null
+}
+
+function dropEditor(s) {
+  s.editor.destroy()
+  s.awareness.destroy()
+  s.ydoc.destroy()
 }
 
 // prewarm runs while the browser is idle: the most recent documents are read
 // from the device into memory, and any that this device has never held are
 // fetched and stored, so a first open here is as fast as any other.
 export async function prewarm() {
-  rehearse()
+  makeSpare()
   const stored = await storedDocs()
   if (!stored) return
   for (const d of docs.value.filter((x) => x.kind === 'doc' && !x.trashed).slice(0, 8)) await warmOne(d.id, stored)
@@ -169,14 +230,42 @@ export async function warmOne(id, stored) {
 // Open a document: local copy first, then the live connection.
 function openDocument(id, element, me, role, onChange) {
   const t0 = performance.now()
-  const ydoc = new Y.Doc()
-  const local = new IndexeddbPersistence('os-doc-' + id, ydoc)
-  // Applied before the store has opened, so it is shown now and not written
-  // back as a duplicate.
-  if (warm.has(id)) Y.applyUpdate(ydoc, warm.get(id), REMOTE)
-  const awareness = new Awareness(ydoc)
-  const color = colorFor(me.id)
-  awareness.setLocalStateField('user', { name: me.name, color, id: me.id })
+  const built = takeSpare(me) || buildEditor(me)
+  const { ydoc, awareness, editor, hooks } = built
+  const t1 = performance.now()
+  // The text goes into the editor while it is still off the page, so it is
+  // built without the page's layout being read back on the way; it joins the
+  // page in one step.
+  const kept = warm.get(id)
+  if (kept) Y.applyUpdate(ydoc, kept, REMOTE)
+  element.append(editor.view.dom)
+  // Where opening a document spends its time, for tests/perf.cjs.
+  window.__docTiming = { state: t1 - t0, editor: performance.now() - t1 }
+  afterPaint(makeSpare)
+  // The copy on the device. Reading it applies every update it holds, which
+  // repeats what is already on screen when the document was in memory: then
+  // it is opened after the first frame is painted instead of before it.
+  let local = null
+  let closed = false
+  let openLocal
+  const whenLocal = new Promise((resolve) => (openLocal = () => {
+    if (local || closed) return
+    local = new IndexeddbPersistence('os-doc-' + id, ydoc)
+    resolve(local)
+  }))
+  if (kept) requestAnimationFrame(() => setTimeout(openLocal, 0))
+  else openLocal()
+  // The store writes the whole document again each time it opens on one
+  // that has content, and folds its log only at 500 entries, so a document
+  // opened often was read back from dozens of copies. It is folded to one
+  // once it has been read.
+  let unfold = null
+  whenLocal.then((l) => l.whenSynced).then((l) => {
+    unfold = idle(() => {
+      if (!closed && l._dbsize > 1) storeState(l)
+    })
+  })
+  awareness.setLocalStateField('user', { name: me.name, color: colorFor(me.id), id: me.id })
 
   // mode: 'edit' changes the text, 'suggest' proposes changes, 'view' reads
   // the document as it would be with every suggestion accepted. Someone who
@@ -186,19 +275,10 @@ function openDocument(id, element, me, role, onChange) {
   // neither an empty page to write on nor "Start writing…" until it arrives.
   const state = { offline: false, canEdit: true, role, mode: role === 'comment' ? 'suggest' : 'edit', loading: !warm.has(id) && !isFresh(id) }
 
-  const t1 = performance.now()
-  const editor = new Editor({
-    element,
-    extensions: extensionsFor(ydoc, awareness, { name: me.name, color, id: me.id }, () => (state.loading ? '' : 'Start writing…')),
-    editorProps: {
-      attributes: { class: 'paper', spellcheck: 'true' },
-      handlePaste: (view, e) => insertFiles([...(e.clipboardData?.files || [])]),
-      handleDrop: (view, e) => insertFiles([...(e.dataTransfer?.files || [])]),
-    },
-    onTransaction: () => onChange(),
-  })
-  // Where opening a document spends its time, for tests/perf.cjs.
-  window.__docTiming = { state: t1 - t0, editor: performance.now() - t1 }
+  hooks.loading = () => state.loading
+  hooks.change = () => onChange()
+  hooks.files = (files) => insertFiles(files)
+  const fragment = ydoc.getXmlFragment('default')
 
   function insertFiles(files) {
     const images = files.filter((f) => f.type.startsWith('image/'))
@@ -235,7 +315,7 @@ function openDocument(id, element, me, role, onChange) {
   // A change goes out at once; any that follow within 50 ms (fast typing)
   // travel together after it.
   ydoc.on('update', (update, origin) => {
-    if (origin === REMOTE || origin === local) return
+    if (origin === REMOTE || (local && origin === local)) return
     queue.push(update)
     if (timer) return
     flush()
@@ -295,7 +375,7 @@ function openDocument(id, element, me, role, onChange) {
       loaded()
       // Send whatever this device has that the server lacks: edits made
       // offline in an earlier session.
-      await local.whenSynced
+      await (await whenLocal).whenSynced
       const server = new Y.Doc()
       for (const u of got) Y.applyUpdate(server, u)
       // The difference always carries every deletion, so it is sent only if
@@ -344,8 +424,8 @@ function openDocument(id, element, me, role, onChange) {
   }
 
   // What this device kept of the document shows without waiting for the server.
-  local.whenSynced.then(() => {
-    if (ydoc.getXmlFragment('default').length) loaded()
+  whenLocal.then((l) => l.whenSynced).then(() => {
+    if (fragment.length) loaded()
   })
 
   // Comments and the page setup are shared state outside the text, so they
@@ -387,7 +467,9 @@ function openDocument(id, element, me, role, onChange) {
       removeAwarenessStates(awareness, [ydoc.clientID], 'close')
       editor.destroy()
       sock.close()
-      local.destroy()
+      closed = true
+      unfold?.()
+      local?.destroy()
       ydoc.destroy()
     },
   }
