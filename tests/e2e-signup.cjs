@@ -77,27 +77,29 @@ const PASS = process.env.OS_E2E_FOUNDER_PASS || 'founder-' + Math.random().toStr
     if (await page.$('.form-error')) throw new Error('signing in with the bare name: ' + (await page.textContent('.form-error')))
     ok('signs in with the bare name fran.' + stamp)
 
-    // With a public demo (OS_DEMO_PUBLIC) the sign-in page shows its login,
-    // and "Try the demo" signs in with one click. The shared login is offered
-    // no password, name or token controls, only a note saying why.
+    // With a public demo (OS_DEMO_PUBLIC) the sign-in form comes filled in
+    // with its login, a note beside it says so, and Sign in is one click. The
+    // shared login is offered no password, name or token controls, only a
+    // note saying why.
     const demo = await page.evaluate(() => fetch('/api/boot').then((r) => r.json()).then((x) => x.demo))
     if (!demo) {
-      ok('no public demo here (OS_DEMO_PUBLIC); "Try the demo" not checked')
+      ok('no public demo here (OS_DEMO_PUBLIC); the filled-in demo login not checked')
     } else {
       await page.click('button[aria-label="Your account"]')
       await page.click('text=Sign out')
       await page.waitForURL(BASE + '/', { timeout: 10000 })
-      await page.waitForSelector('#try-demo')
-      const cred = await page.textContent('.demo-cred')
-      if (!cred.includes(demo.login) || !cred.includes(demo.password)) throw new Error('the sign-in page does not show the demo login: ' + cred)
+      await page.goto(BASE + '/')
+      await page.waitForSelector('.demo-overlay')
+      const filled = await page.evaluate(() => [document.querySelector('input[autocomplete=username]').value, document.querySelector('input[autocomplete=current-password]').value])
+      if (filled[0] !== demo.login || filled[1] !== demo.password) throw new Error('the sign-in form is not filled in with the demo login')
       const t0 = Date.now()
-      await page.click('#try-demo')
+      await page.click('#sign-in')
       await page.waitForSelector('.rail, .form-error')
       const took = Date.now() - t0
-      if (await page.$('.form-error')) throw new Error('Try the demo: ' + (await page.textContent('.form-error')))
+      if (await page.$('.form-error')) throw new Error('demo sign-in: ' + (await page.textContent('.form-error')))
       const me = await page.evaluate(() => fetch('/api/boot').then((r) => r.json()))
-      if (me.user.email !== demo.login || !me.user.demo) throw new Error('Try the demo signed in as ' + me.user.email)
-      ok(`Try the demo signs in as ${demo.login} in one click (${took} ms to the app)`)
+      if (me.user.email !== demo.login || !me.user.demo) throw new Error('the demo sign-in signed in as ' + me.user.email)
+      ok(`the filled-in demo login signs in as ${demo.login} in one click (${took} ms to the app)`)
       await page.goto(BASE + '/account')
       await page.waitForSelector('.demo-note')
       if (await page.$('input[autocomplete=current-password]')) throw new Error('the shared demo login is offered a password change')

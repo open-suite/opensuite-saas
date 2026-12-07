@@ -97,8 +97,8 @@ so new groups send at once; `server/relayaccounts.go`), `OS_DEMO`
 (`<org id>,<login>:<password>,...`, or `file:/path`: a public demo
 organisation, put back to the example story in `server/demo/` every morning at
 04:00 Berlin time and from Admin → All organisations), `OS_DEMO_PUBLIC` (one
-of the demo's logins, e.g. `ada`, shown with its password on the sign-in page
-with a "Try the demo" button; the server refuses to start if it is also in
+of the demo's logins, e.g. `ada`, filled in on the sign-in page with a note
+beside it saying so; the server refuses to start if it is also in
 `OS_OPERATORS`, so name a separate operator), and
 `OS_ORG_DOMAIN_SUFFIX` (e.g. `opensuite.online`: every new organisation gets
 `<name>.opensuite.online` for its addresses; publish a wildcard MX record for
@@ -204,8 +204,8 @@ client, including the OAuth flow) without a browser.
   and no limits beyond abuse protection (1,200 calls a minute per token, 200
   messages an hour per member).
 - A public demo: an example organisation, put back to its story every
-  morning, that anyone can open with one click ("Try the demo" on the
-  sign-in page) as its owner, Admin included. The shared login cannot change
+  morning, that anyone can open with one click (the sign-in page comes
+  filled in with its login) as its owner, Admin included. The shared login cannot change
   its password, name or address, make API tokens or connect apps, and nobody
   can suspend, remove, demote or reset it; the demo organisation mails only
   addresses this installation hosts, whatever its plan. Where a control is
