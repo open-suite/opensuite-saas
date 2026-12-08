@@ -1,44 +1,43 @@
 // The phone's More sheet: the sections that are not in the bottom bar, the
-// account and Sign out, in a sheet over the screen. It is a history layer
-// (lib/router.js), so Back closes it; so do Escape, a tap outside and a swipe
-// down. Choosing a section takes the layer's place in the history, so Back
-// from there returns to the screen the sheet was opened over, not to it.
+// account and Sign out, in a sheet over the screen. It is an overlay
+// (pushBack in lib/router.js), so Back and Escape close it; so do a tap
+// outside and a swipe down. Choosing a section navigates, which takes the
+// sheet's step off the history first, so Back from there returns to the
+// screen the sheet was opened over.
 import { signal } from '@preact/signals'
 import { useRef } from 'preact/hooks'
 import { LogOut } from 'lucide-preact'
-import { layer, openLayer, closeLayer, navigate } from '../lib/router.js'
+import { pushBack, navigate } from '../lib/router.js'
 import { cx } from '../lib/util.js'
 import { Avatar } from '../ui.jsx'
 
-const MORE = 'more'
-export const moreOpen = signal(!!layer(MORE))
-addEventListener('popstate', () => (moreOpen.value = !!layer(MORE)))
-// Listening from the start, not from an effect: an effect runs after the
-// paint, and an Escape pressed in between was lost.
-addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !moreOpen.value) return
-  e.preventDefault()
-  closeMore()
-})
+export const moreOpen = signal(false)
+let release = null
 
+// Registered on open, not in an effect, so Escape pressed before the first
+// paint already closes it.
 export function openMore() {
   if (moreOpen.value) return
-  openLayer(MORE)
   moreOpen.value = true
+  release = pushBack(() => {
+    release = null
+    moreOpen.value = false
+  })
 }
 
-// closeMore hides the sheet in this frame; the history step goes after it.
+// closeMore: the sheet closing by itself (a tap outside, a swipe, More again).
 export function closeMore() {
   if (!moreOpen.value) return
   moreOpen.value = false
-  closeLayer(MORE)
+  const r = release
+  release = null
+  r?.()
 }
 
 function go(to) {
   const url = new URL(to, location.origin)
   if (url.pathname + url.search === location.pathname + location.search) return closeMore()
-  moreOpen.value = false
-  navigate(to, { replace: !!layer(MORE) })
+  navigate(to)
 }
 
 // items: { to | onSelect, key, icon, label, count } for every section the

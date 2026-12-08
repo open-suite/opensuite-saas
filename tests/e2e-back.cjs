@@ -66,6 +66,7 @@ async function run(page, size) {
     preview: !!document.querySelector('.preview:not(.pdf-overlay)'),
     compose: !!document.querySelector('.compose'),
     menu: !!document.querySelector('.menu'),
+    more: !!document.querySelector('.more-sheet'),
     modal: !!document.querySelector('.modal'),
     search: !!document.querySelector('.search-panel'),
     card: !!document.querySelector('.ev-card'),
@@ -276,8 +277,13 @@ async function run(page, size) {
 
   // --- Files: folder -> folder -> preview, one level at a time.
   await home()
-  await page.click('.rail a[href="/files"]')
-  await until('Files opens', (s) => s.path === '/files')
+  if (phone) {
+    // On a phone Files is in More.
+    await page.click('.rail-more')
+    await until('More opens', (s) => s.more)
+    await page.click('.more-sheet .more-item[href="/files"]')
+  } else await page.click('.rail a[href="/files"]')
+  await until('Files opens', (s) => s.path === '/files' && !s.more)
   await page.click('a:has-text("Loom launch")')
   await until('a folder opens', (s) => s.path.startsWith('/files/folder/'))
   const launch = (await screen()).path
@@ -375,8 +381,41 @@ async function run(page, size) {
   // stays in the app.
   await page.goto(BASE + '/mail')
   await page.waitForSelector('.mrow')
-  await page.click('.rail-me')
-  await until('the account menu opens on the first page', (s) => s.menu)
+  if (!phone) {
+    await page.click('.rail-me')
+    await until('the account menu opens on the first page', (s) => s.menu)
+    await back()
+    await until('Back closes it without leaving the app', (s) => !s.menu && s.path === '/mail')
+    return
+  }
+
+  // --- The phone's More sheet (the bottom bar's fifth button).
+  await page.click('.rail-more')
+  await until('More opens on the first page', (s) => s.more)
   await back()
-  await until('Back closes it without leaving the app', (s) => !s.menu && s.path === '/mail')
+  await until('Back closes More without leaving the app', (s) => !s.more && s.path === '/mail')
+  await home()
+  await toMail()
+  await page.click('.rail-more')
+  await until('More opens over Mail', (s) => s.more)
+  await back()
+  await until('Back closes More, Mail stays', (s) => !s.more && s.path === '/mail')
+  await back()
+  await until('then Back goes Home (no step left by More)', (s) => s.path === '/')
+  await toMail()
+  await page.click('.rail-more')
+  await until('More opens again', (s) => s.more)
+  await page.click('.more-sheet .more-item[href="/files"]')
+  await until('choosing Files goes there, More shut', (s) => s.path === '/files' && !s.more)
+  await back()
+  await until('Back returns to Mail, where More was opened', (s) => s.path === '/mail' && !s.more)
+  await back()
+  await until('and Home after that', (s) => s.path === '/')
+  await toMail()
+  await page.click('.rail-more')
+  await until('More opens once more', (s) => s.more)
+  await page.click('.more-back', { position: { x: 20, y: 20 } })
+  await until('a tap outside closes it', (s) => !s.more && s.path === '/mail')
+  await back()
+  await until('and Back then goes Home (no step left by More)', (s) => s.path === '/')
 }

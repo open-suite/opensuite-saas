@@ -38,7 +38,12 @@ function write(kind, state, url) {
   entry.value = state
   written.set(state.n, { state, url })
 }
-if (!history.state?.n) write('replaceState', { ...history.state, n: ++seq, pg: seq, d: depth() }, here())
+// adopt gives an entry the app did not write (the first one, or one pushed by
+// other code) a number of its own, so every entry the app is on has one.
+function adopt() {
+  if (!history.state?.n) write('replaceState', { ...history.state, n: ++seq, pg: seq, d: depth() }, here())
+}
+adopt()
 
 // --- traversals ---------------------------------------------------------------
 // A step the app takes itself (an overlay closing, a pushed layer closed by its
@@ -55,6 +60,7 @@ function stepBack(n = 1) {
 function follow() {
   path.value = location.pathname
   query.value = location.search
+  adopt()
   // The entry as written, when it is unchanged, so a screen already showing
   // it (goBack) does not draw again.
   const s = history.state
