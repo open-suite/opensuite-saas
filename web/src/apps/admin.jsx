@@ -140,7 +140,7 @@ function People() {
       </div>
       <div class="card">
         <table class="table">
-          <thead><tr><th>Name</th><th>Role</th><th>Last active</th><th /></tr></thead>
+          <thead><tr><th>Name</th><th>Role</th><th class="hide-narrow">Last active</th><th /></tr></thead>
           <tbody>
             {list.map((p) => (
               <tr key={p.id}>
@@ -160,10 +160,10 @@ function People() {
                     {p.email === shared && <span class="badge" title="Everyone trying the demo signs in as this person, so nobody can change, suspend or remove them.">Shared demo sign-in</span>}
                   </div>
                 </td>
-                <td class="muted">{p.seen ? when(p.seen * 1000) : 'Never'}</td>
+                <td class="muted hide-narrow">{p.seen ? when(p.seen * 1000) : 'Never'}</td>
                 <td style={{ textAlign: 'right' }}>
                   {p.id !== me.id && p.email !== shared && (p.role !== 'owner' || me.role === 'owner') && (
-                    <Menu align="right" trigger={<IconButton icon={MoreHorizontal} label={'Manage ' + p.name} />} items={[
+                    <Menu align="right" fixed trigger={<IconButton icon={MoreHorizontal} label={'Manage ' + p.name} />} items={[
                       p.role !== 'member' && { label: 'Make member', icon: ShieldCheck, onSelect: () => act(p, { role: 'member' }, 'Role changed') },
                       p.role !== 'admin' && { label: 'Make administrator', icon: ShieldCheck, onSelect: () => act(p, { role: 'admin' }, 'Role changed') },
                       me.role === 'owner' && p.role !== 'owner' && !p.agent && { label: 'Make owner', icon: ShieldCheck, onSelect: () => act(p, { role: 'owner' }, 'Role changed') },

@@ -2,7 +2,7 @@ import './lib/px.js'
 import { render } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
 import { signal } from '@preact/signals'
-import { Home as HomeIcon, Mail as MailIcon, MessageSquare, Video, FolderOpen, Settings, LogOut, User, CalendarDays, Users } from 'lucide-preact'
+import { Home as HomeIcon, Mail as MailIcon, MessageSquare, Video, FolderOpen, Settings, LogOut, User, CalendarDays, Users, Search as SearchIcon, LayoutGrid } from 'lucide-preact'
 import './style.css'
 import { boot, user, isAdmin, unread, confirmed, warmPhotos, clearErrors } from './lib/store.js'
 import { path, parts, navigate } from './lib/router.js'
@@ -26,7 +26,8 @@ import { Mail, prewarm as prewarmMail } from './apps/mail.jsx'
 import { Chat, lastChat } from './apps/chat.jsx'
 import { MeetHome } from './apps/meet.jsx'
 import { Account, Connect, loadConnect } from './apps/account.jsx'
-import { SearchPalette, SearchPage, SearchButton } from './apps/search.jsx'
+import { SearchPalette, SearchPage, SearchButton, openSearch } from './apps/search.jsx'
+import { MoreSheet, moreOpen, openMore, closeMore } from './apps/more.jsx'
 
 // The three heavy engines load on their own and are fetched in the
 // background right after start, so opening one never waits on a download.
@@ -68,6 +69,10 @@ const online = signal(navigator.onLine)
 addEventListener('online', () => (online.value = true))
 addEventListener('offline', () => (online.value = false))
 
+// On a phone the rail is a bottom bar with the four sections people go to
+// most, and More (apps/more.jsx) for the rest. Home is the start screen with
+// recent documents and today; Mail and Chat carry the unread counts;
+// Calendar is where the day is. Everything else (rail-extra) is in More.
 function Rail({ section }) {
   const u = user.value
   const link = (to, key, Icon, label, count) => (
@@ -77,30 +82,51 @@ function Rail({ section }) {
       {count > 0 && <span class="count">{count > 99 ? '99+' : count}</span>}
     </a>
   )
+  const extra = [
+    { key: 'search', icon: SearchIcon, label: 'Search', onSelect: openSearch },
+    { key: 'meet', to: '/meet', icon: Video, label: 'Meet' },
+    { key: 'docs', to: '/files', icon: FolderOpen, label: 'Files' },
+    { key: 'contacts', to: '/contacts', icon: Users, label: 'Contacts' },
+    isAdmin.value && { key: 'admin', to: '/admin', icon: Settings, label: 'Admin' },
+  ].filter(Boolean)
+  // The account page marks no section on the wide rail; on a phone it is in More.
+  const here = parts.value[0] === 'account' ? 'account' : section
+  const inMore = here === 'account' || extra.some((it) => it.key === section)
   return (
     <nav class="rail" aria-label="Open Suite">
       <a href="/" class="rail-logo" aria-label="Home"><Logo size={32} /></a>
-      <SearchButton on={section === 'search'} />
+      <span class="rail-extra"><SearchButton on={section === 'search'} /></span>
       {link('/', 'home', HomeIcon, 'Home')}
       {link('/mail', 'mail', MailIcon, 'Mail', unread.value.mail)}
       {link('/calendar', 'calendar', CalendarDays, 'Calendar')}
       {link(section !== 'chat' && lastChat.value ? '/chat/' + encodeURIComponent(lastChat.value) : '/chat', 'chat', MessageSquare, 'Chat', unread.value.chat)}
-      {link('/meet', 'meet', Video, 'Meet')}
-      {link('/files', 'docs', FolderOpen, 'Files')}
-      <span class="rail-wide">{link('/contacts', 'contacts', Users, 'Contacts')}</span>
+      <span class="rail-extra">
+        {link('/meet', 'meet', Video, 'Meet')}
+        {link('/files', 'docs', FolderOpen, 'Files')}
+        {link('/contacts', 'contacts', Users, 'Contacts')}
+      </span>
+      <button type="button" class={cx('rail-link rail-more', (moreOpen.value || inMore) && 'on')} aria-haspopup="dialog" aria-expanded={moreOpen.value} onClick={() => (moreOpen.value ? closeMore() : openMore())}>
+        <LayoutGrid size={20} strokeWidth={1.9} />
+        More
+        {extra.some((it) => it.count > 0) && <span class="rail-dot" aria-label="New in More" />}
+      </button>
+      {moreOpen.value && <MoreSheet items={extra} section={here} me={u} onSignOut={signOut} />}
       <div class="rail-spacer" />
-      {isAdmin.value && link('/admin', 'admin', Settings, 'Admin')}
-      <Menu
-        align="up"
-        trigger={<button class="rail-me" aria-label="Your account"><Avatar name={u.name} id={u.id} size={34} /></button>}
-        items={[
-          { heading: u.email },
-          { label: 'Your account', icon: User, onSelect: () => navigate('/account') },
-          { label: 'Contacts', icon: Users, onSelect: () => navigate('/contacts') },
-          { divider: true },
-          { label: 'Sign out', icon: LogOut, onSelect: signOut },
-        ]}
-      />
+      <span class="rail-extra">
+        {isAdmin.value && link('/admin', 'admin', Settings, 'Admin')}
+        <Menu
+          align="up"
+          fixed
+          trigger={<button class="rail-me" aria-label="Your account"><Avatar name={u.name} id={u.id} size={34} /></button>}
+          items={[
+            { heading: u.email },
+            { label: 'Your account', icon: User, onSelect: () => navigate('/account') },
+            { label: 'Contacts', icon: Users, onSelect: () => navigate('/contacts') },
+            { divider: true },
+            { label: 'Sign out', icon: LogOut, onSelect: signOut },
+          ]}
+        />
+      </span>
     </nav>
   )
 }

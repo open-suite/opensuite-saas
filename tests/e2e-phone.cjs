@@ -1,7 +1,7 @@
 // Phone-width layout check against a live Open Suite, in a 390 x 844 tab.
 // Nothing may be wider than the screen; Mail has Compose and a picker with
-// every folder (Sent included); the compose sheet covers the width; the
-// account menu is on screen; in a document and a spreadsheet the title fills
+// every folder (Sent included); the compose sheet covers the width; More
+// (with the account and Sign out) is on screen; in a document and a spreadsheet the title fills
 // its line, Share does not cover the menu bar and every menu opens on
 // screen; the calendar's title is
 // not cut off. Makes one document and
@@ -49,13 +49,15 @@ const W = 390
     await page.waitForSelector('.compose', { state: 'detached' })
     ok('Compose opens across the screen')
 
-    await page.click('.rail-me')
-    await page.waitForSelector('.rail .menu')
-    onScreen(await rect('.rail .menu'), 'the account menu')
-    await fits('account menu')
+    // The account, the other sections and Sign out are in More.
+    await page.click('.rail-more')
+    await page.waitForSelector('.more-sheet')
+    onScreen(await rect('.more-sheet'), 'the More sheet')
+    await fits('More sheet')
+    if (!(await page.$('.more-sheet a.more-me[href="/account"]')) || !(await page.$('.more-sheet .more-row:has-text("Sign out")'))) throw new Error('More has no account or Sign out')
     await page.keyboard.press('Escape')
-    await page.click('.rail-me')
-    ok('account menu is on screen')
+    await page.waitForSelector('.more-sheet', { state: 'detached' })
+    ok('More, with the account and Sign out, is on screen')
 
     const made = []
     for (const kind of ['New document', 'New spreadsheet']) {

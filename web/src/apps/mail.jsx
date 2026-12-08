@@ -666,14 +666,14 @@ export function Mail() {
               {writer && <IconButton icon={Reply} label="Reply (r)" onClick={() => startCompose(draftFor('reply', last, box))} />}
               {writer && <IconButton icon={ReplyAll} label="Reply all" onClick={() => startCompose(draftFor('all', last, box))} />}
               <IconButton icon={Forward} label="Forward" onClick={() => startCompose(draftFor('forward', last, box, said))} />
-              {writer && <span class="sep" style={{ width: 1, height: 20, background: 'var(--line)', margin: '0 6px' }} />}
+              {writer && <span class="read-sep" />}
               {writer && <IconButton icon={Archive} label="Archive (e)" onClick={() => fileAway('archive', 'Archive')} />}
               {writer && <IconButton icon={Trash2} label={folder?.role === 'trash' ? 'Delete for ever' : 'Delete (#)'} onClick={remove} />}
               {writer && <IconButton icon={Star} label={starred ? 'Unstar' : 'Star'} active={starred} onClick={() => box.setKeyword(said.map((e) => e.id), '$flagged', !starred)} />}
               {/* A group's read state is shared; only those who answer its mail change it back. */}
               {writer && <IconButton icon={MailIcon} label="Mark unread" onClick={() => { box.markUnread(said.map((e) => e.id)); read(null) }} />}
               <span class="grow" />
-              {writer && <Menu align="right" trigger={<Button class="btn-ghost" icon={Folder}>Move</Button>} items={box.mailboxes.value.filter((m) => m.id !== current).map((m) => ({
+              {writer && <Menu align="right" trigger={<Button class="btn-ghost read-move" icon={Folder} aria-label="Move"><span>Move</span></Button>} items={box.mailboxes.value.filter((m) => m.id !== current).map((m) => ({
                 label: label(m), icon: folderIcon[m.role] || Folder, onSelect: () => moveHere(m.id, `Moved to ${label(m)}.`),
               }))} />}
             </div>

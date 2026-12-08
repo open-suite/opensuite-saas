@@ -383,7 +383,9 @@ const call = (page, { method, url, body }) => page.evaluate(async ({ method, url
       await A.goto(BASE + '/')
       await A.waitForSelector('.quick')
       await shot(A, 'phone-home')
-      await A.click('.rail button[aria-label=Search]')
+      // On a phone Search is in More.
+      await A.click('.rail-more')
+      await A.click('.more-sheet .more-item:has-text("Search")')
       await A.waitForSelector('.search-panel .search-input:focus')
       await shot(A, 'phone-palette-empty')
       await ask(A, tag)
