@@ -5,12 +5,13 @@ import { ArrowLeft, Download, Mail as MailIcon, MapPin, MoreHorizontal, Pencil, 
 import './contacts.css'
 import { people, peopleById, org, user, toast } from '../lib/store.js'
 import { groups, roleName } from '../lib/groups.js'
-import { query, navigate } from '../lib/router.js'
+import { query, navigate, layer, openLayer, closeLayer, useBack } from '../lib/router.js'
 import { cx, download, pickFile } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu } from '../ui.jsx'
 import { cards, contactsReady, nameOf, emailsOf, phonesOf, companyOf, titleOf, toForm, fromForm, saveContact, deleteContact, importContacts, toVCard } from '../lib/contacts.js'
 
 const LIMIT = 400
+const CONTACT = 'contact' // the history layer of the contact on screen
 const blank = () => ({ given: '', surname: '', company: '', title: '', emails: [{ value: '', label: '' }], phones: [{ value: '', label: 'mobile' }], address: '', notes: '' })
 const writeTo = (email) => navigate('/mail?compose=1&to=' + encodeURIComponent(email))
 
@@ -156,8 +157,13 @@ export default function Contacts() {
   const list = cards.value
   const folks = people.value
   const [q, setQ] = useState('')
-  const [sel, setSel] = useState(null) // { kind: 'card' | 'person', id }
+  // The contact on screen is a layer (lib/router.js): on a phone, where it
+  // covers the list, Back returns to the list. Choosing another replaces it.
+  const sel = layer(CONTACT)?.sel || null // { kind: 'card' | 'person' | 'group', id }
+  const setSel = (next, opts) => (next ? openLayer(CONTACT, { sel: next }, opts) : closeLayer(CONTACT))
   const [editing, setEditing] = useState(null) // null | 'new' | card
+  // The form is an overlay: Back and Escape leave it without saving.
+  useBack(!!editing, () => setEditing(null))
   const [more, setMore] = useState(false)
   const s = q.trim().toLowerCase()
   const mine = useMemo(() => (s ? list.filter((c) => (nameOf(c) + ' ' + emailsOf(c).join(' ') + ' ' + companyOf(c) + ' ' + phonesOf(c).join(' ')).toLowerCase().includes(s)) : list), [list, s])
@@ -169,7 +175,7 @@ export default function Contacts() {
   useEffect(() => {
     const open = new URLSearchParams(query.value).get('open')
     if (!open) return
-    setSel({ kind: 'card', id: open })
+    setSel({ kind: 'card', id: open }, { push: false })
     setEditing(null)
     navigate('/contacts', { replace: true })
   }, [query.value])
@@ -233,7 +239,7 @@ export default function Contacts() {
             if (!saved) return
             setSel({ kind: 'card', id: saved.id })
             // A new contact gets its lasting id once the server has it.
-            done?.then((id) => id && setSel((cur) => (cur?.id === saved.id ? { kind: 'card', id } : cur)))
+            done?.then((id) => id && layer(CONTACT)?.sel?.id === saved.id && setSel({ kind: 'card', id }))
           }} />
         ) : current && sel.kind === 'group' ? (
           <GroupDetail group={current} onBack={() => setSel(null)} />

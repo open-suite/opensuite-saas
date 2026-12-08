@@ -10,6 +10,7 @@ import { get, post, patch } from '../lib/api.js'
 import { fetchVersion } from '../lib/sync.js'
 import { cx, clock, dayLabel } from '../lib/util.js'
 import { Button, IconButton, Menu, Modal } from '../ui.jsx'
+import { useBack } from '../lib/router.js'
 
 // The list last seen for each document, shown at once when the panel opens
 // again while the server is asked for news.
@@ -34,6 +35,8 @@ export default function Versions({ doc, viewing, onView, onRestore, onClose }) {
   const [list, setList] = useState(() => lists.get(doc.id) || null)
   const [opening, setOpening] = useState(null) // the version clicked, while it arrives
   const [naming, setNaming] = useState(null) // { id | null, name }
+  // A side panel: Back and Escape close it, back to the document as it is.
+  useBack(true, onClose)
   const base = `/api/docs/${doc.id}/versions`
   const load = () => get(base).then((l) => {
     lists.set(doc.id, l)

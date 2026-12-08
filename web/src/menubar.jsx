@@ -43,6 +43,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Check, ChevronRight, Search } from 'lucide-preact'
 import { cx } from './lib/util.js'
 import { keepFocus } from './ui.jsx'
+import { useBack } from './lib/router.js'
 
 const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 
@@ -210,6 +211,8 @@ export function MenuBar({ menus: given, class: cls }) {
     close()
     it.onSelect?.()
   }
+  // Back closes an open menu (Escape is handled below, a level at a time).
+  useBack(open >= 0, close)
   const showSearch = () => {
     back.current = document.activeElement
     setOpen(menus.length - 1)

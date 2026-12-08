@@ -52,6 +52,48 @@ however useful it is; find a way that keeps the speed or leave it out.
   was in memory, and is folded to one entry at idle (it writes the whole
   document again on every open).
 
+## Back and Escape (added 2026-12-08)
+
+One model on every screen, in `web/src/lib/router.js`. The phone's Back is
+the browser's Back; Escape is the same thing on the desktop. Each press goes
+one step back to where the person came from, never two, never nowhere, and
+leaves the site only when the app has nothing behind.
+
+- A page is an address; `navigate()` pushes it. Every entry carries `n`,
+  `pg` (its page's n), `d` (app entries behind it; 0 means Back leaves) and
+  `from` (the address behind). `back(fallback)` is a screen's own Back
+  button (history.back when `d > 0`, else the fallback in place);
+  `backLabel(fallback)` names it ("Back to Mail"); `up(to)` goes to a
+  parent (a chat's list) without leaving a step that returns.
+- A layer is a step inside a page with no address (a mail conversation, a
+  contact): `openLayer(name, data)` / `closeLayer(name)`, read with
+  `layer(name)`. Its data is in the history entry, so Back from a file opened
+  in a mail shows the same mail. `{push: false}` for a `?open=` link.
+- An overlay (dialog, menu, popover, viewer, compose, panel, the search
+  palette, any slide-out) is a step while open: `useBack(open, close)` in a
+  component, or `const release = pushBack(close)` outside one (call
+  `release()` when it closes by itself). Back and Escape call `close`; a
+  navigation closes them all; their entries never stay behind. `Modal`,
+  `Menu` and `Popover` in `ui.jsx` register themselves. Never add a
+  window-level Escape listener for an overlay.
+- Escape: the router's keydown listener runs first. It closes the top
+  overlay at once; otherwise, after every listener had the key (a
+  MessageChannel task, not a timer), it closes the open layer or leaves a
+  document (`/d/`, `/s/`, `/p/`, `/files/file/`) by `back('/files')`. A
+  screen that uses Escape first (a selected slide box, a cell being typed)
+  calls `preventDefault`; Escape typed in a field is the field's.
+  ProseMirror prevents every Escape, so the docs editor hands an unused one
+  back with `escapeUnused(e)`.
+- Coming back is drawn from memory in the same frame: no refetch. The app's
+  own Back (Escape, a Back arrow) shows the entry behind at once from the
+  entries it wrote (`prev`), without waiting the ~50 ms the browser takes to
+  traverse; the popstate then only confirms it. Scroll
+  positions are kept with `useKeepScroll(ref, name, {page, deps})` (by entry,
+  or by page for a list under a layer); which messages of a thread were
+  expanded is kept per thread in `mail.jsx`.
+- `tests/e2e-back.cjs` walks every flow at phone (412×915) and desktop size
+  with Back and Escape; run it after any change to navigation or overlays.
+
 ## Sync model
 
 `server/docs.go` is format-agnostic: snapshot + ordered log of opaque updates,

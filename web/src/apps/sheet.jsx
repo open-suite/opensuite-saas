@@ -6,7 +6,7 @@ import {
 } from 'lucide-preact'
 import './sheet.css'
 import { user, docs, upsertDoc, toast, confirmed } from '../lib/store.js'
-import { navigate } from '../lib/router.js'
+import { navigate, back, backLabel } from '../lib/router.js'
 import { post, refreshBoot } from '../lib/api.js'
 import { renameDoc, trashDoc } from '../lib/docs.js'
 import { toCsv } from '../lib/csv.js'
@@ -339,7 +339,7 @@ export default function SheetView({ id }) {
   const gridKeys = (e) => {
     if (e.target !== wrap.current || !live) return
     if (chart && (e.key === 'Delete' || e.key === 'Backspace') && live.canEdit) { e.preventDefault(); return dropChart() }
-    if (chart && e.key === 'Escape') return setChartSel(null)
+    if (chart && e.key === 'Escape') { e.preventDefault(); return setChartSel(null) }
     const mod = e.metaKey || e.ctrlKey
     if (mod && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); return setDialog('find') }
     if (mod && !e.shiftKey && e.key.toLowerCase() === 'h') { e.preventDefault(); return setDialog('replace') }
@@ -377,7 +377,7 @@ export default function SheetView({ id }) {
   return (
     <div class="sheet-view">
       <div class="doc-bar with-menus">
-        <IconButton icon={ArrowLeft} label="Back to Files" onClick={() => navigate('/docs')} />
+        <IconButton icon={ArrowLeft} label={backLabel('Files')} onClick={() => back('/files')} />
         <div class="doc-head">
           <div class="doc-head-top">
             <input class="doc-title" aria-label="Title" placeholder="Untitled" value={doc.title} disabled={!canEdit} ref={titleInput}

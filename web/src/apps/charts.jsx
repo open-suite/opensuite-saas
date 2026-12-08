@@ -7,6 +7,7 @@ import './side-panel.css'
 import './charts.css'
 import { cx } from '../lib/util.js'
 import { Button, IconButton, Field } from '../ui.jsx'
+import { useBack } from '../lib/router.js'
 import { HW, HH } from './sheet-core.js'
 import { Chart, chartTypes } from './chart-draw.jsx'
 import { readCharts, addChart, updateChart, removeChart, chartData, guessChart, parseRange, rangeText } from './sheet-charts.js'
@@ -178,6 +179,7 @@ const Check = ({ label, checked, onChange }) => (
 )
 
 export function ChartPanel({ s, chart, onClose, onDelete }) {
+  useBack(true, onClose)
   const [bad, setBad] = useState(false)
   const set = (patch) => updateChart(s, chart.id, patch)
   const setRange = (text) => {

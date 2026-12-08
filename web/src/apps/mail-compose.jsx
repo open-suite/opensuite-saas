@@ -9,6 +9,7 @@ import { own, boxFor, myGroups, attachmentURL } from '../lib/mail.js'
 import { cx, bytes } from '../lib/util.js'
 import { Avatar, Button, IconButton } from '../ui.jsx'
 import { suggest } from '../lib/contacts.js'
+import { useBack } from '../lib/router.js'
 
 // parseAddrs reads an address field. A name with no address is the one
 // person in the address book it matches.
@@ -181,6 +182,8 @@ export function Compose({ init, onClose, onFail }) {
     draft.current.over = true
     onClose()
   }
+  // Back and Escape close the window, keeping the message in Drafts.
+  useBack(true, close)
   const discard = () => {
     const d = draft.current
     clearTimeout(d.timer)
