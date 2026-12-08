@@ -29,11 +29,3 @@
 .inv .rsvp-btn:hover { background: var(--sunken); }
 .inv .rsvp-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .inv .btn { height: 30px; }
-
-/* The rail holds more sections now: on a phone each takes an equal share,
-   and the ones marked rail-wide move into the account menu. */
-.rail-wide { display: contents; }
-@media (max-width: 640px) {
-  .rail .rail-link { width: auto; flex: 1 1 0; min-width: 0; font-size: 10px; }
-  .rail-wide { display: none; }
-}

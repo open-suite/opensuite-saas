@@ -12,6 +12,7 @@ import {
   saveEvent, changeOccurrence, deleteOccurrence, rsvp, askGuests, repeatText, occurrences, busyTimes, joinMeeting, notesOf,
 } from '../lib/calendar.js'
 import { suggest } from '../lib/contacts.js'
+import { useBack } from '../lib/router.js'
 import { DAY, MIN, localZone, parseWall, formatWall, instantOf, parseDuration, formatDuration, span, hhmm, zoneLabel, zones, startOfDay } from '../lib/time.js'
 import { DAYS } from '../lib/rrule.js'
 
@@ -37,16 +38,14 @@ function Floating({ x, y, class: cls, onClose, children, ...rest }) {
     el.style.top = Math.max(8, Math.min(y - 24, innerHeight - r.height - 8)) + 'px'
     el.style.visibility = 'visible'
   })
+  useBack(true, onClose)
   useEffect(() => {
     const off = (e) => !ref.current?.contains(e.target) && !e.target.closest('.modal-back') && onClose()
-    const key = (e) => e.key === 'Escape' && onClose()
     // Opened by a pointer event that is still in flight: listen from the next one.
     const t = setTimeout(() => addEventListener('pointerdown', off, true), 0)
-    addEventListener('keydown', key)
     return () => {
       clearTimeout(t)
       removeEventListener('pointerdown', off, true)
-      removeEventListener('keydown', key)
     }
   }, [onClose])
   return <div ref={ref} class={cx('cal-float', cls)} style={{ visibility: 'hidden' }} {...rest}>{children}</div>

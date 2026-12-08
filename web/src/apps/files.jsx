@@ -10,7 +10,7 @@ import {
 } from 'lucide-preact'
 import './files.css'
 import { user, peopleById, toast } from '../lib/store.js'
-import { parts, navigate } from '../lib/router.js'
+import { parts, navigate, back as goBack, useBack, useKeepScroll } from '../lib/router.js'
 import { docKinds, openNew, convert } from '../lib/docs.js'
 import {
   nodes, filesLoaded, storage, uploads, items, folders, itemByKey, listing, trail, itemHref, contentUrl, publicUrl, fileLink, fileType, opensAs,
@@ -227,6 +227,7 @@ export function Drive() {
   const uploadInput = useRef()
   const folderInput = useRef()
   const listEl = useRef()
+  const mainEl = useRef()
 
   const where = view + ':' + folderId
   useEffect(() => {
@@ -251,6 +252,8 @@ export function Drive() {
     return list
   }, [items.value, where, needle, prefs.sort, prefs.dir, !!folder, busy])
   const chosen = rows.filter((i) => sel.has(i.key))
+  // Back from a document opened here returns to the same place in the list.
+  useKeepScroll(mainEl, 'drive:' + where, { deps: [where, rows.length > 0] })
   useEffect(() => warmList(rows), [rows])
 
   // A long folder is drawn a screenful at a time; more rows are added as the
@@ -343,7 +346,7 @@ export function Drive() {
 
   // --- keyboard ---
   const onKey = (e) => {
-    if (e.target.closest('input, textarea, select, .menu')) return
+    if (e.target.closest('input, textarea, select, .menu, .modal')) return
     const focused = itemByKey.value[e.target.closest?.('[data-key]')?.dataset.key]
     const acting = chosen.length ? chosen : focused ? [focused] : []
     const els = [...(listEl.current?.querySelectorAll('[data-key]') || [])]
@@ -362,7 +365,7 @@ export function Drive() {
     else if (e.key === 'ArrowLeft' && prefs.layout === 'grid') step(-1)
     else if (e.key === ' ' && focused) { e.preventDefault(); toggle(focused.key) }
     else if ((e.metaKey || e.ctrlKey) && e.key === 'a') { e.preventDefault(); setSel(new Set(rows.map((i) => i.key))) }
-    else if (e.key === 'Escape') setSel(new Set())
+    else if (e.key === 'Escape' && sel.size && !fileId) { e.preventDefault(); setSel(new Set()) }
     else if ((e.key === 'Delete' || (e.key === 'Backspace' && (e.metaKey || e.ctrlKey))) && acting.length && view !== 'trash') { e.preventDefault(); trash(acting) }
     else if (e.key === 'F2' && focused && focused.role !== 'view' && !focused.trashed) { e.preventDefault(); setDialog({ type: 'rename', item: focused }) }
   }
@@ -501,7 +504,7 @@ export function Drive() {
         </div>
       </aside>
 
-      <section class="drive-main page">
+      <section class="drive-main page" ref={mainEl}>
         <div class="page-inner">
           <div class="page-head">
             <h1 class="crumbs">
@@ -921,16 +924,17 @@ function Preview({ item, siblings, onShare, onOpenAs }) {
   const as = !item.trashed && opensAs(item)
   // What "Open as …" needs is fetched (and converted) while the preview shows.
   useEffect(() => { if (as) prepare(item, contentUrl(item)).catch(() => {}) }, [item.id, as])
+  // Escape is Back (lib/router.js); the arrows step through the folder in
+  // place, so Back from any of them returns to the folder.
   useEffect(() => {
     const key = (e) => {
       if (e.target.closest?.('input, textarea, select, .modal')) return
-      if (e.key === 'Escape') navigate(back)
-      else if (e.key === 'ArrowLeft' && prev) navigate(itemHref(prev), { replace: true })
+      if (e.key === 'ArrowLeft' && prev) navigate(itemHref(prev), { replace: true })
       else if (e.key === 'ArrowRight' && next) navigate(itemHref(next), { replace: true })
     }
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
-  }, [item.id, prev?.id, next?.id, back])
+  }, [item.id, prev?.id, next?.id])
   useEffect(() => {
     if (prev) warmFile(prev)
     if (next) warmFile(next)
@@ -939,7 +943,7 @@ function Preview({ item, siblings, onShare, onOpenAs }) {
   return (
     <div class="preview" role="dialog" aria-label={item.name}>
       <header class="preview-bar">
-        <a class="icon-btn" href={back} aria-label="Close preview" title="Close (Esc)"><X size={18} /></a>
+        <IconButton icon={X} label="Close (Esc)" onClick={() => goBack(back)} />
         <ItemIcon item={item} />
         <div class="grow" style={{ minWidth: 0 }}>
           <div class="ellipsis name">{item.name}</div>
@@ -978,13 +982,14 @@ export function AttachmentPreview() {
     if (now && i >= 0 && i < now.list.length) pdfOpen.value = { ...now, at: i }
   }
   const open = !!p
+  // Back and Escape close it, back to the message it was opened from.
+  useBack(open, closePdf)
   useEffect(() => {
     if (!open) return
     root.current?.focus()
     const key = (e) => {
       if (e.target.closest?.('input, textarea, select, .modal')) return
-      if (e.key === 'Escape') closePdf()
-      else if (e.key === 'ArrowLeft') step(-1)
+      if (e.key === 'ArrowLeft') step(-1)
       else if (e.key === 'ArrowRight') step(1)
       else return
       e.preventDefault()

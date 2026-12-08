@@ -5,6 +5,9 @@
 #
 # Builds the web app, the content engine and a static Linux binary, ships them with the install
 # files and runs install.sh on the server. Safe to run for every release.
+# Open pages are offered the new build as soon as they notice it (minutes at
+# most); with OS_UPDATE_REQUIRED=1 in this shell the build is marked required:
+# pages show a stronger prompt and switch by themselves while hidden.
 set -euo pipefail
 
 HOST=${1:?usage: deploy.sh <ssh-host> <domain> <acme-email> [mail-domain]}

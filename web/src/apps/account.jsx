@@ -70,7 +70,7 @@ function Picture({ u }) {
     }
   }
   return (
-    <div class="row" style={{ gap: 14 }}>
+    <div class="row" style={{ gap: 14, flexWrap: 'wrap' }}>
       <Avatar name={u.name} id={u.id} size={64} />
       <label class="btn btn-default" style={{ cursor: 'pointer' }}>
         {me?.photo ? 'Change picture' : 'Add a picture'}

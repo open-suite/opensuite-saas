@@ -6,6 +6,7 @@ import { Button, IconButton, Modal, Field } from '../ui.jsx'
 import { keys } from '../menubar.jsx'
 import { cx } from '../lib/util.js'
 import { toast } from '../lib/store.js'
+import { useBack } from '../lib/router.js'
 import { papers, pageDefaults, readPage, setPage } from './doc-page.js'
 import { findKey, counts } from './doc-find.js'
 import { imageSizes, shortcutList } from './doc-menus.jsx'
@@ -144,11 +145,10 @@ export function FindBar({ editor, replace: withReplace, canReplace, onClose, tic
     onClose()
     editor.view.focus()
   }
+  // Back and Escape close it (lib/router.js), wherever the focus is.
+  useBack(true, close)
   const key = (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      close()
-    } else if (e.key === 'Enter') {
+    if (e.key === 'Enter') {
       e.preventDefault()
       editor.commands.findNext(e.shiftKey ? -1 : 1)
     }

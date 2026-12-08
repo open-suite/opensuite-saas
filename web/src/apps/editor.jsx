@@ -19,7 +19,7 @@ import {
 } from 'lucide-preact'
 import './editor.css'
 import { user, docs, upsertDoc, toast, confirmed } from '../lib/store.js'
-import { navigate } from '../lib/router.js'
+import { navigate, back, backLabel, escapeUnused } from '../lib/router.js'
 import { api, post, refreshBoot } from '../lib/api.js'
 import { DocSocket, fetchState } from '../lib/sync.js'
 import { findDoc, renameDoc, trashDoc, convert, whenCreated, isFresh } from '../lib/docs.js'
@@ -882,6 +882,9 @@ export default function EditorView({ id }) {
   }
 
   const keys = (e) => {
+    // Escape means nothing in the page itself: it leaves the document
+    // (lib/router.js), though ProseMirror has marked it used.
+    if (e.key === 'Escape' && editor?.view.dom.contains(e.target)) escapeUnused(e)
     const mod = e.metaKey || e.ctrlKey
     if (!mod || !editor) return
     const take = (fn) => {
@@ -909,7 +912,7 @@ export default function EditorView({ id }) {
     <div class="doc-view" style={{ position: 'relative' }} onKeyDown={keys}>
       <style>{pageCSS}</style>
       <div class="doc-bar with-menus">
-        <IconButton icon={ArrowLeft} label="Back to Files" onClick={() => navigate('/docs')} />
+        <IconButton icon={ArrowLeft} label={backLabel('Files')} onClick={() => back('/files')} />
         <div class="doc-head">
           <div class="doc-head-top">
             <input class="doc-title" aria-label="Title" placeholder="Untitled" value={title} disabled={!canEdit} ref={titleInput}

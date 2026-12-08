@@ -7,6 +7,7 @@ import { cx } from '../lib/util.js'
 import { IconButton, Button } from '../ui.jsx'
 import { W, H } from './slides-model.js'
 import { SlideView } from './slides-render.jsx'
+import { useBack } from '../lib/router.js'
 
 export const showChannel = (id) => ('BroadcastChannel' in window ? new BroadcastChannel('os-deck-show-' + id) : null)
 
@@ -61,6 +62,8 @@ export function Show({ deck, start, onExit }) {
     if (j >= 0) show(s.order[j])
   }
 
+  // The phone's Back ends the show (Escape does, below, before the deck sees it).
+  useBack(true, onExit)
   useEffect(() => {
     const c = (chan.current = showChannel(deck.id))
     if (c) {

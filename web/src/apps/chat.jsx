@@ -4,7 +4,7 @@ import { pickFromFiles, fetchFile } from '../lib/files.js'
 import './chat.css'
 import { signal } from '@preact/signals'
 import { boot, people, peopleByMx, user, toast, meetings } from '../lib/store.js'
-import { parts, navigate } from '../lib/router.js'
+import { parts, navigate, up } from '../lib/router.js'
 import {
   rooms, chatReady, roomTitle, directPeer, nameOf, sendText, sendFile, markRead, sendTyping, loadOlder,
   createRoom, inviteTo, leaveRoom, mediaUrl, shown, isDraft, directRoom, draftRoom,
@@ -262,7 +262,8 @@ export function Chat() {
   const leave = async () => {
     const id = room.id
     setDialog(null)
-    navigate('/chat')
+    // In place of the conversation, so Back does not return to it.
+    navigate('/chat', { replace: true })
     try {
       await leaveRoom(id)
     } catch {
@@ -311,7 +312,7 @@ export function Chat() {
         ) : (
           <>
             <div class="chat-head">
-              <IconButton icon={ArrowLeft} label="Back" class="only-narrow" onClick={() => navigate('/chat')} />
+              <IconButton icon={ArrowLeft} label="Back" class="only-narrow" onClick={() => up('/chat')} />
               <Avatar name={roomTitle(room)} id={directPeer(room) ? peopleByMx.value[directPeer(room)]?.id || room.id : room.id} size={30} />
               <div class="grow" style={{ minWidth: 0 }}>
                 <h2 class="ellipsis">{roomTitle(room)}</h2>

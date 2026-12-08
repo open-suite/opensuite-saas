@@ -9,7 +9,7 @@ import './search.css'
 import { providers, Session, parse, pieces } from '../lib/search.js'
 import { docs, user } from '../lib/store.js'
 import { docPath } from '../lib/docs.js'
-import { navigate, path, query } from '../lib/router.js'
+import { navigate, path, query, useBack } from '../lib/router.js'
 import { cx, when, debounce } from '../lib/util.js'
 import { Avatar, Empty } from '../ui.jsx'
 
@@ -220,6 +220,8 @@ function Palette() {
     input.current.focus()
     return () => palette.set('')
   }, [])
+  // Back closes it (its field takes Escape itself, below).
+  useBack(true, () => closeSearch(true))
 
   const searching = v.q.terms.length > 0
   const groups = searching ? v.groups : idleGroups(setText)

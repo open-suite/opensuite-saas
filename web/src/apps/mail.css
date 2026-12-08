@@ -30,6 +30,7 @@
 
 .mail-read { min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .read-bar { display: flex; align-items: center; gap: 2px; height: 48px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--bg); flex: none; }
+.read-sep { width: 1px; height: 20px; margin: 0 6px; background: var(--line); flex: none; }
 .read-scroll { flex: 1; overflow: auto; padding: 22px 28px 40px; }
 .read-scroll h1 { font-size: 20px; margin-bottom: 16px; }
 .msg { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); margin-bottom: 12px; overflow: hidden; }
@@ -99,6 +100,14 @@
   .mail-narrow { display: flex; }
   /* Compose covers the width of the screen, bottom bar included. */
   .compose { left: 0; right: 0; width: auto; max-width: none; }
+  .compose > footer { gap: 2px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
+  .compose > footer > .btn-primary { margin-right: 6px; }
   .mail.reading .mail-list { display: none; }
   .mail:not(.reading) .mail-read { display: none; }
+  /* Every action stays in the bar on a 320 px phone: Move as its icon, no
+     separator, less padding. */
+  .read-bar { padding: 0 4px; }
+  .read-sep { display: none; }
+  .read-move { padding: 0 8px; }
+  .read-move span { display: none; }
 }

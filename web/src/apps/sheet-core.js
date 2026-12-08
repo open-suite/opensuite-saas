@@ -10,6 +10,7 @@ import init, { Model } from '@ironcalc/wasm-xlsx'
 import wasmUrl from '@ironcalc/wasm-xlsx/wasm_bg.wasm?url'
 import { DocSocket, fetchState } from '../lib/sync.js'
 import { whenCreated } from '../lib/docs.js'
+import { beforeUpdate } from '../lib/update.js'
 import { kvGet, kvSet, kvDel } from '../lib/idb.js'
 import { csvSnapshot } from '../lib/csv.js'
 import { colorFor, debounce, idle } from '../lib/util.js'
@@ -415,6 +416,9 @@ export class Sheet {
     // and the device copy written while the page can still do it.
     this.onHide = () => this.flush()
     addEventListener('pagehide', this.onHide)
+    // So is switching to a new build of the app (its socket then waits for
+    // the server to confirm what this sent).
+    this.unhold = beforeUpdate(() => this.flush())
   }
 
   // flush applies whatever is half-typed (a cell, a chart title) and writes
@@ -431,6 +435,7 @@ export class Sheet {
     this.closed = true
     if (!this.frozen) onScreen.delete(this.id)
     removeEventListener('pagehide', this.onHide)
+    this.unhold?.()
     this.sock?.close()
     this.ro?.disconnect()
     cancelAnimationFrame(this.frame)

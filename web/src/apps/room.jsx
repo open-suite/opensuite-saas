@@ -7,7 +7,7 @@ import './meet.css'
 import * as backdrop from '../lib/backdrop.js'
 import { BackdropTiles } from './backdrop.jsx'
 import { user, toast, meetings, org } from '../lib/store.js'
-import { navigate, previous } from '../lib/router.js'
+import { navigate, back, backLabel, useBack } from '../lib/router.js'
 import { get, post } from '../lib/api.js'
 import { meetLink, whenMeetSaved } from '../lib/docs.js'
 import { cx, copyText } from '../lib/util.js'
@@ -35,9 +35,6 @@ function gridStyle(n) {
   return { gridTemplateColumns: `repeat(${cols}, minmax(0, ${n === 1 ? '1100px' : '1fr'}))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }
 }
 
-// Where "Back" goes after leaving: the screen the person came from.
-const backLabel = (to) => (to.startsWith('/chat') ? 'Back to chat' : to === '/meet' ? 'Back to Meet' : to === '/' ? 'Back to Home' : 'Back')
-
 export default function RoomView({ code }) {
   const me = user.value
   // The person who made the room already knows it: no lookup, no waiting.
@@ -48,7 +45,6 @@ export default function RoomView({ code }) {
   const [missing, setMissing] = useState(false)
   const [phase, setPhase] = useState('lobby') // lobby | joined | left
   const [connected, setConnected] = useState(false) // in the room with our tracks published
-  const [back] = useState(() => (previous && !previous.startsWith('/meet/') ? previous : '/meet'))
   const [name, setName] = useState(me?.name || localStorage.getItem('os:guest-name') || '')
   const [mic, setMic] = useState(true)
   const [cam, setCam] = useState(true)
@@ -57,14 +53,12 @@ export default function RoomView({ code }) {
   const [note, setNote] = useState('')
   const [fx, setFx] = useState(false) // the background chooser is open
   const fxPanel = useRef()
+  useBack(fx, () => setFx(false))
   useEffect(() => {
     if (!fx) return
-    const away = (e) => {
-      if (e.type === 'keydown' ? e.key === 'Escape' : !fxPanel.current?.contains(e.target) && !e.target.closest('[aria-label="Background"]')) setFx(false)
-    }
+    const away = (e) => !fxPanel.current?.contains(e.target) && !e.target.closest('[aria-label="Background"]') && setFx(false)
     addEventListener('pointerdown', away)
-    addEventListener('keydown', away)
-    return () => { removeEventListener('pointerdown', away); removeEventListener('keydown', away) }
+    return () => removeEventListener('pointerdown', away)
   }, [fx])
   const room = useRef(null)
   // Remote audio plays from elements kept outside the rendered tree, so it
@@ -247,7 +241,7 @@ export default function RoomView({ code }) {
         <Logo size={36} /><h1>You left the meeting</h1>
         <div class="row">
           <Button kind="primary" onClick={rejoin}>Rejoin</Button>
-          {me && <Button onClick={() => navigate(back)}>{backLabel(back)}</Button>}
+          {me && <Button onClick={() => back('/meet')}>{backLabel('Meet')}</Button>}
         </div>
       </div></div></div>
     )

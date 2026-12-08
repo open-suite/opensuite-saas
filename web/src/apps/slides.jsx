@@ -13,7 +13,7 @@ import {
 } from 'lucide-preact'
 import './slides.css'
 import { user, docs, upsertDoc, toast, confirmed } from '../lib/store.js'
-import { navigate } from '../lib/router.js'
+import { navigate, back, backLabel, useBack } from '../lib/router.js'
 import { refreshBoot } from '../lib/api.js'
 import { renameDoc, trashDoc } from '../lib/docs.js'
 import { cx, debounce, download, pickFile, idle } from '../lib/util.js'
@@ -47,15 +47,11 @@ function ContextMenu({ at, items, onClose }) {
     const r = ref.current.getBoundingClientRect()
     setPos({ left: Math.max(8, Math.min(at.x, innerWidth - r.width - 8)), top: Math.max(8, Math.min(at.y, innerHeight - r.height - 8)) })
   }, [at.x, at.y])
+  useBack(true, onClose)
   useEffect(() => {
     const off = (e) => !ref.current?.contains(e.target) && onClose()
-    const key = (e) => e.key === 'Escape' && onClose()
     addEventListener('pointerdown', off, true)
-    addEventListener('keydown', key)
-    return () => {
-      removeEventListener('pointerdown', off, true)
-      removeEventListener('keydown', key)
-    }
+    return () => removeEventListener('pointerdown', off, true)
   }, [])
   return (
     <div class="menu sl-context" role="menu" ref={ref} style={pos} onContextMenu={(e) => e.preventDefault()}>
@@ -72,16 +68,12 @@ function ContextMenu({ at, items, onClose }) {
 function Panel({ icon: Icon, label, text, swatch, children }) {
   const [open, setOpen] = useState(false)
   const ref = useRef()
+  useBack(open, () => setOpen(false))
   useEffect(() => {
     if (!open) return
     const off = (e) => !ref.current?.contains(e.target) && setOpen(false)
-    const key = (e) => e.key === 'Escape' && setOpen(false)
     addEventListener('pointerdown', off, true)
-    addEventListener('keydown', key)
-    return () => {
-      removeEventListener('pointerdown', off, true)
-      removeEventListener('keydown', key)
-    }
+    return () => removeEventListener('pointerdown', off, true)
   }, [open])
   return (
     <span class="menu-wrap" ref={ref}>
@@ -698,8 +690,13 @@ function onKey(e, deck, ui) {
     return
   }
   const any = deck.sel.size > 0
-  // Escape steps out one level: out of the text first, then out of the selection.
-  if (k === 'Escape') return deck.editing ? deck.stopEdit(true) : deck.select([])
+  // Escape steps out one level: out of the text first, then out of the
+  // selection, then (lib/router.js) out of the presentation.
+  if (k === 'Escape') {
+    if (deck.editing) return done(), deck.stopEdit(true)
+    if (any) return done(), deck.select([])
+    return
+  }
   if (!any && (k === 'ArrowDown' || k === 'ArrowRight')) return done(), deck.step(1)
   if (!any && (k === 'ArrowUp' || k === 'ArrowLeft')) return done(), deck.step(-1)
   if (!can) return
@@ -924,7 +921,7 @@ export default function SlidesView({ id }) {
   return (
     <div class={cx('doc-view sl-view', !canEdit && 'readonly')}>
       <div class="doc-bar with-menus">
-        <IconButton icon={ArrowLeft} label="Back to Files" onClick={() => navigate('/docs')} />
+        <IconButton icon={ArrowLeft} label={backLabel('Files')} onClick={() => back('/files')} />
         <div class="doc-head">
           <div class="doc-head-top">
             <input class="doc-title" aria-label="Title" placeholder="Untitled" value={title} disabled={doc.role === 'view'} ref={titleInput}

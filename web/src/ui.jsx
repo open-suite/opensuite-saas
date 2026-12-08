@@ -2,6 +2,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { X } from 'lucide-preact'
 import { toasts, photoFor } from './lib/store.js'
+import { useBack } from './lib/router.js'
+import { update, applyUpdate } from './lib/update.js'
 import { cx, initials, colorFor } from './lib/util.js'
 
 // A person's picture if they have one (id may be their member id, address
@@ -35,7 +37,7 @@ export function IconButton({ icon: Icon, label, active, size = 18, class: cls, .
 }
 
 // Menu: a button that opens a list of actions. Closes on outside click,
-// Escape, or after a choice. `fixed` is for a trigger inside a scrolling
+// Back or Escape, or after a choice. `fixed` is for a trigger inside a scrolling
 // strip (the sheet tabs): a scrolling box clips everything absolutely
 // positioned inside it, so the list is placed on the window instead.
 export function Menu({ trigger, items, align = 'left', fixed, class: cls }) {
@@ -49,16 +51,12 @@ export function Menu({ trigger, items, align = 'left', fixed, class: cls }) {
     el.style.left = `${Math.max(8, Math.min(at.left, innerWidth - 8 - el.offsetWidth))}px`
     el.style.top = `${align === 'up' ? Math.max(8, at.top - 4 - el.offsetHeight) : at.bottom + 4}px`
   }, [open])
+  useBack(open, () => setOpen(false))
   useEffect(() => {
     if (!open) return
     const off = (e) => !ref.current?.contains(e.target) && setOpen(false)
-    const key = (e) => e.key === 'Escape' && setOpen(false)
     addEventListener('pointerdown', off, true)
-    addEventListener('keydown', key)
-    return () => {
-      removeEventListener('pointerdown', off, true)
-      removeEventListener('keydown', key)
-    }
+    return () => removeEventListener('pointerdown', off, true)
   }, [open])
   return (
     <span class={cx('menu-wrap', cls)} ref={ref}>
@@ -103,6 +101,7 @@ export const keepFocus = (e) => e.target.closest('select, input') || e.preventDe
 export function Popover({ icon, label, children }) {
   const [open, setOpen] = useState(false)
   const ref = useRef()
+  useBack(open, () => setOpen(false))
   useEffect(() => {
     if (!open) return
     const off = (e) => !ref.current?.contains(e.target) && setOpen(false)
@@ -130,13 +129,8 @@ export const inkColors = ['#102033', '#617385', '#c8321f', '#c2410c', '#a16207',
 export const markColors = ['#fff3a3', '#ffd6a5', '#ffc9c9', '#d3f9d8', '#c5f6fa', '#d0ebff', '#e5dbff', '#fcc2d7', '#e9ecef', '#b2f2bb', '#a5d8ff', '#ffec99']
 
 export function Modal({ title, onClose, children, footer, width = 460 }) {
-  // Listening from the first paint: Escape pressed the moment the dialog
-  // shows closes it (an effect can run a frame or more later).
-  useLayoutEffect(() => {
-    const key = (e) => e.key === 'Escape' && onClose?.()
-    addEventListener('keydown', key)
-    return () => removeEventListener('keydown', key)
-  }, [onClose])
+  // Back and Escape close it (lib/router.js), from its first paint.
+  useBack(true, onClose)
   return (
     <div class="modal-back" onPointerDown={(e) => e.target === e.currentTarget && onClose?.()}>
       <div class="modal" style={{ width }} role="dialog" aria-modal="true" aria-label={title}>
@@ -172,9 +166,24 @@ export function Empty({ icon: Icon, title, text, children }) {
   )
 }
 
+// A newer build of the app is on the device (lib/update.js): offered until
+// taken, never applied under the person.
+function UpdateToast({ u }) {
+  const text = u.stuck ? 'Some changes are not saved yet. Update once you are back online.'
+    : u.required ? 'An important update is ready.' : 'A new version of Open Suite is ready.'
+  return (
+    <div class={cx('toast', 'toast-act', 'toast-update', u.required && 'toast-required')} role="status">
+      {text}
+      <button onClick={applyUpdate} disabled={u.saving}>{u.saving ? 'Saving…' : 'Update'}</button>
+    </div>
+  )
+}
+
 export function Toasts() {
+  const u = update.value
   return (
     <div class="toasts" aria-live="polite">
+      {u && <UpdateToast u={u} />}
       {toasts.value.map((t) => (
         <div key={t.id} class={cx('toast', 'toast-' + t.kind, t.action && 'toast-act')}>
           {t.text}

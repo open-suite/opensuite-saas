@@ -232,6 +232,8 @@ body:has(.modal-back) .toasts { top: 12px; bottom: auto; }
 .toast-error { background: var(--danger); color: #fff; }
 .toast-act { pointer-events: auto; display: flex; align-items: center; gap: 12px; }
 .toast-act button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
+.toast-act button:disabled { cursor: default; text-decoration: none; opacity: 0.8; }
+.toast-required { background: var(--accent); color: var(--accent-ink); }
 
 /* --- empty state ------------------------------------------------------ */
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 48px 24px; text-align: center; color: var(--muted); height: 100%; }
@@ -258,6 +260,47 @@ body:has(.modal-back) .toasts { top: 12px; bottom: auto; }
 .rail .menu { color: var(--ink); }
 .rail-me { border: 0; background: transparent; padding: 4px; border-radius: 50%; }
 .rail-me:hover { background: rgba(255, 255, 255, 0.12); }
+/* The sections only the wide rail shows; on a phone they are in More. */
+.rail-extra { display: contents; }
+.rail-more { display: none; }
+.rail-dot { position: absolute; top: 6px; left: calc(50% + 9px); width: 9px; height: 9px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 2px var(--rail); }
+
+/* --- More (apps/more.jsx): a sheet from the bottom, phone only ---------- */
+.more-back { position: fixed; inset: 0; z-index: 120; background: rgba(7, 20, 34, 0.42); animation: more-fade 90ms ease-out; }
+.more-sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 121; max-height: calc(100% - 40px); overflow-y: auto; overscroll-behavior: contain;
+  padding: 6px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--bg); color: var(--ink);
+  border-radius: 20px 20px 0 0; box-shadow: var(--shadow-2); animation: more-up 90ms ease-out;
+}
+@keyframes more-fade { from { opacity: 0; } }
+@keyframes more-up { from { transform: translateY(32px); } }
+@media (prefers-reduced-motion: reduce) { .more-back, .more-sheet { animation: none; } }
+.more-grip { width: 40px; height: 5px; margin: 4px auto 8px; border-radius: 3px; background: var(--line-strong); }
+.more-me { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 10px; border-radius: 14px; color: var(--ink); }
+.more-me:hover, .more-me.on { background: var(--sunken); text-decoration: none; }
+.more-me .grow { display: flex; flex-direction: column; }
+.more-me b { font-size: 16px; font-weight: 650; }
+.more-me .grow > span { color: var(--muted); font-size: 13px; }
+.more-me-go { flex: none; color: var(--accent); font-size: 13px; font-weight: 600; }
+.more-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 6px 0; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.more-item {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; min-height: 88px; padding: 8px 2px;
+  border: 0; border-radius: 14px; background: transparent; color: var(--ink); font-size: 13px; font-weight: 600; text-align: center;
+}
+.more-item:hover { background: var(--sunken); text-decoration: none; }
+.more-icon { width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; background: var(--sunken); color: var(--ink-2); }
+.more-item.on .more-icon { background: var(--accent-soft); color: var(--accent); }
+.more-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.more-item .count { position: absolute; top: 4px; left: calc(50% + 12px); }
+.more-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 0 14px; border: 0; border-radius: 14px; background: transparent; color: var(--ink-2); font-size: 15px; font-weight: 550; }
+.more-row:hover { background: var(--sunken); }
+@media (min-width: 641px) { .more-back, .more-sheet { display: none; } }
+/* A phone on its side gets the side rail, taller than the screen: it
+   scrolls (the account menu is placed on the window, so it is not clipped). */
+@media (min-width: 641px) and (max-height: 600px) {
+  .rail { overflow-y: auto; scrollbar-width: none; }
+  .rail-logo { display: none; }
+}
 .main { flex: 1; min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; background: var(--canvas); }
 .offline-bar { background: var(--warn); color: #fff; text-align: center; font-size: 12.5px; font-weight: 600; padding: 3px; }
 
@@ -349,17 +392,32 @@ table.table { width: 100%; border-collapse: collapse; }
 .quick-btn:hover { border-color: var(--accent); box-shadow: var(--shadow-1); text-decoration: none; }
 .home-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .home-grid .wide { grid-column: 1 / -1; }
-@media (max-width: 860px) { .home-grid { grid-template-columns: 1fr; } }
+/* minmax(0, …): a plain 1fr grows to the longest unbroken line (a mail
+   subject, a document title), and the cards ran off a phone's right edge. */
+@media (max-width: 860px) { .home-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* --- small screens ---------------------------------------------------- */
 @media (max-width: 640px) {
   .shell { flex-direction: column-reverse; }
-  .rail { width: 100%; flex-direction: row; justify-content: space-around; padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); }
-  .rail-logo, .rail-spacer { display: none; }
+  /* Bottom bar: four sections and More, each an equal share, 56 px tall. */
+  .rail { width: 100%; flex-direction: row; gap: 2px; padding: 4px max(6px, env(safe-area-inset-left)) calc(4px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-right)); }
+  .rail-logo, .rail-spacer, .rail-extra { display: none; }
+  .rail .rail-link { flex: 1 1 0; min-width: 0; width: auto; min-height: 56px; padding: 6px 0 5px; gap: 4px; justify-content: center; border-radius: 14px; font-size: 12px; }
+  .rail .rail-link svg { width: 24px; height: 24px; }
+  .rail .rail-link .count { top: 3px; right: auto; left: calc(50% + 6px); }
+  .rail-more { display: flex; }
   .page-inner { padding: 18px 14px 32px; }
   .save-state { display: none; }
-  /* The avatar ends the bottom bar, so its menu opens towards the left. */
-  .rail .menu-up { left: auto; right: 0; }
+  /* Tab strips scroll sideways rather than push the page wider. */
+  .tabs { overflow-x: auto; scrollbar-width: none; }
+  .tab { white-space: nowrap; flex: none; }
+  /* A card's action goes under its title when both do not fit. */
+  .card-head { flex-wrap: wrap; }
+  /* A table wider than the phone scrolls inside its card; the columns that
+     matter least step out first (hide-narrow). */
+  .card:has(> table.table) { overflow-x: auto; }
+  .table th, .table td { padding-left: 12px; padding-right: 12px; }
+  .table .hide-narrow { display: none; }
   /* Editors: title, presence and Share on the first line, the menus on a
      line of their own below, so Share never covers them. Every menu opens
      from the left edge of that line, so none runs off the screen. */
