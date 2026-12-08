@@ -7,6 +7,7 @@ import './style.css'
 import { boot, user, isAdmin, unread, confirmed, warmPhotos, clearErrors } from './lib/store.js'
 import { path, parts, navigate } from './lib/router.js'
 import { refreshBoot } from './lib/api.js'
+import { startUpdates } from './lib/update.js'
 import { signOut, sessionEnded } from './lib/session.js'
 import { loadAdmin } from './lib/admin.js'
 import { cx, idle } from './lib/util.js'
@@ -209,6 +210,5 @@ function refreshBootSoon() {
   refreshBoot()
 }
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}))
-}
+// The service worker, and offering a newer build when one is deployed.
+startUpdates()

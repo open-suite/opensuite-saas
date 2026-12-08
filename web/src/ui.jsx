@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { X } from 'lucide-preact'
 import { toasts, photoFor } from './lib/store.js'
+import { update, applyUpdate } from './lib/update.js'
 import { cx, initials, colorFor } from './lib/util.js'
 
 // A person's picture if they have one (id may be their member id, address
@@ -172,9 +173,24 @@ export function Empty({ icon: Icon, title, text, children }) {
   )
 }
 
+// A newer build of the app is on the device (lib/update.js): offered until
+// taken, never applied under the person.
+function UpdateToast({ u }) {
+  const text = u.stuck ? 'Some changes are not saved yet. Update once you are back online.'
+    : u.required ? 'An important update is ready.' : 'A new version of Open Suite is ready.'
+  return (
+    <div class={cx('toast', 'toast-act', 'toast-update', u.required && 'toast-required')} role="status">
+      {text}
+      <button onClick={applyUpdate} disabled={u.saving}>{u.saving ? 'Saving…' : 'Update'}</button>
+    </div>
+  )
+}
+
 export function Toasts() {
+  const u = update.value
   return (
     <div class="toasts" aria-live="polite">
+      {u && <UpdateToast u={u} />}
       {toasts.value.map((t) => (
         <div key={t.id} class={cx('toast', 'toast-' + t.kind, t.action && 'toast-act')}>
           {t.text}

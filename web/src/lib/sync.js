@@ -3,6 +3,8 @@
 // update with an id, resends anything unacknowledged after a reconnect and
 // recognises its own updates when they come back.
 
+import { beforeUpdate } from './update.js'
+
 const UPDATE = 1, AWARENESS = 2, SNAPSHOT = 3, SYNCED = 4, ACK = 5, BASE = 6, LEAVE = 7, HELLO = 8, TITLE = 9
 const TEXT = 10 // the document's plain text, for the server's search index
 // The hello's last byte: the role this connection was opened with.
@@ -81,6 +83,17 @@ export class DocSocket {
     addEventListener('offline', this.onOffline)
     this.onHide = () => this.sendText() // a tab closed mid-thought still gets indexed
     addEventListener('pagehide', this.onHide)
+    this.unhold = beforeUpdate(() => this.saved())
+  }
+
+  // saved settles once the server has confirmed every local change. It
+  // looks a moment later first, because editors send what was typed in the
+  // last 50 ms together.
+  saved() {
+    return new Promise((done) => {
+      const look = () => (this.closed || !this.pending.size ? done() : setTimeout(look, 50))
+      setTimeout(look, 100)
+    })
   }
 
   connect() {
@@ -234,6 +247,7 @@ export class DocSocket {
     removeEventListener('online', this.onOnline)
     removeEventListener('offline', this.onOffline)
     removeEventListener('pagehide', this.onHide)
+    this.unhold()
     this.ws?.close()
   }
 }

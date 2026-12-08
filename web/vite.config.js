@@ -54,9 +54,20 @@ function offlineShell() {
       walk(dist, '/')
       const assets = files.filter((f) => f.startsWith('/assets/') && !f.endsWith('.gz') && !f.endsWith('.map'))
       const kept = assets.filter((f) => !onDemand(f))
-      const version = createHash('sha256').update(kept.join('|')).digest('hex').slice(0, 12)
-      const sw = readFileSync(join(import.meta.dirname, 'src/sw.js'), 'utf8')
+      // The build's version: any change to a file, the page or the service
+      // worker itself gives a new one, and so a new sw.js for the browser's
+      // update check to find (lib/update.js). The page carries it too, so it
+      // knows which build it runs.
+      const index = readFileSync(join(dist, 'index.html'), 'utf8')
+      const swSource = readFileSync(join(import.meta.dirname, 'src/sw.js'), 'utf8')
+      const version = createHash('sha256').update(kept.join('|') + '|' + index + '|' + swSource).digest('hex').slice(0, 12)
+      writeFileSync(join(dist, 'index.html'), index.replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta name="os-version" content="${version}">`))
+      // OS_UPDATE_REQUIRED=1 at build (deploy) time: open pages press for the
+      // update and apply it by themselves once nobody is looking.
+      const required = /^(1|true|yes)$/i.test(process.env.OS_UPDATE_REQUIRED || '')
+      const sw = swSource
         .replace('__VERSION__', version)
+        .replace('__REQUIRED__', String(required))
         .replace('"__ASSETS__"', JSON.stringify([...kept, '/icon.svg']))
       writeFileSync(join(dist, 'sw.js'), sw)
       for (const f of assets) {
