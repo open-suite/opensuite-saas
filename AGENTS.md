@@ -94,6 +94,55 @@ leaves the site only when the app has nothing behind.
 - `tests/e2e-back.cjs` walks every flow at phone (412×915) and desktop size
   with Back and Escape; run it after any change to navigation or overlays.
 
+## App updates (added 2026-12-08)
+
+`web/src/sw.js`, `web/src/lib/update.js`, the update toast in `Toasts`
+(`ui.jsx`), `tests/e2e-update.cjs`.
+
+- **Version.** `vite.config.js` hashes the kept assets, `index.html` and
+  `sw.js` into the build's version and writes it into `sw.js` and into
+  `index.html` (`<meta name="os-version">`), so the page knows what it runs.
+  Any change to the build changes `sw.js`, which is what the browser's
+  update check compares.
+- **Finding out.** The browser's own check (one request for `sw.js`, served
+  `no-cache`): on load, on coming back to the front (an installed app
+  resumed; at most once a minute), on `online`, and every 30 minutes while
+  visible. No polling of anything else. Within about half a minute of a
+  worker's first install Chrome can hold an update check back for 15 to 30
+  s; `tests/e2e-update.cjs` allows 90 s for that.
+- **Taking over.** The new worker fetches the build (unchanged files come
+  from the HTTP cache) and calls `skipWaiting`. Chrome still keeps it
+  waiting while it judges the old worker busy: in `tests/e2e-update.cjs`
+  it stayed waiting for minutes (the requests open were the event streams
+  and the PDF viewer's worker script). So nothing waits for activation: a page asks the
+  newest worker (`reg.waiting || reg.active`) for its `os-version` once it
+  is installed, and shows "A new version of Open Suite is ready — Update"
+  if it differs from its own; and while a worker waits, the old one serves
+  navigations the waiting build's shell (`/waiting` in `opensuite-meta`,
+  assets found through the any-cache fallback). So any load or reload after
+  the download starts on the new build: never "two reloads". A page started
+  on the waiting build ignores the older worker's answers (`e.source`).
+- **Old pages keep working.** A deploy's `rsync --delete` removes the old
+  build's files, so the worker keeps the previous build's cache
+  (`opensuite-meta` remembers which) and falls back to any cache for
+  `/assets/`; the build before that is deleted.
+- **Nothing lost.** Update calls every `beforeUpdate` function and reloads
+  only when all have settled (10 s at most; otherwise the toast says changes
+  are not saved yet and stays): each `DocSocket` waits for the server to
+  confirm its pending edits (documents, sheets, slides), a sheet commits a
+  half-typed cell first, and Compose saves its draft. Anything new that
+  holds unsaved work registers one.
+- **Pushing an update (operator).** A normal deploy is enough: open pages
+  show the prompt within seconds of being used or resumed, at most 30
+  minutes for an idle open tab. To mark a release as required, deploy with
+  `OS_UPDATE_REQUIRED=1` in front of the usual `deploy/deploy.sh` line: the
+  prompt is the accent-coloured one, and a page applies it by itself (after
+  saving, as above) whenever it is hidden. The next deploy without it is an
+  ordinary one again.
+- The service worker now registers on any secure context, so
+  `http://<name>.localhost:<port>` (dev/run.sh) has it too and
+  `tests/perf.cjs` runs locally (its chat hops need a server).
+
 ## Sync model
 
 `server/docs.go` is format-agnostic: snapshot + ordered log of opaque updates,
@@ -808,5 +857,5 @@ go-imap gotchas:
   `editor.state.doc`. A numeric CSS custom property in an inline style gets
   `px` from `lib/px.js`; pass a string.
 - Local development: `dev/mail.sh` then `dev/run.sh <name> <port>`. The
-  service worker registers on https only, so `tests/perf.cjs` needs a
-  server.
+  service worker registers there too (`*.localhost` is a secure context);
+  a rebuild reaches an open page as an update prompt.

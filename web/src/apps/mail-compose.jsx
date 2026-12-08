@@ -10,6 +10,7 @@ import { cx, bytes } from '../lib/util.js'
 import { Avatar, Button, IconButton } from '../ui.jsx'
 import { suggest } from '../lib/contacts.js'
 import { useBack } from '../lib/router.js'
+import { beforeUpdate } from '../lib/update.js'
 
 // parseAddrs reads an address field. A name with no address is the one
 // person in the address book it matches.
@@ -162,8 +163,11 @@ export function Compose({ init, onClose, onFail }) {
     draft.current.text = body.current.innerText
     if (init.to) body.current.focus()
     if (init.box && init.box !== from) (init.attachments || []).forEach((a) => upload({ mail: a, box: init.box }, from))
+    // Switching to a new build of the app waits for it to be in Drafts.
+    const unhold = beforeUpdate(keep)
     // Replaced by another message or left with the screen: kept in Drafts.
     return () => {
+      unhold()
       if (draft.current.over || !draft.current.dirty) return
       keep()
       toast('Your unsent message is in Drafts.')
