@@ -97,6 +97,8 @@ const workerVersion = (page) => page.evaluate(async () => {
     await P.goto(BASE + docPath)
     await P.waitForSelector('.paper')
     if ((await version(P)) !== A) throw new Error('the reload did not start from the device copy of A')
+    const steps = () => P.evaluate(() => ({ length: history.length, n: history.state?.n }))
+    const beforeOffer = await steps()
     await P.waitForSelector('.toast-update', { timeout: 90000 })
     if (await P.$('.toast-required')) throw new Error('an ordinary update showed the required prompt')
     if ((await workerVersion(P)) !== B) throw new Error('B is not on the device although the prompt shows')
@@ -106,6 +108,22 @@ const workerVersion = (page) => page.evaluate(async () => {
     const status = await P.evaluate((u) => fetch(u).then((r) => r.status), gone)
     if (status !== 200) throw new Error(`A's deleted file ${gone} answered ${status}`)
     ok("A keeps working after B took over: its deleted files come from the device")
+
+    // The offer is not a step of Back (AGENTS.md, "Back and Escape"): it
+    // added no history entry, Escape leaves it alone, and one Back from the
+    // next screen returns straight to the document.
+    const atDoc = await steps()
+    if (atDoc.length !== beforeOffer.length || atDoc.n !== beforeOffer.n) throw new Error('the offer left a history step: ' + JSON.stringify({ beforeOffer, atDoc }))
+    await P.click('.rail a[href="/mail"]')
+    await P.waitForSelector('.mrow')
+    await P.keyboard.press('Escape')
+    await P.waitForTimeout(200)
+    if (new URL(P.url()).pathname !== '/mail' || !(await P.$('.toast-update'))) throw new Error('Escape with the offer showing left Mail or dismissed the offer')
+    await P.goBack()
+    await P.waitForSelector('.paper')
+    const back = await steps()
+    if (new URL(P.url()).pathname !== docPath || back.n !== atDoc.n || !(await P.$('.toast-update'))) throw new Error('Back with the offer showing did not return to the document in one step: ' + JSON.stringify({ atDoc, back }))
+    ok('the offer is no Back step: Escape leaves it, one Back returns from Mail to the document')
 
     // Typing right up to the click: nothing may be lost.
     const tag = 'typed just before updating ' + Date.now().toString(36)
