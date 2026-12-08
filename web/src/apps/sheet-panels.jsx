@@ -15,6 +15,7 @@ import {
   describeRule, findAll, replaceAll, visibleSheets, addPivot, updatePivot, pivotFns, sheetById, cfConds, cfRule, addCf, describeCf, MAXR, MAXC,
 } from './sheet-meta.js'
 import './sheet-panels.css'
+import { useBack } from '../lib/router.js'
 
 const Check = ({ label, checked, onChange }) => (
   <label class="chart-check"><input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.target.checked)} />{label}</label>
@@ -32,6 +33,8 @@ function Floating({ rect, width = 280, onClose, children, label }) {
     if (top + el.offsetHeight > box.height - 8) top = Math.max(26, rect.y - el.offsetHeight - 2)
     setPos({ left, top })
   }, [rect.x, rect.y])
+  // Back closes it too. Escape is caught here, before the grid sees it.
+  useBack(true, onClose)
   useEffect(() => {
     const off = (e) => !ref.current?.contains(e.target) && onClose()
     const key = (e) => e.key === 'Escape' && (e.stopPropagation(), onClose())
@@ -208,6 +211,7 @@ const numberOps = ['between', 'gt', 'gte', 'lt', 'lte', 'eq', 'ne']
 const textOps = ['contains', 'notContains', 'is']
 
 export function ValidationPanel({ s, onClose }) {
+  useBack(true, onClose)
   const here = s.validationHere(s.sel.r1, s.sel.c1)
   const start = here?.ref || { sheet: s.sheet, r1: s.sel.r1, c1: s.sel.c1, r2: Math.min(s.sel.r2, s.R), c2: Math.min(s.sel.c2, s.C) }
   const [range, setRange] = useState(rangeText(s.model, start, s.sheet))
@@ -290,6 +294,7 @@ export function ValidationPanel({ s, onClose }) {
 // --- conditional formatting -------------------------------------------------------
 
 export function CondPanel({ s, onClose }) {
+  useBack(true, onClose)
   const m = s.model
   const list = s.meta('cf').filter((x) => x.ref?.sheet === s.sheet)
   const sel = { sheet: s.sheet, r1: s.sel.r1, c1: s.sel.c1, r2: Math.min(s.sel.r2, s.R), c2: Math.min(s.sel.c2, s.C) }
@@ -393,6 +398,7 @@ export function PivotCreate({ s, onClose, onMade }) {
 }
 
 export function PivotPanel({ s, pivot, onClose }) {
+  useBack(true, onClose)
   const m = s.model
   const src = pivot.ref
   const [filterCol, setFilterCol] = useState(null)
