@@ -27,9 +27,21 @@ exports.connect = async function connect() {
   const contexts = []
   const pages = []
 
-  async function open({ width = 1440, height = 900 } = {}) {
-    const { browserContextId } = await cdp.send('Target.createBrowserContext', { disposeOnDetach: true })
-    contexts.push(browserContextId)
+  // beside: a page whose storage (sign-in, device copies) the new tab
+  // shares, as a window the app opens itself would; otherwise its own.
+  async function open({ width = 1440, height = 900, beside } = {}) {
+    let browserContextId
+    if (beside) {
+      const s = await beside.context().newCDPSession(beside)
+      try {
+        browserContextId = (await s.send('Target.getTargetInfo')).targetInfo.browserContextId
+      } finally {
+        await s.detach().catch(() => {})
+      }
+    } else {
+      browserContextId = (await cdp.send('Target.createBrowserContext', { disposeOnDetach: true })).browserContextId
+      contexts.push(browserContextId)
+    }
     const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', browserContextId, background: true, focus: false })
     targets.push(targetId)
     const deadline = Date.now() + 10000

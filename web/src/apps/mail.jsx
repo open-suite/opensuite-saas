@@ -5,12 +5,13 @@ import {
   Inbox, Send, FileEdit, Archive, Trash2, ShieldAlert, Folder, PenSquare, Search, Reply, ReplyAll, Forward, Star,
   MailOpen, Paperclip, ArrowLeft, Image as ImageIcon, Mail as MailIcon,
   Users, Settings2, Eye, CornerUpLeft, CircleCheck, Clock, MailX,
+  SlidersHorizontal, PanelRight, PanelBottom, Square, Rows3, Rows4,
 } from 'lucide-preact'
 import { pdfOpen } from '../lib/pdf.js'
 import { Attachments } from './attachments.jsx'
 import './mail.css'
 import './groups.css'
-import { toast, boot, user, peopleById } from '../lib/store.js'
+import { toast, boot, user, peopleById, stored } from '../lib/store.js'
 import { query, navigate, path, layer, openLayer, closeLayer, useKeepScroll } from '../lib/router.js'
 import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled, STARRED, notCalendar, isLocal } from '../lib/mail.js'
 import { mayManage, shortName } from '../lib/groups.js'
@@ -348,6 +349,62 @@ const placeSaved = () => {
   }
 }
 
+// How the mail screen is laid out on this device: where the conversation
+// shows (beside the list, below it, or in its place), the size of the list
+// (dragged), and how much room each row takes.
+const mailView = stored('os:mail-view')
+const viewOf = () => ({ pane: 'right', density: 'spacious', ...mailView.value })
+const setView = (patch) => (mailView.value = { ...viewOf(), ...patch })
+const narrowScreen = () => matchMedia('(max-width: 760px)').matches
+
+// Splitter is the edge between the list and the conversation. Dragging it
+// moves the edge with the pointer (a style change, no redraw) and keeps the
+// size when let go; the arrow keys move it too, and a double click puts it
+// back.
+function Splitter({ mail, below }) {
+  const prop = below ? '--list-h' : '--list-w'
+  const key = below ? 'listH' : 'listW'
+  const limits = () => {
+    const m = mail.current.getBoundingClientRect()
+    const r = mail.current.querySelector('.mail-list').getBoundingClientRect()
+    return below ? { at: r.height, min: 120, max: m.height - 160 } : { at: r.width, min: 260, max: m.right - r.left - 360 }
+  }
+  const fit = (v, l) => Math.round(Math.max(l.min, Math.min(l.max, v)))
+  const down = (e) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    const el = e.currentTarget
+    el.setPointerCapture(e.pointerId)
+    const l = limits()
+    const start = below ? e.clientY : e.clientX
+    let size = null
+    const move = (ev) => {
+      size = fit(l.at + (below ? ev.clientY : ev.clientX) - start, l)
+      mail.current.style.setProperty(prop, size + 'px')
+    }
+    // A press that did not move (one half of a double click) keeps no size.
+    const up = () => {
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', up)
+      mail.current.classList.remove('resizing')
+      if (size != null) setView({ [key]: size })
+    }
+    mail.current.classList.add('resizing')
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', up)
+  }
+  const keys = (e) => {
+    const by = (below ? { ArrowUp: -20, ArrowDown: 20 } : { ArrowLeft: -20, ArrowRight: 20 })[e.key]
+    if (!by) return
+    e.preventDefault()
+    const l = limits()
+    setView({ [key]: fit(l.at + by, l) })
+  }
+  return <div class="mail-split" role="separator" tabIndex={0} aria-orientation={below ? 'horizontal' : 'vertical'} aria-label="Resize the message list" onPointerDown={down} onKeyDown={keys} onDblClick={() => setView({ [key]: undefined })} />
+}
+
 const shortcuts = [['c', 'Write a message'], ['j / k', 'Next / previous conversation'], ['Esc', 'Back to the list'], ['r', 'Reply'], ['e', 'Archive'], ['#', 'Delete'], ['?', 'These shortcuts']]
 let composeSeq = 0
 const READING = 'mail-read' // the history layer of an open conversation
@@ -393,6 +450,8 @@ export function Mail() {
   const read = (id) => (id ? openLayer(READING, { thread: id }) : closeLayer(READING))
   const readEl = useRef()
   const rowsEl = useRef()
+  const mailEl = useRef()
+  const view = viewOf()
   const [, redraw] = useState(0)
   const [compose, setCompose] = useState(null)
   const [settings, setSettings] = useState(null) // the group whose settings are open
@@ -583,8 +642,22 @@ export function Mail() {
     )
   })
   const sentView = folder?.role === 'sent' || folder?.role === 'drafts'
+  const pick = (label, icon, on, patch) => ({ label, icon, active: on, onSelect: () => setView(patch) })
+  const viewMenu = [
+    // On a phone the conversation always takes the place of the list.
+    !narrowScreen() && { heading: 'Reading pane' },
+    !narrowScreen() && pick('Right of the list', PanelRight, view.pane === 'right', { pane: 'right' }),
+    !narrowScreen() && pick('Below the list', PanelBottom, view.pane === 'below', { pane: 'below' }),
+    !narrowScreen() && pick('Off', Square, view.pane === 'off', { pane: 'off' }),
+    { heading: 'Density' },
+    pick('Spacious', Rows3, view.density === 'spacious', { density: 'spacious' }),
+    pick('Compact', Rows4, view.density === 'compact', { density: 'compact' }),
+  ]
+  const sized = {}
+  if (view.listW) sized['--list-w'] = view.listW + 'px'
+  if (view.listH) sized['--list-h'] = view.listH + 'px'
   return (
-    <div class={cx('mail', openId && 'reading')}>
+    <div ref={mailEl} class={cx('mail', openId && 'reading', 'pane-' + view.pane, view.density === 'compact' && 'dense')} style={sized}>
       <aside class="mail-side">
         <Button kind="primary" icon={PenSquare} onClick={() => startCompose()}><span>Compose</span></Button>
         {folders(own, own.mailboxes.value.slice(0, 1), false)}
@@ -633,7 +706,9 @@ export function Mail() {
         <div class="mail-search">
           <Search size={15} />
           <input class="input" type="search" placeholder={group ? 'Search ' + group.name : 'Search mail'} value={typed} onInput={(e) => setTyped(e.target.value)} />
+          <Menu align="right" class="mail-view" trigger={<IconButton icon={SlidersHorizontal} label="Layout" />} items={viewMenu} />
         </div>
+        {view.pane !== 'off' && <Splitter mail={mailEl} below={view.pane === 'below'} />}
         <div class="mail-rows" ref={rowsEl}>
           {words && elsewhere.length > 0 && (
             <div class="mail-else">
@@ -675,7 +750,7 @@ export function Mail() {
         ) : (
           <>
             <div class="read-bar">
-              <IconButton icon={ArrowLeft} label="Back to list" class="only-narrow" onClick={() => read(null)} />
+              <IconButton icon={ArrowLeft} label="Back to list" class="read-back" onClick={() => read(null)} />
               {writer && <IconButton icon={Reply} label="Reply (r)" onClick={() => startCompose(draftFor('reply', last, box))} />}
               {writer && <IconButton icon={ReplyAll} label="Reply all" onClick={() => startCompose(draftFor('all', last, box))} />}
               <IconButton icon={Forward} label="Forward" onClick={() => startCompose(draftFor('forward', last, box, said))} />
@@ -724,6 +799,34 @@ export function Mail() {
           <dl class="mail-keys">{shortcuts.flatMap(([k, what]) => [<dt key={k}><kbd>{k}</kbd></dt>, <dd key={k + ':'}>{what}</dd>])}</dl>
         </Modal>
       )}
+    </div>
+  )
+}
+
+// ComposeWindow is a message popped out of the mail screen into a browser
+// window of its own (/mail/compose?draft=…&thread=…&group=…): it resumes
+// the saved draft and closes once the message is sent or saved. With no
+// draft it starts a new message.
+export function ComposeWindow() {
+  const q = new URLSearchParams(query.value)
+  const group = myGroups.value.find((g) => g.id === q.get('group')) || null
+  const box = boxFor(group)
+  const [init, setInit] = useState(null)
+  const [done, setDone] = useState(false)
+  useEffect(() => {
+    const id = q.get('draft')
+    const thread = q.get('thread')
+    Promise.all([loadParts(), id && thread ? box.loadThread(thread) : null]).then(() => {
+      const d = id && box.emails.value[id]
+      const all = (box.threads.value[thread] || []).map((x) => box.emails.value[x]).filter(Boolean)
+      setInit({ ...(d?.bodyValues ? resumeOf(d, box, all) : blank(group?.id || '')), n: ++composeSeq })
+    }, (e) => toast(e.message, 'error'))
+  }, [])
+  // Drafts is where a save goes: the mailbox's folders come first.
+  const ready = init && partsReady.value && box.byRole('drafts')
+  return (
+    <div class="compose-window">
+      {done ? null : ready ? <Compose key={init.n} init={init} popped onClose={() => setDone(true)} onFail={(next) => { setDone(false); setInit({ ...next, n: ++composeSeq }) }} /> : <p class="muted">Opening the message…</p>}
     </div>
   )
 }

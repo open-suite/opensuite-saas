@@ -45,7 +45,7 @@ const W = 390
     await page.waitForSelector('.compose')
     const c = await rect('.compose')
     if (c.left !== 0 || c.right !== W) throw new Error(`compose is not full width: ${c.left}-${c.right}`)
-    await page.click('.compose header .icon-btn')
+    await page.click('.compose header [aria-label="Save and close"]')
     await page.waitForSelector('.compose', { state: 'detached' })
     ok('Compose opens across the screen')
 
