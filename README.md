@@ -228,7 +228,10 @@ demo organisation until the morning reset).
 
 ## Licence
 
-MIT, see `LICENSE`. Two things in the tree come from elsewhere under their
+GNU Affero General Public License v3.0 only (AGPL-3.0-only), see `LICENSE`.
+Copyright (c) 2026 Gareth Dwyer. Anyone who runs a modified version as a
+service must offer its users the source of that version. The whole history
+of this repository is under these terms. Two things in the tree come from elsewhere under their
 own terms: `web/public/assets/seg/selfie_multiclass_256x256.tflite` is
 Google's MediaPipe model (Apache 2.0), and the engines the installer
 downloads (Stalwart, Tuwunel, LiveKit) keep their own licences. The call
