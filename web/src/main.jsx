@@ -23,7 +23,7 @@ import { Drive, FilePicker, AttachmentPreview } from './apps/files.jsx'
 import { warmPdf } from './lib/pdf.js'
 import { PublicLink } from './apps/public.jsx'
 import { startFiles } from './lib/files.js'
-import { Mail, prewarm as prewarmMail } from './apps/mail.jsx'
+import { Mail, ComposeWindow, prewarm as prewarmMail } from './apps/mail.jsx'
 import { Chat, lastChat } from './apps/chat.jsx'
 import { MeetHome } from './apps/meet.jsx'
 import { Account, Connect, loadConnect } from './apps/account.jsx'
@@ -185,6 +185,10 @@ function App() {
   // Another app asking to use this account. Sign-in (above) keeps the path
   // and its query string, so this screen follows it.
   if (p[0] === 'oauth' && p[1] === 'authorize') return <><Connect view="Consent" fallback={<div class="auth" />} /><Toasts /></>
+
+  // A message popped out of Mail into a window of its own. Its "Attach from
+  // Files" needs the picker, which the shell otherwise brings.
+  if (p[0] === 'mail' && p[1] === 'compose') return <><ComposeWindow /><FilePicker /><Toasts /></>
 
   const section = { d: 'docs', s: 'docs', p: 'docs', files: 'docs', account: '' }[p[0]] ?? (p[0] || 'home')
   let view

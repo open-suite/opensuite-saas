@@ -1,4 +1,6 @@
-.mail { flex: 1; min-height: 0; display: grid; grid-template-columns: 216px minmax(300px, 380px) minmax(0, 1fr); }
+/* The list is --list-w wide when dragged (Splitter), never under 260 px and
+   always leaving the conversation 360 px. */
+.mail { --side: 216px; --list-def: 380px; flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side) minmax(260px, min(var(--list-w, var(--list-def)), calc(100% - var(--side) - 360px))) minmax(0, 1fr); }
 .mail-side { padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; overflow: auto; border-right: 1px solid var(--line); }
 .mail-side .btn-primary { margin: 0 4px 12px; height: 40px; }
 .folder { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); border: 0; background: transparent; width: 100%; text-align: left; font-weight: 500; }
@@ -7,12 +9,19 @@
 .folder.on { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
 .folder .n { margin-left: auto; font-size: 12px; font-weight: 650; }
 
-.mail-list { display: flex; flex-direction: column; min-height: 0; background: var(--bg); border-right: 1px solid var(--line); }
+.mail-list { position: relative; display: flex; flex-direction: column; min-height: 0; background: var(--bg); border-right: 1px solid var(--line); }
+
+/* The edge between the list and the conversation, dragged to resize. */
+.mail-split { position: absolute; z-index: 5; top: 0; bottom: 0; right: -4px; width: 8px; cursor: col-resize; touch-action: none; outline: none; }
+.mail-split:hover, .mail-split:focus-visible, .mail.resizing .mail-split { background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
+.mail.resizing { user-select: none; cursor: col-resize; }
+.read-back { display: none; }
 .mail-narrow { display: none; gap: 8px; padding: 10px 10px 0; }
 .mail-narrow .select { flex: 1; min-width: 0; }
-.mail-search { padding: 10px; border-bottom: 1px solid var(--line); position: relative; }
-.mail-search svg { position: absolute; left: 21px; top: 21px; color: var(--faint); }
-.mail-search .input { padding-left: 34px; background: var(--canvas); border-color: transparent; }
+.mail-search { display: flex; align-items: center; gap: 4px; padding: 10px; border-bottom: 1px solid var(--line); position: relative; }
+/* The search icon only: the layout button beside the box has one too. */
+.mail-search > svg { position: absolute; left: 21px; top: 21px; color: var(--faint); }
+.mail-search .input { flex: 1; min-width: 0; padding-left: 34px; background: var(--canvas); border-color: transparent; }
 .mail-rows { flex: 1; overflow: auto; }
 .mrow { display: block; width: 100%; text-align: left; padding: 10px 14px 10px 22px; border: 0; border-bottom: 1px solid var(--line); background: transparent; position: relative; }
 .mrow:hover { background: var(--canvas); }
@@ -27,6 +36,13 @@
 .mrow .marks { display: inline-flex; gap: 5px; align-items: center; color: var(--faint); margin-left: 6px; }
 .mrow .star { color: var(--warn); }
 .more-row { padding: 12px; text-align: center; }
+
+/* Compact rows: the sender and date, then the subject and as much of the
+   preview as fits on one line. */
+.mail.dense .mrow { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); column-gap: 8px; padding: 6px 12px 6px 22px; }
+.mail.dense .mrow .top { grid-column: 1 / -1; }
+.mail.dense .mrow.unread::before { top: 13px; }
+.mail.dense .mrow .subj, .mail.dense .mrow .prev { font-size: 13px; }
 
 .mail-read { min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .read-bar { display: flex; align-items: center; gap: 2px; height: 48px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--bg); flex: none; }
@@ -76,7 +92,19 @@
 .mail-keys kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; font: 600 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center; background: var(--sunken); }
 
 .compose { position: fixed; right: 24px; bottom: 0; z-index: 60; width: 580px; max-width: calc(100vw - 32px); height: min(620px, calc(100vh - 60px)); display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; box-shadow: var(--shadow-2); }
-.compose > header { display: flex; align-items: center; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--line); font-weight: 650; }
+.compose > header { display: flex; align-items: center; gap: 2px; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--line); font-weight: 650; cursor: default; }
+/* Minimised: its title bar only, which restores it. */
+.compose-min { height: auto; width: 320px; }
+/* .compose.: as specific as the rules that show each part. */
+.compose.compose-min > :not(header) { display: none; }
+.compose-min > header { border-bottom: 0; cursor: pointer; }
+.compose-max { left: 50%; top: 50%; right: auto; bottom: auto; z-index: 61; transform: translate(-50%, -50%); width: min(960px, calc(100vw - 64px)); max-width: none; height: calc(100vh - 64px); border-bottom: 1px solid var(--line); border-radius: 12px; }
+.compose-scrim { position: fixed; inset: 0; z-index: 60; background: rgb(7 28 47 / 0.35); }
+.compose-leaving { display: none; }
+/* Popped out: the whole of its own window. */
+.compose-window { height: 100vh; height: 100dvh; display: flex; flex-direction: column; background: var(--bg); }
+.compose-window > p { margin: 40px auto; }
+.compose.compose-popped { position: static; flex: 1; width: auto; max-width: none; height: auto; min-height: 0; border: 0; border-radius: 0; box-shadow: none; }
 .compose .line { display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line); min-height: 40px; }
 .compose .line label { color: var(--muted); width: 52px; flex: none; font-size: 13px; }
 .compose .line input { flex: 1; border: 0; outline: 0; background: transparent; height: 38px; min-width: 0; }
@@ -88,8 +116,31 @@
 .compose-body blockquote { margin: 8px 0 0; padding-left: 12px; border-left: 3px solid var(--line-strong); color: var(--muted); }
 .compose > footer { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
 
+/* Where the conversation shows: below the list, or in its place. */
+@media (min-width: 761px) {
+  .mail.pane-below { grid-template-columns: var(--side) minmax(0, 1fr); grid-template-rows: minmax(120px, min(var(--list-h, 40%), calc(100% - 160px))) minmax(0, 1fr); }
+  .mail.pane-below .mail-side { grid-row: 1 / 3; }
+  .mail.pane-below .mail-list { border-right: 0; border-bottom: 1px solid var(--line); }
+  .mail.pane-below .mail-read { grid-column: 2; }
+  .mail.pane-below .mail-split { top: auto; left: 0; right: 0; bottom: -4px; width: auto; height: 8px; cursor: row-resize; }
+  .mail.pane-below .mail-split:hover, .mail.pane-below .mail-split:focus-visible, .mail.pane-below.resizing .mail-split { background: linear-gradient(to bottom, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
+  .mail.pane-below.resizing { cursor: row-resize; }
+  .mail.pane-off { grid-template-columns: var(--side) minmax(0, 1fr); }
+  .mail.pane-off .mail-list { border-right: 0; }
+  .mail.pane-off.reading .mail-list, .mail.pane-off:not(.reading) .mail-read { display: none; }
+  .mail.pane-off .read-back { display: inline-grid; }
+  /* A list as wide as the screen: compact rows are one line each. */
+  .mail.dense.pane-below .mrow, .mail.dense.pane-off .mrow { grid-template-columns: 200px minmax(0, max-content) minmax(0, 1fr) auto auto; align-items: baseline; }
+  .mail.dense.pane-below .mrow .top, .mail.dense.pane-off .mrow .top { display: contents; }
+  .mail.dense.pane-below .mrow .who, .mail.dense.pane-off .mrow .who { order: 1; }
+  .mail.dense.pane-below .mrow .subj, .mail.dense.pane-off .mrow .subj { order: 2; }
+  .mail.dense.pane-below .mrow .prev, .mail.dense.pane-off .mrow .prev { order: 3; }
+  .mail.dense.pane-below .mrow .marks, .mail.dense.pane-off .mrow .marks { order: 4; }
+  .mail.dense.pane-below .mrow .date, .mail.dense.pane-off .mrow .date { order: 5; }
+}
+
 @media (max-width: 1000px) {
-  .mail { grid-template-columns: 64px minmax(260px, 340px) minmax(0, 1fr); }
+  .mail { --side: 64px; --list-def: 340px; }
   .mail-side .label, .mail-side .n { display: none; }
   .mail-side .btn-primary span { display: none; }
 }
@@ -100,6 +151,10 @@
   .mail-narrow { display: flex; }
   /* Compose covers the width of the screen, bottom bar included. */
   .compose { left: 0; right: 0; width: auto; max-width: none; }
+  /* Minimised, it waits just above the bottom bar. */
+  .compose.compose-min { bottom: calc(64px + env(safe-area-inset-bottom)); border-bottom: 1px solid var(--line); border-radius: 12px; left: 8px; right: 8px; }
+  .compose-wide, .mail-split { display: none; }
+  .read-back { display: inline-grid; }
   .compose > footer { gap: 2px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
   .compose > footer > .btn-primary { margin-right: 6px; }
   .mail.reading .mail-list { display: none; }

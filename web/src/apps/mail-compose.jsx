@@ -2,7 +2,7 @@
 // a chunk of its own, fetched as soon as the mail screen is up (or while the
 // browser is idle) and kept out of the code every first visit downloads.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { Send, Paperclip, X, Bold, Italic, List, FolderOpen, Trash2 } from 'lucide-preact'
+import { Send, Paperclip, X, Bold, Italic, List, FolderOpen, Trash2, Minus, Maximize2, Minimize2, ExternalLink } from 'lucide-preact'
 import { attachFile, pickFromFiles } from '../lib/files.js'
 import { demoOutside, toast, user } from '../lib/store.js'
 import { own, boxFor, myGroups, attachmentURL } from '../lib/mail.js'
@@ -102,8 +102,15 @@ async function mailFile(a, box) {
 // in box (a forward, a draft) and draftId when it resumes a draft. A send
 // the server refused comes back with saving: the save of its draft, made
 // whether or not the window is still wanted.
-export function Compose({ init, onClose, onFail }) {
+//
+// The window can be minimised to its title bar, made full screen, or popped
+// out into a browser window of its own (popOut): the message is saved and
+// that window resumes it from Drafts. popped: this is that window, which
+// closes itself once the message is sent or saved.
+export function Compose({ init, onClose, onFail, popped = false }) {
   const [f, setF] = useState(init)
+  const [size, setSize] = useState('normal') // normal | min | max
+  const [leaving, setLeaving] = useState(false) // popping out: hidden until saved
   const [showCc, setShowCc] = useState(!!(init.cc || init.bcc))
   const body = useRef()
   const fileInput = useRef()
@@ -124,7 +131,8 @@ export function Compose({ init, onClose, onFail }) {
 
   // keep saves the message as it is now. Its row in Drafts is there at once,
   // in place of the copy saved before; the server's save follows any still
-  // on its way and replaces that copy.
+  // on its way and replaces that copy. It resolves to the saved copy's id
+  // (null if the save failed).
   const keep = () => {
     const d = draft.current
     clearTimeout(d.timer)
@@ -142,7 +150,11 @@ export function Compose({ init, onClose, onFail }) {
       d.id = id
       d.box = from
       if (d.shown?.[1] === local) d.shown = [from, id]
-    }).catch((e) => toast(e.message, 'error'))
+      return id
+    }).catch((e) => {
+      toast(e.message, 'error')
+      return null
+    })
     return d.chain
   }
   const touch = () => {
@@ -165,9 +177,18 @@ export function Compose({ init, onClose, onFail }) {
     if (init.box && init.box !== from) (init.attachments || []).forEach((a) => upload({ mail: a, box: init.box }, from))
     // Switching to a new build of the app waits for it to be in Drafts.
     const unhold = beforeUpdate(keep)
+    // A popped-out window closed by the browser: the last changes are saved,
+    // and the browser asks first if they might not be yet.
+    const leave = (e) => {
+      if (draft.current.over || !draft.current.dirty) return
+      keep()
+      e.preventDefault()
+    }
+    if (popped) addEventListener('beforeunload', leave)
     // Replaced by another message or left with the screen: kept in Drafts.
     return () => {
       unhold()
+      removeEventListener('beforeunload', leave)
       if (draft.current.over || !draft.current.dirty) return
       keep()
       toast('Your unsent message is in Drafts.')
@@ -181,20 +202,48 @@ export function Compose({ init, onClose, onFail }) {
     setF({ ...f, [k]: v })
     touch()
   }
+  // A popped-out window stays open until what it asked the server is done.
+  const shut = (work) => (popped ? work.finally(() => window.close()) : work)
   const close = () => {
-    keep()
+    shut(keep())
     draft.current.over = true
     onClose()
   }
-  // Back and Escape close the window, keeping the message in Drafts.
-  useBack(true, close)
+  // Back and Escape close the window, keeping the message in Drafts. A
+  // minimised one leaves them to the page under it, as does one on its way
+  // to a window of its own (popOut closes it once its draft is saved).
+  useBack(size !== 'min' && !popped && !leaving, close)
   const discard = () => {
     const d = draft.current
     clearTimeout(d.timer)
     d.over = true
     unshow()
-    d.chain.then(() => d.id && d.box.dropDraft(d.id)).catch(() => {})
+    shut(d.chain.then(() => d.id && d.box.dropDraft(d.id)).catch(() => {}))
     onClose()
+  }
+  // popOut saves the message and opens it in a window of its own. The
+  // window is opened at once (a browser lets a click open one, not a save
+  // that follows it) and pointed at the draft once it is saved; should the
+  // save fail, the message stays here.
+  const popOut = () => {
+    const w = window.open('', '', 'popup,width=720,height=780')
+    if (!w) return toast('Allow pop-ups for this site to open the message in its own window.', 'error')
+    const d = draft.current
+    d.dirty = true
+    setLeaving(true)
+    keep().then((id) => {
+      const e = id && d.box.emails.value[id]
+      if (!e) {
+        w.close()
+        setLeaving(false)
+        return
+      }
+      const q = new URLSearchParams({ draft: id, thread: e.threadId })
+      if (d.box.group) q.set('group', d.box.group.id)
+      w.location.href = '/mail/compose?' + q
+      d.over = true
+      onClose()
+    })
   }
   // Attachments live in the mailbox the message is sent from; each keeps
   // where it came from, so it can follow a change of sender.
@@ -255,6 +304,7 @@ export function Compose({ init, onClose, onFail }) {
       .then(() => {
         if (d.id && d.box !== from) d.box.dropDraft(d.id).catch(() => {})
         toast('Sent')
+        if (popped) window.close()
       })
       .catch((e) => {
         toast(e.message, 'error')
@@ -270,54 +320,75 @@ export function Compose({ init, onClose, onFail }) {
     document.execCommand(c)
   }
   const choices = senders()
+  const title = f.subject || 'New message'
+  useLayoutEffect(() => {
+    if (popped) document.title = title
+  }, [title])
+  const min = size === 'min'
+  // The title bar of a minimised window restores it; of an open one, minimises it.
+  const toggleMin = () => setSize(min ? 'normal' : 'min')
+  // A click on one of the bar's buttons is the button's. Asked of the
+  // event's path, not of its target: the button's redraw (Full screen swaps
+  // its icon) runs before the click reaches the bar and takes the target
+  // off the page.
+  const onBar = (e) => !popped && !e.composedPath().some((n) => n.tagName === 'BUTTON') && toggleMin()
   return (
-    <div class="compose" role="dialog" aria-label="New message" onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === 'Enter' && submit()}>
-      <header><span class="grow">{f.subject || 'New message'}</span><IconButton icon={X} label="Save and close" onClick={close} /></header>
-      {choices.length > 1 && (
+    <>
+      {size === 'max' && !leaving && <div class="compose-scrim" onClick={() => setSize('normal')} />}
+      <div class={cx('compose', min && 'compose-min', size === 'max' && 'compose-max', popped && 'compose-popped', leaving && 'compose-leaving')} role="dialog" aria-label={title} onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === 'Enter' && submit()}>
+        <header onClick={onBar}>
+          <span class="grow ellipsis">{title}</span>
+          {!popped && <IconButton icon={Minus} label={min ? 'Restore' : 'Minimise'} onClick={toggleMin} />}
+          {!popped && !min && <IconButton icon={size === 'max' ? Minimize2 : Maximize2} label={size === 'max' ? 'Exit full screen' : 'Full screen'} class="compose-wide" onClick={() => setSize(size === 'max' ? 'normal' : 'max')} />}
+          {!popped && !min && <IconButton icon={ExternalLink} label="Open in a new window" class="compose-wide" onClick={popOut} />}
+          <IconButton icon={X} label="Save and close" onClick={close} />
+        </header>
+        {choices.length > 1 && (
+          <div class="line">
+            <label for="c-from">From</label>
+            <select id="c-from" class="gr-from" value={from.group?.id || ''} onChange={changeFrom}>
+              {choices.map((b) => <option key={b.group?.id || ''} value={b.group?.id || ''}>{b.group ? `${b.group.name} <${b.group.email}>` : `${user.value.name} <${b.address()}>`}</option>)}
+            </select>
+          </div>
+        )}
         <div class="line">
-          <label for="c-from">From</label>
-          <select id="c-from" class="gr-from" value={from.group?.id || ''} onChange={changeFrom}>
-            {choices.map((b) => <option key={b.group?.id || ''} value={b.group?.id || ''}>{b.group ? `${b.group.name} <${b.group.email}>` : `${user.value.name} <${b.address()}>`}</option>)}
-          </select>
+          <label for="c-to">To</label>
+          <AddressField id="c-to" autofocus={!init.to} value={f.to} onValue={setAddr('to')} />
+          {!showCc && <button onClick={() => setShowCc(true)}>Cc Bcc</button>}
         </div>
-      )}
-      <div class="line">
-        <label for="c-to">To</label>
-        <AddressField id="c-to" autofocus={!init.to} value={f.to} onValue={setAddr('to')} />
-        {!showCc && <button onClick={() => setShowCc(true)}>Cc Bcc</button>}
+        {demoOutside(inField([f.to, f.cc, f.bcc].join(','))) && <div class="demo-note mc-demo" role="status">The public demo sends mail only to Open Suite addresses, such as your colleagues here. Sign up for your own organisation to mail anyone.</div>}
+        {showCc && <div class="line"><label for="c-cc">Cc</label><AddressField id="c-cc" value={f.cc} onValue={setAddr('cc')} /></div>}
+        {showCc && <div class="line"><label for="c-bcc">Bcc</label><AddressField id="c-bcc" value={f.bcc} onValue={setAddr('bcc')} /></div>}
+        <div class="line"><label for="c-subj">Subject</label><input id="c-subj" value={f.subject} onInput={set('subject')} /></div>
+        <div class="compose-body" ref={body} contentEditable role="textbox" aria-multiline="true" aria-label="Message"
+          onInput={() => {
+            draft.current.html = body.current.innerHTML
+            draft.current.text = body.current.innerText
+            touch()
+          }}
+          onDrop={(e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); attach(e.dataTransfer.files) } }} />
+        {files.length > 0 && (
+          <div class="atts" style={{ paddingTop: 10 }}>
+            {files.map((a, i) => (
+              <span class="att" key={i}>
+                <Paperclip size={14} /><span class="ellipsis">{a.name}</span><span class="muted">{a.uploading ? 'Uploading' : bytes(a.size)}</span>
+                <button class="x" aria-label="Remove" onClick={() => { setFiles(files.filter((x) => x !== a)); touch() }}><X size={14} /></button>
+              </span>
+            ))}
+          </div>
+        )}
+        <footer>
+          <Button kind="primary" icon={Send} onClick={submit}>Send</Button>
+          <IconButton icon={Bold} label="Bold" onClick={cmd('bold')} />
+          <IconButton icon={Italic} label="Italic" onClick={cmd('italic')} />
+          <IconButton icon={List} label="Bulleted list" onClick={cmd('insertUnorderedList')} />
+          <IconButton icon={Paperclip} label="Attach files" onClick={() => fileInput.current.click()} />
+          <IconButton icon={FolderOpen} label="Attach from Files" onClick={attachFromFiles} />
+          <input ref={fileInput} type="file" multiple hidden onChange={(e) => { attach(e.target.files); e.target.value = '' }} />
+          <span class="grow" />
+          <IconButton icon={Trash2} label="Discard" onClick={discard} />
+        </footer>
       </div>
-      {demoOutside(inField([f.to, f.cc, f.bcc].join(','))) && <div class="demo-note mc-demo" role="status">The public demo sends mail only to Open Suite addresses, such as your colleagues here. Sign up for your own organisation to mail anyone.</div>}
-      {showCc && <div class="line"><label for="c-cc">Cc</label><AddressField id="c-cc" value={f.cc} onValue={setAddr('cc')} /></div>}
-      {showCc && <div class="line"><label for="c-bcc">Bcc</label><AddressField id="c-bcc" value={f.bcc} onValue={setAddr('bcc')} /></div>}
-      <div class="line"><label for="c-subj">Subject</label><input id="c-subj" value={f.subject} onInput={set('subject')} /></div>
-      <div class="compose-body" ref={body} contentEditable role="textbox" aria-multiline="true" aria-label="Message"
-        onInput={() => {
-          draft.current.html = body.current.innerHTML
-          draft.current.text = body.current.innerText
-          touch()
-        }}
-        onDrop={(e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); attach(e.dataTransfer.files) } }} />
-      {files.length > 0 && (
-        <div class="atts" style={{ paddingTop: 10 }}>
-          {files.map((a, i) => (
-            <span class="att" key={i}>
-              <Paperclip size={14} /><span class="ellipsis">{a.name}</span><span class="muted">{a.uploading ? 'Uploading' : bytes(a.size)}</span>
-              <button class="x" aria-label="Remove" onClick={() => { setFiles(files.filter((x) => x !== a)); touch() }}><X size={14} /></button>
-            </span>
-          ))}
-        </div>
-      )}
-      <footer>
-        <Button kind="primary" icon={Send} onClick={submit}>Send</Button>
-        <IconButton icon={Bold} label="Bold" onClick={cmd('bold')} />
-        <IconButton icon={Italic} label="Italic" onClick={cmd('italic')} />
-        <IconButton icon={List} label="Bulleted list" onClick={cmd('insertUnorderedList')} />
-        <IconButton icon={Paperclip} label="Attach files" onClick={() => fileInput.current.click()} />
-        <IconButton icon={FolderOpen} label="Attach from Files" onClick={attachFromFiles} />
-        <input ref={fileInput} type="file" multiple hidden onChange={(e) => { attach(e.target.files); e.target.value = '' }} />
-        <span class="grow" />
-        <IconButton icon={Trash2} label="Discard" onClick={discard} />
-      </footer>
-    </div>
+    </>
   )
 }

@@ -308,6 +308,43 @@ quick reconnect are not offline.
 - Search text goes through `textFilter`: the engine reads a lone "-" as an
   operator and then finds nothing.
 
+## Compose window and mail layout (added 2026-12-09)
+
+`apps/mail-compose.jsx`, `ComposeWindow`, `mailView` and `Splitter` in
+`apps/mail.jsx`, `tests/e2e-mail-view.cjs`.
+
+- **Compose modes.** Minimised (`compose-min`: the title bar only; a click
+  on the bar or the Minus button restores it) holds no Back/Escape step, so
+  Back and Escape act on the page under it and the compose stays. Full
+  screen is centred over a scrim; a click on the scrim returns it. "Open in
+  a new window" (`popOut`) opens a blank window in the click (a browser
+  allows a window only there, not after the save), saves the draft, then
+  points the window at `/mail/compose?draft=&thread=[&group=]`; if the save
+  fails the window closes and the compose comes back. That route renders
+  `ComposeWindow` without the shell (with the file picker): it resumes the
+  draft, closes itself after send, save or discard, and asks before the
+  browser closes it with changes unsaved. Phones (≤ 760 px) have no full
+  screen or pop out; minimised compose sits above the bottom bar.
+- **Bar clicks.** Preact redraws between the button's click handler and
+  the bar's, and Full screen swaps its icon, which takes the event's target
+  off the page; so the bar asks `composedPath()` whether a button was hit,
+  not `target.closest`.
+- **Layout** (`localStorage` `os:mail-view`, the sliders menu beside the
+  search box): reading pane right (default), below, or off (the
+  conversation replaces the list, `.read-back` goes back); the list's width
+  or height is dragged on `.mail-split` (a style change while dragging, saved
+  on release; arrow keys move it 20 px, a double click forgets it), within
+  260 px and leaving the conversation 360 px (CSS `min()`, so a smaller
+  window never breaks a saved size); density spacious or compact (two lines,
+  one line when the pane is below or off). Phones keep one column; the menu
+  offers density only there.
+- **Tests.** `tests/e2e-mail-view.cjs` covers all of this at 1440 × 900,
+  412 × 915 and 360 × 780 and times the interactions (each under 100 ms).
+  It stubs `window.open` (a real one would come to the front) and opens the
+  popped window itself in a background tab that shares the sign-in
+  (`open({ beside: page })` in `tests/browser.cjs`), with `window.close`
+  stubbed.
+
 ## The parts added on 2026-11-22
 
 - **Search** (`server/search.go`, `lib/search.js`, `lib/search-sources.js`).

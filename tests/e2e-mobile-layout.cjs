@@ -168,7 +168,7 @@ const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]
         await page.waitForTimeout(500)
       } },
       { name: 'compose', to: '/mail', ready: '.mrow', then: async () => {
-        const back = await page.$('.read-bar .only-narrow:visible')
+        const back = await page.$('.read-bar .read-back:visible')
         if (back) await back.click()
         await page.click('.mail-narrow button:has-text("Compose"):visible, .mail-side button:visible')
         await page.waitForSelector('.compose')
@@ -197,7 +197,7 @@ const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]
     const reset = async () => {
       await page.keyboard.press('Escape')
       await page.keyboard.press('Escape')
-      const close = await page.$('.compose header .icon-btn')
+      const close = await page.$('.compose header [aria-label="Save and close"]')
       if (close) await close.click()
     }
 
