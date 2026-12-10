@@ -29,9 +29,13 @@ exports.connect = async function connect() {
 
   // beside: a page whose storage (sign-in, device copies) the new tab
   // shares, as a window the app opens itself would; otherwise its own.
-  async function open({ width = 1440, height = 900, beside } = {}) {
+  // persistent: the browser's own profile, for what a throwaway one cannot
+  // do (push messages); it keeps the sign-in after the run.
+  async function open({ width = 1440, height = 900, beside, persistent } = {}) {
     let browserContextId
-    if (beside) {
+    if (persistent) {
+      browserContextId = undefined
+    } else if (beside) {
       const s = await beside.context().newCDPSession(beside)
       try {
         browserContextId = (await s.send('Target.getTargetInfo')).targetInfo.browserContextId
@@ -73,7 +77,7 @@ exports.connect = async function connect() {
     await browser.close()
   }
 
-  return { open, close, pages }
+  return { open, close, pages, cdp, browser }
 }
 
 exports.login = async function login(page, user, pass) {

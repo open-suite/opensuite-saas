@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { Plus, Paperclip, FolderOpen, SendHorizontal, Video, MoreHorizontal, UserPlus, LogOut, MessageSquare, ArrowLeft, FileDown } from 'lucide-preact'
+import { Plus, Paperclip, FolderOpen, SendHorizontal, Video, MoreHorizontal, UserPlus, LogOut, MessageSquare, ArrowLeft, FileDown, Bell, BellOff } from 'lucide-preact'
 import { pickFromFiles, fetchFile } from '../lib/files.js'
 import './chat.css'
 import { signal } from '@preact/signals'
@@ -7,7 +7,7 @@ import { boot, people, peopleByMx, user, toast, meetings } from '../lib/store.js
 import { parts, navigate, up } from '../lib/router.js'
 import {
   rooms, chatReady, roomTitle, directPeer, nameOf, sendText, sendFile, markRead, sendTyping, loadOlder,
-  createRoom, inviteTo, leaveRoom, mediaUrl, shown, isDraft, directRoom, draftRoom,
+  createRoom, inviteTo, leaveRoom, mediaUrl, shown, isDraft, directRoom, draftRoom, muted, setMuted,
 } from '../lib/matrix.js'
 import { layout, listNames, meetCodeIn, shotBox, keepsEnd, MEET_NOTE } from '../lib/chat-view.js'
 import { newMeeting, meetLink } from '../lib/docs.js'
@@ -288,7 +288,7 @@ export function Chat() {
               <a key={r.id} href={roomPath(r.id)} class={cx('conv', roomId === r.id && 'on', r.unread > 0 && 'unread')}>
                 <Avatar name={title} id={peer ? peopleByMx.value[peer]?.id || peer : r.id} size={34} />
                 <span class="t">
-                  <div class="row" style={{ gap: 6 }}><span class="name ellipsis grow">{title}</span><span class="muted" style={{ fontSize: 11.5 }}>{r.timeline.length ? when(r.ts) : ''}</span></div>
+                  <div class="row" style={{ gap: 6 }}><span class="name ellipsis grow">{title}</span>{muted.value[r.id] && <BellOff size={13} class="muted" aria-label="Notifications off" />}<span class="muted" style={{ fontSize: 11.5 }}>{r.timeline.length ? when(r.ts) : ''}</span></div>
                   <div class="last ellipsis">{r.typing?.length ? 'typing…' : preview(r)}</div>
                 </span>
                 {r.unread > 0 && <span class="count">{r.unread}</span>}
@@ -322,6 +322,9 @@ export function Chat() {
               {!room.draft && (
                 <Menu align="right" trigger={<IconButton icon={MoreHorizontal} label="More" />} items={[
                   { label: 'Add people', icon: UserPlus, onSelect: () => setDialog('invite') },
+                  muted.value[room.id]
+                    ? { label: 'Turn notifications on', icon: Bell, onSelect: () => setMuted(room.id, false).catch(() => toast("Notifications couldn't be turned on. Try again.", 'error')) }
+                    : { label: 'Mute notifications', icon: BellOff, onSelect: () => setMuted(room.id, true).catch(() => toast("The conversation couldn't be muted. Try again.", 'error')) },
                   { divider: true },
                   { label: 'Leave conversation', icon: LogOut, danger: true, onSelect: () => setDialog('leave') },
                 ]} />

@@ -100,6 +100,11 @@ func (s *Server) chatEnsure(ctx context.Context, u *User) {
 	u.MxToken = tok
 	s.w.Exec(`UPDATE users SET mx_token = ? WHERE id = ?`, tok, u.ID)
 	s.chatSetName(u)
+	// A pusher belongs to the session that made it: a new one is set again.
+	var subs int
+	if s.r.QueryRow(`SELECT count(*) FROM push_subs WHERE user_id = ?`, u.ID).Scan(&subs); subs > 0 {
+		go s.chatPusherSync(u.ID)
+	}
 }
 
 // handleChatToken gives a browser the current chat token after its own was

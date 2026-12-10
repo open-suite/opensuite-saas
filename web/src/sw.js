@@ -79,6 +79,96 @@ async function shell() {
   return caches.match(SHELL, { cacheName: CACHE })
 }
 
+// Push notifications (server/push.go). Each message is one of chat, call or
+// mail, and carries a tag: one notification per conversation, room or call,
+// so a second message replaces the first (its lines gathered underneath).
+// Nothing shows while the app is on screen and in use: the person is
+// already looking at it. Safari takes a subscription away after a few
+// messages that show nothing, so there every message shows.
+const webkit = /Safari/.test(navigator.userAgent) && !/Chrome|Chromium|Android/.test(navigator.userAgent)
+
+async function inUse() {
+  const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  return wins.some((c) => c.focused && c.visibilityState === 'visible')
+}
+
+async function showPush(m) {
+  const reg = self.registration
+  const open = await reg.getNotifications({ tag: m.tag })
+  if (m.close) {
+    // A call answered or declined, here or on another device. Closed if it
+    // is showing; told quietly otherwise, as a push must show something.
+    for (const n of open) n.close()
+    if (webkit || (open.length && !(await inUse()))) {
+      await reg.showNotification(m.title || 'Call', { tag: m.tag, body: m.body || '', silent: true, icon: '/icon-192.png', badge: '/badge.png', data: { url: m.url || '/chat' } })
+    }
+    return
+  }
+  // A call rings even over the app: a chat message about it is easy to miss.
+  if (m.kind !== 'call' && !webkit && (await inUse())) return
+  const data = { url: m.url || '/', kind: m.kind, lines: [] }
+  let body = m.body || ''
+  if (m.kind === 'chat') {
+    // The conversation's last few messages, newest last.
+    data.lines = [...(open[0]?.data?.lines || []), body].slice(-4)
+    body = data.lines.join('\n')
+  }
+  const opts = { tag: m.tag, body, data, icon: '/icon-192.png', badge: '/badge.png', timestamp: m.ts || Date.now(), renotify: true }
+  if (m.ring) {
+    Object.assign(opts, { requireInteraction: true, vibrate: [400, 200, 400, 200, 400, 200, 400], actions: [{ action: 'join', title: 'Join' }, { action: 'decline', title: 'Decline' }] })
+  }
+  await reg.showNotification(m.title, opts)
+}
+
+self.addEventListener('push', (e) => {
+  let m
+  try {
+    m = e.data.json()
+  } catch {
+    return
+  }
+  e.waitUntil(showPush(m))
+})
+
+// A click (or Join) opens the app where the notification points: an open
+// window is brought forward and moves there itself, without a reload.
+async function openApp(url) {
+  const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  const win = wins.find((c) => c.focused) || wins.find((c) => c.visibilityState === 'visible') || wins[0]
+  if (win) {
+    await win.focus().catch(() => {})
+    win.postMessage({ type: 'os-open', url })
+    return
+  }
+  await self.clients.openWindow(url)
+}
+
+self.addEventListener('notificationclick', (e) => {
+  const n = e.notification
+  const url = n.data?.url || '/'
+  n.close()
+  if (e.action === 'decline') {
+    const code = url.split('/meet/')[1]
+    e.waitUntil(code ? fetch(`/api/push/calls/${encodeURIComponent(code)}/decline`, { method: 'POST', credentials: 'same-origin' }).catch(() => {}) : Promise.resolve())
+    return
+  }
+  e.waitUntil(openApp(url))
+})
+
+// The browser renewed the subscription: the server moves the device's
+// choices to the new one.
+self.addEventListener('pushsubscriptionchange', (e) => {
+  e.waitUntil((async () => {
+    const old = e.oldSubscription
+    const sub = e.newSubscription || (old && await self.registration.pushManager.subscribe(old.options))
+    if (!sub) return
+    await fetch('/api/push/subscribe', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subscription: sub.toJSON(), replaces: old?.endpoint || '' }),
+    })
+  })().catch(() => {}))
+})
+
 const passthrough =/^\/(api|_matrix|lk|\.well-known)\//
 
 self.addEventListener('fetch', (e) => {

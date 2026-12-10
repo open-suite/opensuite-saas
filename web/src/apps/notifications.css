@@ -1,0 +1,6 @@
+.nt-list { display: flex; flex-direction: column; gap: 2px; }
+.nt-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; cursor: pointer; }
+.nt-row input { margin: 3px 0 0; width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
+.nt-row b { display: block; font-weight: 550; }
+.nt-row span { color: var(--muted); font-size: 13px; }
+.nt-row.nt-off { cursor: default; opacity: 0.6; }

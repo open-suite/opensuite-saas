@@ -191,6 +191,11 @@ client, including the OAuth flow) without a browser.
 - Slides: presentations with text, shapes and pictures, layouts and themes,
   speaker notes, a presenter view, live collaboration; PowerPoint import and
   export; print to PDF.
+- Notifications: new chat messages, incoming calls (with Join and Decline)
+  and new mail in the Inbox reach the device when the app is closed, on
+  desktop and on phones (on iPhone and iPad once the app is added to the
+  home screen). Each device turns chat, calls and mail on or off in Account
+  settings, and any conversation can be muted.
 - Search: one box (Ctrl/Cmd+K or "/") over people, contacts, documents and
   their contents, files, calendar, mail, chat and meetings.
 - Home: today's agenda, recent documents, inbox, conversations and meeting

@@ -345,6 +345,61 @@ quick reconnect are not offline.
   (`open({ beside: page })` in `tests/browser.cjs`), with `window.close`
   stubbed.
 
+## Push notifications (added 2026-12-10)
+
+`server/webpush.go`, `push.go`, `pushchat.go`, `pushmail.go`; `web/src/sw.js`
+(push, notificationclick); `apps/notifications.jsx` (Account →
+Notifications); `tests/e2e-push.cjs`.
+
+- **Web Push, our own code.** VAPID (RFC 8292) and aes128gcm (RFC 8291) on
+  the Go standard library; `TestPushEncryptionVector` checks the RFC's
+  vector. The VAPID key is derived from `OS_SECRET` (`derive("vapid")`): no
+  file, nothing in install.sh, and it never changes unless the secret does
+  (which would invalidate every subscription). Endpoints must be on the
+  browsers' push services (`pushHosts`: Google, Mozilla, Apple, Microsoft);
+  anything else is refused (no SSRF). The services only see ciphertext.
+- **Devices.** `push_subs`, one row per browser subscription, with three
+  switches (chat, calls, mail). Removed on 404/410 from the push service, on
+  "all switches off", and for the demo organisation on every reset. Permission
+  is only asked when a switch is turned on.
+- **Chat and calls** come from the chat engine: one HTTP pusher per person
+  (`chatPusherSync`) with this server as gateway
+  (`POST /_matrix/push/v1/notify`). The engine applies push rules, so mutes
+  (an override rule with no actions, rule id = room id, set by `setMuted` in
+  `lib/matrix.js`) and own messages never arrive. Tuwunel refuses gateways
+  on private addresses, so the pusher points at `https://<domain>/…` and nginx
+  passes that one path to the app (`OS_PUSH_GATEWAY` overrides it locally).
+  The pushkey carries an HMAC; unknown keys are returned as rejected and the
+  engine drops the pusher. A JWT-made chat account has no push rules until
+  `GET /pushrules/global/` is called once; `setMuted` does that on a 404.
+- **New conversations are invitations.** With the app closed nobody accepts
+  them, and the engine pushes nothing for a room you are not in. The gateway
+  gets the invitation (`.m.rule.invite_for_me`), accepts it as the app would,
+  and tells what was said before the join (`chatAccept`).
+- **Calls** are the Meet button's message (`Join the meeting: …/meet/<code>`).
+  It rings ("X is calling", Join/Decline, requireInteraction, tag
+  `call:<room>`) for 45 s, then becomes "Missed call". Joining (meet.go, or
+  LiveKit's `participant_joined` webhook at `/api/meet/events`, set in
+  livekit.yaml by install.sh) or Decline on any device sends a close push
+  with the same tag.
+- **Mail** is a goroutine per person with mail on, holding the mail engine's
+  JMAP event source (Email changes), then Email/changes + Email/get: unseen,
+  non-draft, in the Inbox, not from themselves, received in the last 15 min.
+  Own mailbox only, not group mailboxes.
+- **Service worker** shows nothing while a window of the app is focused and
+  visible (Safari excepted: it revokes silent pushes), stacks a
+  conversation's lines under one tag, and on click focuses a window and
+  routes it (`os-open` message) or opens one.
+- **Platform limits.** iOS only pushes to an app added to the home screen
+  (16.4+), with no action buttons or requireInteraction. A PWA cannot ring
+  like a phone call on a locked phone (no CallKit/ConnectionService).
+- **Testing.** Chrome for Testing cannot receive from Google's push service,
+  so `tests/e2e-push.cjs` with `OS_E2E_PUSH_SERVICE` plays the push service
+  (the app must run with the same `OS_PUSH_TEST_SERVICE`) and hands each
+  decrypted message to the service worker through DevTools. Chat needs a
+  chat engine: locally, Tuwunel in podman with `ip_range_denylist = []` and
+  `OS_PUSH_GATEWAY=http://host.containers.internal:<port>/_matrix/push/v1/notify`.
+
 ## The parts added on 2026-11-22
 
 - **Search** (`server/search.go`, `lib/search.js`, `lib/search-sources.js`).
