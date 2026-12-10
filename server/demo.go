@@ -304,6 +304,15 @@ func (s *Server) resetDemo(ctx context.Context) error {
 		return errf("the demo organisation %s does not exist", s.demo.org)
 	}
 	at := time.Now()
+	// The story's mail and messages are not news to anyone, and the devices
+	// visitors subscribed go with the rest of their day (push.go).
+	s.pushQuietOrg(s.demo.org, time.Hour)
+	defer s.pushQuietOrg(s.demo.org, time.Minute)
+	for _, id := range s.orgIDs(`SELECT DISTINCT p.user_id FROM push_subs p JOIN users u ON u.id = p.user_id WHERE u.org_id = ?`, s.demo.org) {
+		s.w.Exec(`DELETE FROM push_subs WHERE user_id = ?`, id)
+		s.chatPusherSync(id)
+	}
+	s.mailPushSync()
 	people, err := s.demoPeople(seed)
 	if err != nil {
 		return err

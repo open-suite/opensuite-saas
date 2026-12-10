@@ -242,3 +242,6 @@ function refreshBootSoon() {
 
 // The service worker, and offering a newer build when one is deployed.
 startUpdates()
+// A notification clicked while the app is open: the service worker brings
+// this window forward and says where to go.
+navigator.serviceWorker?.addEventListener('message', (e) => e.data?.type === 'os-open' && navigate(e.data.url))

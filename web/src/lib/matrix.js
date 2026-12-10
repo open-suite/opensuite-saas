@@ -11,6 +11,10 @@ import { fileMessage } from './chat-view.js'
 // { [roomId]: room } where room = { id, name, members, timeline, unread, prev, typing, ts }
 export const rooms = signal({})
 export const chatReady = signal(false)
+// { [roomId]: true } for conversations whose notifications are off. They are
+// the chat engine's push rules, so the engine itself keeps quiet about them
+// (no notification reaches any device) and every device shows the same.
+export const muted = signal({})
 
 let since = null
 let running = false
@@ -51,8 +55,56 @@ const persist = debounce(() => {
     if (r.draft) continue
     slim[id] ={ ...r, timeline: r.timeline.filter((e) => !e.pending).slice(-KEEP), typing: [] }
   }
-  kvSet('chat', { since, rooms: slim, user: me() })
+  kvSet('chat', { since, rooms: slim, user: me(), muted: muted.value })
 }, 800)
+
+// mutedIn reads the conversations kept quiet from the push rules: a rule
+// named after the room that does nothing when it matches (as other Matrix
+// apps write it), or a room rule that says not to notify.
+function mutedIn(rules) {
+  const out = {}
+  const quiet = (r) => r.enabled !== false && (!r.actions?.length || r.actions.includes('dont_notify'))
+  for (const r of rules?.global?.override || []) if (r.rule_id?.startsWith('!') && quiet(r)) out[r.rule_id] = true
+  for (const r of rules?.global?.room || []) if (r.rule_id?.startsWith('!') && quiet(r)) out[r.rule_id] = true
+  return out
+}
+
+// setMuted turns a conversation's notifications off or on, at once on screen
+// and then on the server; a refusal puts it back.
+export async function setMuted(roomId, on) {
+  const before = muted.value
+  const next = { ...before }
+  if (on) next[roomId] = true
+  else delete next[roomId]
+  muted.value = next
+  persist()
+  const path = `/pushrules/global/override/${encodeURIComponent(roomId)}`
+  const rule = { conditions: [{ kind: 'event_match', key: 'room_id', pattern: roomId }], actions: [] }
+  try {
+    if (on) {
+      // An account made at sign-in has no push rules yet, and the engine
+      // refuses to add to them (404) until they have been read once, which
+      // makes them.
+      await mx('PUT', path, rule).catch(async (e) => {
+        if (e.message !== 'chat 404') throw e
+        await mx('GET', '/pushrules/global/')
+        await mx('PUT', path, rule)
+      })
+    } else {
+      await mx('DELETE', path).catch(() => {})
+      await mx('DELETE', `/pushrules/global/room/${encodeURIComponent(roomId)}`).catch(() => {})
+    }
+  } catch (e) {
+    muted.value = before
+    persist()
+    throw e
+  }
+}
+
+// A conversation read here needs no notification on this device any more.
+function clearNotes(roomId) {
+  navigator.serviceWorker?.getRegistration?.().then((reg) => reg?.getNotifications({ tag: 'chat:' + roomId })).then((ns) => ns?.forEach((n) => n.close())).catch(() => {})
+}
 
 function commit(next) {
   rooms.value = next
@@ -108,6 +160,8 @@ function applyState(room, ev) {
 }
 
 function applySync(data) {
+  const rules = data.account_data?.events?.find((e) => e.type === 'm.push_rules')
+  if (rules) muted.value = mutedIn(rules.content)
   const next = { ...rooms.value }
   for (const [id, j] of Object.entries(data.rooms?.join || {})) {
     const room = { id, name: '', members: {}, timeline: [], unread: 0, typing: [], ts: 0, ...next[id] }
@@ -197,7 +251,7 @@ const filter = JSON.stringify({
   // direct conversation, so it must be complete, not inferred from senders.
   room: { timeline: { limit: 40 }, state: { lazy_load_members: false }, account_data: { types: [] } },
   presence: { types: [] },
-  account_data: { types: [] },
+  account_data: { types: ['m.push_rules'] },
 })
 
 async function loop() {
@@ -230,6 +284,7 @@ export async function startChat() {
   if (saved?.user === me() && saved.rooms) {
     since = saved.since
     rooms.value = saved.rooms
+    muted.value = saved.muted || {}
     unread.value = { ...unread.value, chat: Object.values(saved.rooms).reduce((n, r) => n + (r.unread || 0), 0) }
     chatReady.value = true
     knew()
@@ -310,6 +365,7 @@ export async function markRead(roomId) {
   const last = [...room.timeline].reverse().find((e) => !e.pending && e.id?.startsWith('$'))
   if (room.unread) commit({ ...rooms.value, [roomId]: { ...room, unread: 0 } })
   if (last && room.readUpTo !== last.id) {
+    clearNotes(roomId)
     room.readUpTo = last.id
     mx('POST', `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(last.id)}`, {}).catch(() => {})
   }

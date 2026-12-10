@@ -22,6 +22,16 @@ export function Connect({ view, fallback = null, ...props }) {
   return View ? <View {...props} /> : fallback
 }
 
+// The Notifications card is its own small chunk, fetched when Account opens.
+const notifications = signal(null)
+function Notifications() {
+  useEffect(() => {
+    if (!notifications.value) import('./notifications.jsx').then((m) => (notifications.value = m.Notifications), () => {})
+  }, [])
+  const View = notifications.value
+  return View ? <View /> : null
+}
+
 // squarePicture crops a chosen picture to its middle square and shrinks it
 // to 256 pixels, so what is stored is small whatever the camera made.
 async function squarePicture(file) {
@@ -153,6 +163,7 @@ export function Account() {
             </>
           )}
         </form>
+        <Notifications />
         <Connect view="MailImport" />
         <Connect view="Tokens" />
         <Button kind="danger" onClick={signOut}>Sign out</Button>

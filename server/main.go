@@ -54,6 +54,14 @@ type Config struct {
 	AcmeEmail string
 	AcmeURL   string
 	CertDir   string
+
+	// PushGateway is where the chat engine sends notifications (pushchat.go);
+	// default https://<Domain>/_matrix/push/v1/notify.
+	PushGateway string
+	// PushTestService (development and tests only) is the address of a
+	// stand-in push service that subscriptions may also point at, since a
+	// test browser cannot reach a real one (tests/e2e-push.cjs).
+	PushTestService string
 }
 
 type Server struct {
@@ -151,6 +159,8 @@ func main() {
 	cfg.MatrixName = env("OS_MATRIX_NAME", cfg.Domain)
 	cfg.MailHost = env("OS_MAIL_HOST", cfg.Domain)
 	cfg.CertDir = env("OS_CERTS", cfg.DataDir+"/certs")
+	cfg.PushGateway = env("OS_PUSH_GATEWAY", "https://"+cfg.Domain+"/_matrix/push/v1/notify")
+	cfg.PushTestService = strings.TrimRight(env("OS_PUSH_TEST_SERVICE", ""), "/")
 	if len(cfg.Secret) < 32 {
 		log.Fatal("OS_SECRET must be set to at least 32 characters")
 	}
@@ -217,6 +227,7 @@ func main() {
 	go s.mailGroupware(ctx)
 	go s.deliveryWatch(ctx)
 	go s.relayEnsureAll()
+	go s.pushStart(ctx)
 	if s.demo != nil {
 		go s.demoSchedule(ctx)
 	}
@@ -294,6 +305,15 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("POST /api/meet/{code}/join", s.handleMeetJoin)
 
 	m.HandleFunc("POST /api/chat/token", s.auth(s.handleChatToken))
+
+	// push notifications (push.go); the chat engine's push gateway and the
+	// video engine's webhook verify their callers themselves
+	m.HandleFunc("GET /api/push", s.auth(s.handlePushGet))
+	m.HandleFunc("POST /api/push/subscribe", s.auth(s.handlePushSubscribe))
+	m.HandleFunc("POST /api/push/unsubscribe", s.auth(s.handlePushUnsubscribe))
+	m.HandleFunc("POST /api/push/calls/{code}/decline", s.auth(s.handleCallDecline))
+	m.HandleFunc("POST /_matrix/push/v1/notify", s.handlePushGateway)
+	m.HandleFunc("POST /api/meet/events", s.handleMeetEvents)
 
 	// mail: one JMAP endpoint, proxied with the caller's mailbox credentials
 	m.HandleFunc("POST /api/mail/jmap", s.auth(s.handleJMAP))

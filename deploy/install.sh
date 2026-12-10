@@ -232,6 +232,12 @@ rtc:
   node_ip: $PUBLIC_IP
 keys:
   $OS_LIVEKIT_KEY: $OS_LIVEKIT_SECRET
+# Joins and ends of meetings, so a call's notification stops ringing
+# (server/pushchat.go).
+webhook:
+  api_key: $OS_LIVEKIT_KEY
+  urls:
+    - http://127.0.0.1:8600/api/meet/events
 logging:
   level: warn
 EOF

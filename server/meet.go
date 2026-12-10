@@ -109,6 +109,8 @@ func (s *Server) handleMeetJoin(w http.ResponseWriter, r *http.Request) {
 	identity, name, host := "", "", false
 	if u := s.sessionUser(r); u != nil {
 		identity, name, host = u.ID, u.Name, u.ID == owner
+		// Joining answers a call to this meeting (pushchat.go).
+		go s.callAnswered(code, u.ID)
 	} else {
 		if !s.lim.allow("meet:"+clientIP(r), 30, 10*time.Minute) {
 			fail(w, 429, "Too many attempts. Try again shortly.")
