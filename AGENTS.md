@@ -393,8 +393,9 @@ Notifications); `tests/e2e-push.cjs`.
 - **Platform limits.** iOS only pushes to an app added to the home screen
   (16.4+), with no action buttons or requireInteraction. A PWA cannot ring
   like a phone call on a locked phone (no CallKit/ConnectionService).
-- **Testing.** Chrome for Testing cannot receive from Google's push service,
-  so `tests/e2e-push.cjs` with `OS_E2E_PUSH_SERVICE` plays the push service
+- **Testing.** Against the demo, `tests/e2e-push.cjs` uses Google's real push
+  service (the persistent Chrome receives, when chrome://gcm-internals shows a
+  connection). Locally, with `OS_E2E_PUSH_SERVICE`, it plays the push service
   (the app must run with the same `OS_PUSH_TEST_SERVICE`) and hands each
   decrypted message to the service worker through DevTools. Chat needs a
   chat engine: locally, Tuwunel in podman with `ip_range_denylist = []` and
