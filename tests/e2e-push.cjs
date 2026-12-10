@@ -9,10 +9,12 @@
 //   OS_E2E_PUSH_SERVICE=http://127.0.0.1:9911 node tests/e2e-push.cjs
 //
 // The push service. A browser subscribes with its maker's push service
-// (Chrome: Google's), and the test browser, Chrome for Testing, has no
-// connection to it: it can subscribe but never receives
-// (chrome://gcm-internals: "Connection Client Created false"). So with
-// OS_E2E_PUSH_SERVICE the check plays the push service itself: the
+// (Chrome: Google's), which only reaches a server on a public address, and
+// the test browser's connection to it comes and goes (chrome://gcm-internals,
+// "Connection Client Created": it was false for a whole afternoon on
+// 2026-12-10). Against a real installation (the demo) the real service is
+// used; the checks of what the server sent then only wait. With
+// OS_E2E_PUSH_SERVICE (local runs) the check plays the push service: the
 // receiver's page is given a subscription whose endpoint is this process
 // (the server accepts it when started with the same OS_PUSH_TEST_SERVICE),
 // every message the server sends is checked (VAPID signature by the
@@ -21,8 +23,7 @@
 // browser's push service would (DevTools' ServiceWorker.deliverPushMessage).
 // Everything else is the real thing: the chat engine's push rules and its
 // calls to the gateway, the mail engine's change feed, the encryption, the
-// service worker's decisions and the app's routing. Without the setting the
-// browser's own push service is used.
+// service worker's decisions and the app's routing.
 //
 // Push needs the browser's own profile (a throwaway one cannot subscribe),
 // so the receiver signs in there, in a background tab; the sender uses a
@@ -208,9 +209,15 @@ function fakeSubscription({ endpoint, p256dh, auth }) {
       }
       return null
     }
-    const sentTo = async (find, ms = WAIT) => {
+    // What the server sent (from the `from`th message on). Only the stand-in
+    // sees it; with a real push service this waits and answers `true`.
+    const sentTo = async (find, from = 0, ms = WAIT) => {
+      if (!SERVICE) {
+        await sleep(10000)
+        return true
+      }
       for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) {
-        const hit = received.find((r) => find(r.msg))
+        const hit = received.slice(from).find((r) => find(r.msg))
         if (hit) return hit
       }
       return null
@@ -370,8 +377,8 @@ function fakeSubscription({ endpoint, p256dh, auth }) {
       if (again) {
         await inApp('/')
         await click(again.tag, 'decline')
-        const stop = await sentTo((m) => m.kind === 'call' && m.close && received.indexOf(received.find((r) => r.msg === m)) >= before)
-        check(stop?.msg.body === 'Declined on another device' && !(await notes()).some((n) => n.sticky), 'Decline stops the ringing on every device', stop?.msg)
+        const stop = await sentTo((m) => m.kind === 'call' && m.close, before)
+        check(stop && (!SERVICE || stop.msg.body === 'Declined on another device') && !(await notes()).some((n) => n.sticky), 'Decline stops the ringing on every device', stop?.msg)
       } else fail('the second call did not ring')
     }
 
@@ -382,9 +389,9 @@ function fakeSubscription({ endpoint, p256dh, auth }) {
       const before = received.length
       const subject = 'While looking ' + RUN
       await sendMail(subject)
-      const msg = await sentTo((m) => m.body === subject)
+      const msg = await sentTo((m) => m.body === subject, before)
       await sleep(1500)
-      check(msg && received.length > before && !(await notes()).some((n) => n.body === subject), 'with the app in use, the message is sent but nothing shows', msg?.msg)
+      check(msg && !(await notes()).some((n) => n.body === subject), 'with the app in use, nothing shows' + (SERVICE ? ' (the message was sent)' : ''), msg?.msg)
     }
   } catch (e) {
     fail(e.stack || String(e))
