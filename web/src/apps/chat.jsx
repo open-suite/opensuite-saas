@@ -1,36 +1,50 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { Plus, Paperclip, FolderOpen, SendHorizontal, Video, MoreHorizontal, UserPlus, LogOut, MessageSquare, ArrowLeft, FileDown, Bell, BellOff } from 'lucide-preact'
+import {
+  Plus, Paperclip, FolderOpen, SendHorizontal, Video, MoreHorizontal, UserPlus, LogOut, MessageSquare, ArrowLeft, FileDown, Bell, BellOff,
+  SmilePlus, MessageSquareText, Pencil, Trash2, X,
+} from 'lucide-preact'
 import { pickFromFiles, fetchFile } from '../lib/files.js'
 import './chat.css'
 import { signal } from '@preact/signals'
 import { boot, people, peopleByMx, user, toast, meetings } from '../lib/store.js'
-import { parts, navigate, up } from '../lib/router.js'
+import { parts, query, navigate, up, useBack } from '../lib/router.js'
 import {
   rooms, chatReady, roomTitle, directPeer, nameOf, sendText, sendFile, markRead, sendTyping, loadOlder,
   createRoom, inviteTo, leaveRoom, mediaUrl, shown, isDraft, directRoom, draftRoom, muted, setMuted,
+  react, editMessage, deleteMessage, loadThread, fetchEvent,
 } from '../lib/matrix.js'
 import { layout, listNames, meetCodeIn, shotBox, keepsEnd, MEET_NOTE } from '../lib/chat-view.js'
+import { editOf, reactionGroups, threadOf, lastMine } from '../lib/chat-rel.js'
+import { QUICK, findEmoji, recentEmoji, noteEmoji } from '../lib/emoji.js'
 import { newMeeting, meetLink } from '../lib/docs.js'
 import { cx, clock, dayLabel, bytes, when, saveUrl } from '../lib/util.js'
-import { Avatar, Button, Empty, Field, IconButton, Menu, Modal } from '../ui.jsx'
+import { Avatar, Button, Empty, Field, IconButton, Menu, Modal, keepFocus } from '../ui.jsx'
 
 const roomPath = (id) => '/chat/' + encodeURIComponent(id)
+const threadPath = (roomId, root) => roomPath(roomId) + '?thread=' + encodeURIComponent(root)
 
 // lastChat is the conversation open when Chat was left, so the rail brings
 // the person back to it.
 export const lastChat = signal(null)
+// The message being edited in place, and the one waiting to be confirmed
+// for deletion ({ roomId, e }).
+const editing = signal(null)
+const deleting = signal(null)
+// On a touch screen, the message whose actions are showing.
+const tapped = signal(null)
 
 const inRoom = (room) => Object.keys(room.members || {}).filter((m) => room.members[m].in)
+const sent = (e) => !e.pending && !e.failed && !!e.id?.startsWith('$')
 
 // A room with nobody else in it and nothing said is not worth a row: it is
 // what the sync shows of a new direct conversation before its invite lands.
 const listed = (r, me) => r.name || r.timeline.some((e) => e.kind !== 'note') || inRoom(r).some((m) => m !== me)
 
 function preview(room) {
-  const last = [...room.timeline].reverse().find((e) => e.kind !== 'note')
+  const last = [...room.timeline].reverse().find((e) => e.kind !== 'note' && e.kind !== 'gone')
   if (!last) return 'No messages yet'
   const who = last.sender === boot.value.chat.userId ? 'You: ' : ''
-  return who + (last.kind === 'text' ? last.body : last.kind === 'image' ? 'Photo' : last.body || 'File')
+  return who + (last.kind === 'text' ? editOf(room, last)?.body || last.body : last.kind === 'image' ? 'Photo' : last.body || 'File')
 }
 
 // Shot draws a picture from the device when it can (the sender's own copy,
@@ -57,7 +71,7 @@ async function saveFile(e) {
   }
 }
 
-function Text({ body }) {
+function Text({ body, edited }) {
   // Links to our own meetings and documents open inside the app.
   const bits = body.split(/(https?:\/\/[^\s]+)/g)
   return (
@@ -67,8 +81,197 @@ function Text({ body }) {
         const own = b.startsWith(location.origin + '/')
         return own ? <a key={i} href={b.slice(location.origin.length)}>{b}</a> : <a key={i} href={b} target="_blank" rel="noopener noreferrer">{b}</a>
       })}
+      {edited && <span class="ch-edited"> (edited)</span>}
     </div>
   )
+}
+
+const toggleReaction = (roomId, id, key) => {
+  noteEmoji(key)
+  react(roomId, id, key).catch(() => toast("Your reaction couldn't be saved. Try again.", 'error'))
+}
+
+// EmojiPicker: a small searchable panel, placed on the window beside the
+// button that opened it (a scrolling timeline would clip it otherwise).
+function EmojiPicker({ anchor, onPick, onClose }) {
+  const ref = useRef()
+  const input = useRef()
+  const [q, setQ] = useState('')
+  useBack(true, onClose)
+  useEffect(() => {
+    const off = (e) => !ref.current?.contains(e.target) && !anchor.contains(e.target) && onClose()
+    addEventListener('pointerdown', off, true)
+    return () => removeEventListener('pointerdown', off, true)
+  }, [])
+  useLayoutEffect(() => {
+    const at = anchor.getBoundingClientRect()
+    const el = ref.current
+    el.style.left = `${Math.max(8, Math.min(at.right - el.offsetWidth, innerWidth - 8 - el.offsetWidth))}px`
+    el.style.top = `${at.top - 6 - el.offsetHeight >= 8 ? at.top - 6 - el.offsetHeight : Math.min(at.bottom + 6, innerHeight - 8 - el.offsetHeight)}px`
+    input.current.focus()
+  }, [])
+  const found = findEmoji(q)
+  const recent = q ? [] : recentEmoji()
+  return (
+    <div class="ch-emoji" ref={ref} role="dialog" aria-label="Pick an emoji">
+      <input ref={input} class="input" placeholder="Search emoji" value={q} onInput={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && found[0]) { e.preventDefault(); onPick(found[0].char) } }} />
+      <div class="ch-emoji-grid">
+        {recent.length > 0 && <div class="ch-emoji-head">Recent</div>}
+        {recent.map((c) => <button key={'r' + c} type="button" onClick={() => onPick(c)}>{c}</button>)}
+        {recent.length > 0 && <div class="ch-emoji-head">All</div>}
+        {found.map((e) => <button key={e.char} type="button" title={e.words.split(' ')[0]} onClick={() => onPick(e.char)}>{e.char}</button>)}
+        {found.length === 0 && <div class="ch-emoji-head">No emoji match “{q}”</div>}
+      </div>
+    </div>
+  )
+}
+
+function EmojiButton({ onPick, class: cls }) {
+  const [open, setOpen] = useState(false)
+  const btn = useRef()
+  return (
+    <span ref={btn} class={cx('ch-emoji-btn', cls)}>
+      <IconButton icon={SmilePlus} label="Add reaction" size={16} onClick={() => setOpen(!open)} />
+      {open && <EmojiPicker anchor={btn.current} onClose={() => setOpen(false)} onPick={(c) => { setOpen(false); onPick(c) }} />}
+    </span>
+  )
+}
+
+function Reactions({ room, e }) {
+  const me = boot.value.chat.userId
+  const groups = reactionGroups(room, e.id, me)
+  if (!groups.length) return null
+  return (
+    <div class="ch-reacts">
+      {groups.map((g) => {
+        const names = listNames(g.senders.map((s) => (s === me ? 'You' : nameOf(s, room))))
+        return (
+          <button key={g.key} type="button" class={cx('ch-react', g.mine && 'mine')} aria-pressed={g.mine} title={`${names} reacted with ${g.key}`}
+            onMouseDown={keepFocus} onClick={() => toggleReaction(room.id, e.id, g.key)}>
+            <span class="k">{g.key}</span><span class="n">{g.senders.length}</span>
+          </button>
+        )
+      })}
+      <EmojiButton class="ch-react-add" onPick={(k) => toggleReaction(room.id, e.id, k)} />
+    </div>
+  )
+}
+
+// Actions: what can be done with a message, shown on hover (on a touch
+// screen, when it is tapped). Only one's own messages are edited or deleted.
+function Actions({ room, e, inThread }) {
+  const mine = e.sender === boot.value.chat.userId
+  return (
+    <div class="ch-actions" onMouseDown={keepFocus}>
+      {QUICK.map((k) => <button key={k} type="button" class="icon-btn ch-quick" title={'React with ' + k} aria-label={'React with ' + k} onClick={() => toggleReaction(room.id, e.id, k)}>{k}</button>)}
+      <EmojiButton onPick={(k) => toggleReaction(room.id, e.id, k)} />
+      {!inThread && <IconButton icon={MessageSquareText} label="Reply in thread" size={16} onClick={() => navigate(threadPath(room.id, e.id))} />}
+      {mine && e.kind === 'text' && <IconButton icon={Pencil} label="Edit message" size={16} onClick={() => (editing.value = e.id)} />}
+      {mine && <IconButton icon={Trash2} label="Delete message" size={16} onClick={() => (deleting.value = { roomId: room.id, e })} />}
+    </div>
+  )
+}
+
+// EditBox edits a message in place: Enter saves, Escape cancels, and an
+// emptied message is offered for deletion.
+function EditBox({ room, e, body }) {
+  const [text, setText] = useState(body)
+  const ta = useRef()
+  useLayoutEffect(() => {
+    const el = ta.current
+    el.focus()
+    el.setSelectionRange(el.value.length, el.value.length)
+  }, [])
+  useLayoutEffect(() => {
+    const el = ta.current
+    el.style.height = 'auto'
+    el.style.height = Math.min(240, el.scrollHeight) + 'px'
+  }, [text])
+  const cancel = () => (editing.value = null)
+  const save = () => {
+    const next = text.trim()
+    editing.value = null
+    if (!next) deleting.value = { roomId: room.id, e }
+    else if (next !== body) editMessage(room.id, e, next).catch(() => toast("Your edit couldn't be saved. Try again.", 'error'))
+  }
+  return (
+    <div class="ch-edit">
+      <textarea ref={ta} rows={1} value={text} aria-label="Edit message" onInput={(ev) => setText(ev.target.value)}
+        onKeyDown={(ev) => {
+          if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); save() }
+          if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancel() }
+        }} />
+      <div class="ch-edit-bar"><span class="muted">Escape to cancel · Enter to save</span><Button onClick={cancel}>Cancel</Button><Button kind="primary" onClick={save}>Save</Button></div>
+    </div>
+  )
+}
+
+// ThreadLink sits under a message that has replies and opens its thread.
+function ThreadLink({ room, e, info }) {
+  return (
+    <a class="ch-thread-link" href={threadPath(room.id, e.id)}>
+      {info.people.slice(0, 3).map((p) => <Avatar key={p} name={nameOf(p, room)} id={peopleByMx.value[p]?.id || p} size={20} />)}
+      <b>{info.count} {info.count === 1 ? 'reply' : 'replies'}</b>
+      {info.ts > 0 && <span class="muted">Last reply {when(info.ts)}</span>}
+    </a>
+  )
+}
+
+function Message({ room, e, first, inThread }) {
+  const name = nameOf(e.sender, room)
+  const edit = e.kind === 'text' ? editOf(room, e) : null
+  const info = !inThread && threadOf(room, e)
+  const isEditing = editing.value === e.id
+  const tap = (ev) => {
+    if (!matchMedia('(hover: none)').matches || ev.target.closest('a, button, textarea, img')) return
+    tapped.value = tapped.value === e.id ? null : e.id
+  }
+  if (e.kind === 'gone') {
+    return (
+      <div class="bubble-row first ch-gone">
+        <div class="gutter" />
+        <div class="grow">
+          <div class="text muted">This message was deleted.</div>
+          {info && <ThreadLink room={room} e={e} info={info} />}
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div class={cx('bubble-row', first && 'first', e.pending && 'pending', e.failed && 'failed', isEditing && 'ch-editing', tapped.value === e.id && 'ch-sel')} onClick={tap}>
+      <div class="gutter">{first ? <Avatar name={name} id={peopleByMx.value[e.sender]?.id || e.sender} size={34} /> : <time class="ch-at">{clock(e.ts)}</time>}</div>
+      <div class="grow">
+        {first && <div class="who"><b>{name}</b><time>{clock(e.ts)}</time></div>}
+        {isEditing ? <EditBox room={room} e={e} body={edit?.body || e.body} /> : e.kind === 'text' && <Text body={edit?.body || e.body} edited={!!edit} />}
+        {e.kind === 'image' && <Shot e={e} />}
+        {e.kind === 'file' && (
+          <button class="att" style={{ marginTop: 4, background: 'transparent' }} onClick={() => saveFile(e)}>
+            <FileDown size={15} /><span class="ellipsis">{e.body}</span>{e.size && <span class="muted">{bytes(e.size)}</span>}
+          </button>
+        )}
+        {e.failed && (
+          <div class="muted" style={{ fontSize: 12 }}>
+            Not sent. Check your connection and try again. <button type="button" class="ch-link" onClick={() => deleteMessage(room.id, e)}>Remove</button>
+          </div>
+        )}
+        <Reactions room={room} e={e} />
+        {info && <ThreadLink room={room} e={e} info={info} />}
+      </div>
+      {sent(e) && !isEditing && <Actions room={room} e={e} inThread={inThread} />}
+    </div>
+  )
+}
+
+// useStick keeps a scrolling list at its end while the reader is there,
+// however its content grows (a message, a reaction, an edit, a picture).
+function useStick(ref, stick) {
+  useEffect(() => {
+    const el = ref.current
+    const ro = new ResizeObserver(() => stick.current && (el.scrollTop = el.scrollHeight))
+    ro.observe(el.firstElementChild)
+    return () => ro.disconnect()
+  }, [])
 }
 
 function Timeline({ room }) {
@@ -76,6 +279,7 @@ function Timeline({ room }) {
   const stick = useRef(true)
   const [older, setOlder] = useState(!!room.prev)
   const fetching = useRef(false)
+  useStick(ref, stick)
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -123,41 +327,68 @@ function Timeline({ room }) {
       out.push(<div class="note-row" key={key}>{e.by ? `${nameOf(e.by, room)} added ${nameOf(e.who, room)}` : `${nameOf(e.who, room)} ${e.body}`}</div>)
       continue
     }
-    const name = nameOf(e.sender, room)
-    out.push(
-      <div class={cx('bubble-row', first && 'first', e.pending && 'pending', e.failed && 'failed')} key={key}>
-        <div class="gutter">{first && <Avatar name={name} id={peopleByMx.value[e.sender]?.id || e.sender} size={34} />}</div>
-        <div class="grow">
-          {first && <div class="who"><b>{name}</b><time>{clock(e.ts)}</time></div>}
-          {e.kind === 'text' && <Text body={e.body} />}
-          {e.kind === 'image' && <Shot e={e} />}
-          {e.kind === 'file' && (
-            <button class="att" style={{ marginTop: 4, background: 'transparent' }} onClick={() => saveFile(e)}>
-              <FileDown size={15} /><span class="ellipsis">{e.body}</span>{e.size && <span class="muted">{bytes(e.size)}</span>}
-            </button>
-          )}
-          {e.failed && <div class="muted" style={{ fontSize: 12 }}>Not sent. Check your connection and try again.</div>}
-        </div>
-      </div>,
-    )
+    out.push(<Message key={key} room={room} e={e} first={first} />)
   }
   return (
     <div class="timeline" ref={ref} onScroll={onScroll}>
-      <div class="pad" />
-      {room.timeline.length === 0 && <div class="note-row">This is the start of the conversation.</div>}
-      {out}
+      <div class="ch-body">
+        {room.timeline.length === 0 && <div class="note-row">This is the start of the conversation.</div>}
+        {out}
+      </div>
     </div>
   )
 }
 
-function Composer({ room }) {
+// Thread: a message and its replies, beside the conversation. Replies this
+// device has not seen (an older thread) are fetched as it opens.
+function Thread({ room, rootId }) {
+  const ref = useRef()
+  const stick = useRef(true)
+  const [fetched, setFetched] = useState(null)
+  const root = room.timeline.find((e) => e.id === rootId) || (fetched?.id === rootId ? fetched : null)
+  const replies = room.threads?.[rootId] || []
+  const close = () => up(roomPath(room.id))
+  useStick(ref, stick)
+  useEffect(() => {
+    stick.current = true
+    loadThread(room.id, rootId).catch(() => {})
+    if (!room.timeline.some((e) => e.id === rootId)) fetchEvent(room.id, rootId).then(setFetched).catch(() => {})
+  }, [room.id, rootId])
+  useLayoutEffect(() => {
+    if (stick.current) ref.current.scrollTop = ref.current.scrollHeight
+    if (document.visibilityState === 'visible') markRead(room.id)
+  }, [replies.length])
+  const count = threadOf(room, root || { id: rootId })?.count || 0
+  return (
+    <aside class="chat-thread" aria-label="Thread">
+      <div class="chat-head">
+        <IconButton icon={ArrowLeft} label="Back" class="only-narrow" onClick={close} />
+        <div class="grow" style={{ minWidth: 0 }}>
+          <h2>Thread</h2>
+          <div class="sub ellipsis">{roomTitle(room)}</div>
+        </div>
+        <IconButton icon={X} label="Close thread" class="ch-wide" onClick={close} />
+      </div>
+      <div class="timeline" ref={ref} onScroll={() => { const el = ref.current; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80 }}>
+        <div class="ch-body">
+          {root && <Message room={room} e={root} first inThread />}
+          {count > 0 && <div class="day">{count} {count === 1 ? 'reply' : 'replies'}</div>}
+          {layout(replies).map(({ e, first }) => <Message key={e.txn || e.id} room={room} e={e} first={first} inThread />)}
+        </div>
+      </div>
+      <Composer room={room} thread={rootId} />
+    </aside>
+  )
+}
+
+function Composer({ room, thread }) {
   const [text, setText] = useState('')
   const ta = useRef()
   const file = useRef()
   useEffect(() => {
     setText('')
     ta.current?.focus()
-  }, [room.id])
+  }, [room.id, thread])
   useLayoutEffect(() => {
     const el = ta.current
     el.style.height = 'auto'
@@ -167,10 +398,10 @@ function Composer({ room }) {
     const body = text.trim()
     if (!body) return
     setText('')
-    sendText(room.id, body)
+    sendText(room.id, body, thread)
   }
   const attach = async (files) => {
-    for (const f of files) await sendFile(room.id, f)
+    for (const f of files) await sendFile(room.id, f, thread)
   }
   // A file from the drive goes into the conversation as a copy, so everyone
   // in it can open it whatever the original is shared with.
@@ -183,11 +414,24 @@ function Composer({ room }) {
       toast(e.message, 'error')
     }
   }
+  const onKeyDown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault()
+      submit()
+    } else if (e.key === 'ArrowUp' && !text) {
+      // Up in an empty box edits one's last message, as in other chat apps.
+      const last = lastMine(thread ? room.threads?.[thread] || [] : room.timeline, boot.value.chat.userId)
+      if (last) {
+        e.preventDefault()
+        editing.value = last.id
+      }
+    }
+  }
   return (
     <div class="composer" onDrop={(e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); attach(e.dataTransfer.files) } }} onDragOver={(e) => e.preventDefault()}>
-      <textarea ref={ta} rows={1} placeholder={'Message ' + roomTitle(room)} value={text}
+      <textarea ref={ta} rows={1} placeholder={thread ? 'Reply…' : 'Message ' + roomTitle(room)} value={text}
         onInput={(e) => { setText(e.target.value); sendTyping(room.id) }}
-        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit() } }}
+        onKeyDown={onKeyDown}
         onPaste={(e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); attach(f) } }} />
       <IconButton icon={Paperclip} label="Attach a file" onClick={() => file.current.click()} />
       <IconButton icon={FolderOpen} label="Send from Files" onClick={fromFiles} />
@@ -228,18 +472,34 @@ function PeoplePicker({ title, action, exclude = [], withName, onClose, onDone }
   )
 }
 
+function ConfirmDelete({ roomId, e }) {
+  const close = () => (deleting.value = null)
+  const go = () => {
+    close()
+    deleteMessage(roomId, e).catch(() => toast("The message couldn't be deleted. Try again.", 'error'))
+  }
+  return (
+    <Modal title="Delete message?" onClose={close} footer={<><Button onClick={close}>Cancel</Button><Button kind="danger" onClick={go}>Delete</Button></>}>
+      <p>It is removed for everyone in the conversation. This can't be undone.</p>
+    </Modal>
+  )
+}
+
 export function Chat() {
   const roomId = parts.value[1] ? decodeURIComponent(parts.value[1]) : null
+  const threadId = new URLSearchParams(query.value).get('thread')
   const [dialog, setDialog] = useState(null)
   const me = boot.value.chat.userId
   const all = Object.values(rooms.value).filter((r) => listed(r, me)).sort((a, b) => b.ts - a.ts)
   // A person's address ('@…') opens their conversation, or a draft of one.
   const room = !roomId ? null : rooms.value[roomId] || (isDraft(roomId) && roomId !== me ? rooms.value[directRoom(roomId)] || draftRoom(roomId) : null)
+  const thread = room && !room.draft && threadId
   const withDm = new Set(all.map(directPeer).filter(Boolean))
   const others = people.value.filter((p) => p.mx && p.mx !== me && p.status === 'active' && !withDm.has(p.mx))
 
   useEffect(() => {
     lastChat.value = roomId
+    editing.value = null
     const onVis = () => document.visibilityState === 'visible' && roomId && markRead(roomId)
     document.addEventListener('visibilitychange', onVis)
     return () => document.removeEventListener('visibilitychange', onVis)
@@ -276,7 +536,7 @@ export function Chat() {
   }
 
   return (
-    <div class={cx('chat', room && 'open')}>
+    <div class={cx('chat', room && 'open', thread && 'threaded')}>
       <aside class="chat-side">
         <header><h1>Chat</h1><IconButton icon={Plus} label="New group" onClick={() => setDialog('new')} /></header>
         <div class="scroll">
@@ -337,6 +597,9 @@ export function Chat() {
         )}
       </section>
 
+      {thread && <Thread key={thread} room={room} rootId={thread} />}
+
+      {deleting.value && <ConfirmDelete {...deleting.value} />}
       {dialog === 'new' && (
         <PeoplePicker title="New group" action="Create" withName onClose={() => setDialog(null)} onDone={async (mxids, name) => {
           setDialog(null)
