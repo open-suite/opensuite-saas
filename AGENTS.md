@@ -577,6 +577,12 @@ Notifications); `tests/e2e-push.cjs`.
   closes it. Below 1100 px it takes the conversation's place.
 - Read receipts name the newest event in the room, thread replies included,
   or a thread reply would leave the conversation unread.
+- Chat is kept on the device under `STORE` in `lib/matrix.js`, shared by
+  every tab. A tab left open on an older build keeps syncing and writing
+  its copy, so when a change makes an older build's copy wrong for the new
+  one, rename `STORE`. Before `chat-2`, an old Mail tab that ignored
+  deletions kept writing deleted messages back, and they reappeared on
+  every reload of the new build (Kenton Asian, 2026-12-15).
 - Live check: `tests/e2e-chat-actions.cjs` (needs the colleague from
   `tests/e2e.cjs`). Its short waits are 3 s, not 1 s: background tabs poll
   slowly and a 1 s wait failed with the element already on screen.
