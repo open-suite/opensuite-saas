@@ -4,7 +4,7 @@
 import { signal } from '@preact/signals'
 import { boot, patchBoot, peopleByMx, unread } from './store.js'
 import { post } from './api.js'
-import { kvGet, kvSet } from './idb.js'
+import { kvGet, kvSet, kvDel } from './idb.js'
 import { debounce, idle } from './util.js'
 import { fileMessage } from './chat-view.js'
 import { toEvent, absorb, restore, patchSent, slim } from './chat-rel.js'
@@ -27,6 +27,11 @@ let txn = 0
 let knew
 let known = new Promise((r) => (knew = r))
 const KEEP = 60 // events per room kept on the device
+// Where chat is kept on the device. Tabs still running an older build share
+// the device and keep writing their own copy, so whenever what an older
+// build keeps would be wrong for this one (it ignored deletions and edits
+// before -2), the name changes and the older copy is never read.
+const STORE = 'chat-2'
 
 const me = () => boot.value?.chat?.userId
 const base = '/_matrix/client/v3'
@@ -57,7 +62,7 @@ const persist = debounce(() => {
     if (r.draft) continue
     kept[id] = slim(r, KEEP)
   }
-  kvSet('chat', { since, rooms: kept, user: me(), muted: muted.value })
+  kvSet(STORE, { since, rooms: kept, user: me(), muted: muted.value })
 }, 800)
 
 // mutedIn reads the conversations kept quiet from the push rules: a rule
@@ -263,7 +268,8 @@ async function loop() {
 export async function startChat() {
   if (running || !boot.value?.chat?.ready) return
   running = true
-  const saved = await kvGet('chat')
+  kvDel('chat') // the copy builds before chat-2 kept
+  const saved = await kvGet(STORE)
   if (saved?.user === me() && saved.rooms) {
     since = saved.since
     rooms.value = saved.rooms
