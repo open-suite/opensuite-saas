@@ -41,16 +41,6 @@ export function Home() {
         <div class="home-grid">
           <AgendaCard />
           <section class="card wide">
-            <div class="card-head"><h2>Recent documents</h2><a href="/files">All files</a></div>
-            {recent.length === 0 ? <Empty icon={FileText} title="Nothing here yet" text="Documents and spreadsheets you open appear here." /> : recent.map((d) => (
-              <a class="list-row" href={docPath(d)} key={d.id}>
-                <KindIcon kind={d.kind} />
-                <span class="grow ellipsis" style={{ fontWeight: 550 }}>{d.title || 'Untitled'}</span>
-                <span class="muted">{when(d.updated * 1000)}</span>
-              </a>
-            ))}
-          </section>
-          <section class="card">
             <div class="card-head"><h2>Inbox</h2>{inbox?.unreadEmails > 0 && <span class="badge badge-accent">{inbox.unreadEmails} unread</span>}<a href="/mail">Open mail</a></div>
             {mail.length === 0 ? <Empty icon={MailIcon} title="Inbox zero" text="New mail shows up here as it arrives." /> : mail.map((e) => (
               <a class="list-row" href={'/mail?open=' + e.threadId} key={e.id}>
@@ -60,6 +50,16 @@ export function Home() {
                   <div class="sub ellipsis">{e.subject || '(no subject)'}</div>
                 </span>
                 <span class="muted">{when(new Date(e.receivedAt).getTime())}</span>
+              </a>
+            ))}
+          </section>
+          <section class="card">
+            <div class="card-head"><h2>Recent documents</h2><a href="/files">All files</a></div>
+            {recent.length === 0 ? <Empty icon={FileText} title="Nothing here yet" text="Documents and spreadsheets you open appear here." /> : recent.map((d) => (
+              <a class="list-row" href={docPath(d)} key={d.id}>
+                <KindIcon kind={d.kind} />
+                <span class="grow ellipsis" style={{ fontWeight: 550 }}>{d.title || 'Untitled'}</span>
+                <span class="muted">{when(d.updated * 1000)}</span>
               </a>
             ))}
           </section>

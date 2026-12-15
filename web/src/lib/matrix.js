@@ -7,8 +7,10 @@ import { post } from './api.js'
 import { kvGet, kvSet } from './idb.js'
 import { debounce, idle } from './util.js'
 import { fileMessage } from './chat-view.js'
+import { toEvent, absorb, restore, patchSent, slim } from './chat-rel.js'
 
-// { [roomId]: room } where room = { id, name, members, timeline, unread, prev, typing, ts }
+// { [roomId]: room } where room = { id, name, members, timeline, unread, prev,
+// typing, ts } plus the threads, reactions and edits of lib/chat-rel.js
 export const rooms = signal({})
 export const chatReady = signal(false)
 // { [roomId]: true } for conversations whose notifications are off. They are
@@ -50,12 +52,12 @@ export async function mx(method, path, body, raw) {
 }
 
 const persist = debounce(() => {
-  const slim = {}
+  const kept = {}
   for (const [id, r] of Object.entries(rooms.value)) {
     if (r.draft) continue
-    slim[id] ={ ...r, timeline: r.timeline.filter((e) => !e.pending).slice(-KEEP), typing: [] }
+    kept[id] = slim(r, KEEP)
   }
-  kvSet('chat', { since, rooms: slim, user: me(), muted: muted.value })
+  kvSet('chat', { since, rooms: kept, user: me(), muted: muted.value })
 }, 800)
 
 // mutedIn reads the conversations kept quiet from the push rules: a rule
@@ -130,26 +132,9 @@ export function directPeer(room) {
   return others.length === 1 ? others[0] : null
 }
 
-function toEvent(ev) {
-  const c = ev.content || {}
-  const out = { id: ev.event_id, sender: ev.sender, ts: ev.origin_server_ts, txn: ev.unsigned?.transaction_id }
-  if (ev.type === 'm.room.message') {
-    if (c['m.relates_to']?.rel_type === 'm.replace') return null
-    if (c.msgtype === 'm.image') return { ...out, kind: 'image', body: c.body, url: c.url, w: c.info?.w, h: c.info?.h }
-    if (c.msgtype === 'm.file' || c.msgtype === 'm.video' || c.msgtype === 'm.audio') return { ...out, kind: 'file', body: c.body, url: c.url, size: c.info?.size }
-    if (!c.body) return null
-    return { ...out, kind: 'text', body: c.body }
-  }
-  if (ev.type === 'm.room.member' && ev.state_key) {
-    const prev = ev.unsigned?.prev_content?.membership
-    if (c.membership === 'invite' && prev !== 'invite' && prev !== 'join') return { ...out, kind: 'note', who: ev.state_key, by: ev.sender, body: 'added' }
-    if (c.membership === 'join' && prev !== 'join') return { ...out, kind: 'note', who: ev.state_key, body: 'joined' }
-    if (c.membership === 'leave' && prev === 'join') return { ...out, kind: 'note', who: ev.state_key, body: 'left' }
-    return null
-  }
-  if (ev.type === 'm.room.redaction') return null
-  return null
-}
+// A message in the main conversation (not a thread reply, reaction, edit or
+// deletion) moves the room up the list.
+const inMain = (e) => !e.thread && (e.kind === 'text' || e.kind === 'image' || e.kind === 'file' || e.kind === 'note')
 
 function applyState(room, ev) {
   if (ev.type === 'm.room.name') room.name = ev.content?.name || ''
@@ -164,9 +149,11 @@ function applySync(data) {
   if (rules) muted.value = mutedIn(rules.content)
   const next = { ...rooms.value }
   for (const [id, j] of Object.entries(data.rooms?.join || {})) {
-    const room = { id, name: '', members: {}, timeline: [], unread: 0, typing: [], ts: 0, ...next[id] }
+    let room = { id, name: '', members: {}, timeline: [], unread: 0, typing: [], ts: 0, ...next[id] }
     for (const ev of j.state?.events || []) applyState(room, ev)
-    let timeline = j.timeline?.limited ? [] : room.timeline
+    // A gap: what was shown no longer joins up with what comes next. Threads,
+    // reactions and edits are kept, as they are filed by message.
+    if (j.timeline?.limited) room.timeline = []
     if (j.timeline?.limited || !room.prev) room.prev = j.timeline?.prev_batch || room.prev
     const fresh = []
     for (const ev of j.timeline?.events || []) {
@@ -174,18 +161,14 @@ function applySync(data) {
       const e = toEvent(ev)
       if (e) fresh.push(e)
     }
-    if (fresh.length) {
-      const ids = new Set(fresh.map((e) => e.id))
-      const txns = new Set(fresh.map((e) => e.txn).filter(Boolean))
-      // Drop local echoes that the server has now confirmed.
-      timeline = timeline.filter((e) => !ids.has(e.id) && !(e.pending && txns.has(e.txn)))
-      timeline = [...timeline, ...fresh]
-      room.ts = fresh[fresh.length - 1].ts || room.ts
-    }
-    room.timeline = timeline
+    // Local echoes the server has now confirmed are replaced in place.
+    room = absorb(room, fresh)
+    const main = fresh.filter(inMain)
+    if (main.length) room.ts = main[main.length - 1].ts || room.ts
     if (j.unread_notifications) room.unread = j.unread_notifications.notification_count || 0
     // Whoever just sent a message has, by definition, stopped typing.
-    if (fresh.length && room.typing?.length) room.typing = room.typing.filter((u) => !fresh.some((e) => e.sender === u))
+    const said = fresh.filter((e) => e.body !== undefined && e.kind !== 'edit')
+    if (said.length && room.typing?.length) room.typing = room.typing.filter((u) => !said.some((e) => e.sender === u))
     for (const ev of j.ephemeral?.events || []) {
       if (ev.type !== 'm.typing') continue
       room.typing = (ev.content?.user_ids || []).filter((u) => u !== me())
@@ -228,9 +211,9 @@ async function recent(id) {
   const got = (data.chunk || []).map(toEvent).filter(Boolean).reverse()
   const cur = rooms.value[id]
   if (!cur || !got.length) return
-  const have = new Set(cur.timeline.map((e) => e.id))
-  const timeline = [...got.filter((e) => !have.has(e.id)), ...cur.timeline].sort((a, b) => a.ts - b.ts)
-  commit({ ...rooms.value, [id]: { ...cur, timeline, prev: data.end || null, ts: Math.max(cur.ts, timeline[timeline.length - 1].ts) } })
+  const room = absorb(cur, got)
+  const last = room.timeline[room.timeline.length - 1]
+  commit({ ...rooms.value, [id]: { ...room, prev: data.end || null, ts: Math.max(cur.ts, last?.ts || 0) } })
 }
 
 const joining = new Set()
@@ -299,44 +282,132 @@ export function stopChat() {
   known = new Promise((r) => (knew = r))
 }
 
-function settle(roomId, txnId, patch) {
+// change applies fn to one room, if it is still there.
+function change(roomId, fn) {
   const room = rooms.value[roomId]
-  if (!room) return
-  commit({ ...rooms.value, [roomId]: { ...room, timeline: room.timeline.map((e) => (e.txn === txnId && e.pending ? { ...e, ...patch } : e)) } })
+  if (room) commit({ ...rooms.value, [roomId]: fn(room) })
+}
+
+const settle = (roomId, txnId, patch) => change(roomId, (r) => patchSent(r, txnId, patch))
+const newTxn = () => 'os' + Date.now() + '.' + txn++
+const roomPath = (roomId) => `/rooms/${encodeURIComponent(roomId)}`
+
+// A thread reply also says which reply it follows, so apps without threads
+// show it as an answer to that one.
+function threadRel(roomId, root) {
+  const list = rooms.value[roomId]?.threads?.[root] || []
+  const last = [...list].reverse().find((e) => e.id?.startsWith('$'))
+  return { rel_type: 'm.thread', event_id: root, is_falling_back: true, 'm.in_reply_to': { event_id: last?.id || root } }
 }
 
 // sendContent shows the message at once and sends it behind. make() returns
 // the content to send (a file is uploaded first); a draft conversation gets
-// its room created on the way.
+// its room created on the way. A thread reply goes to local.thread.
 async function sendContent(roomId, local, make) {
-  const txnId = 'os' + Date.now() + '.' + txn++
+  const txnId = newTxn()
+  const rel = local.thread && threadRel(roomId, local.thread)
   echo(roomId, { id: '~' + txnId, txn: txnId, sender: me(), ts: Date.now(), pending: true, ...local })
   let at = roomId
   try {
     const [id, [content, patch]] = await Promise.all([realRoom(roomId), make()])
     at = id
-    const res = await mx('PUT', `/rooms/${encodeURIComponent(id)}/send/m.room.message/${txnId}`, content)
+    const res = await mx('PUT', `${roomPath(id)}/send/m.room.message/${txnId}`, rel ? { ...content, 'm.relates_to': rel } : content)
     settle(id, txnId, { ...patch, id: res.event_id, pending: false })
   } catch {
     settle(at, txnId, { failed: true })
   }
 }
 
-export function sendText(roomId, body) {
+export function sendText(roomId, body, thread) {
   typingAt = 0
-  if (!isDraft(roomId)) mx('PUT', `/rooms/${encodeURIComponent(roomId)}/typing/${encodeURIComponent(me())}`, { typing: false }).catch(() => {})
-  return sendContent(roomId, { kind: 'text', body }, async () => [{ msgtype: 'm.text', body }])
+  if (!isDraft(roomId)) mx('PUT', `${roomPath(roomId)}/typing/${encodeURIComponent(me())}`, { typing: false }).catch(() => {})
+  return sendContent(roomId, { kind: 'text', body, ...(thread && { thread }) }, async () => [{ msgtype: 'm.text', body }])
+}
+
+// react adds an emoji to a message, or takes one's own back. Both show at
+// once; a refusal undoes them and is thrown.
+const reacting = new Map() // transaction -> promise of the reaction's id
+export async function react(roomId, target, key) {
+  const mine = rooms.value[roomId]?.reacts?.[target]?.find((x) => x.sender === me() && x.key === key)
+  if (mine) return unreact(roomId, target, mine)
+  const txnId = newTxn()
+  change(roomId, (r) => absorb(r, [{ kind: 'react', id: '~' + txnId, txn: txnId, sender: me(), target, key, ts: Date.now(), pending: true }]))
+  const sent = mx('PUT', `${roomPath(roomId)}/send/m.reaction/${txnId}`, { 'm.relates_to': { rel_type: 'm.annotation', event_id: target, key } }).then((res) => res.event_id)
+  reacting.set(txnId, sent)
+  try {
+    settle(roomId, txnId, { id: await sent, pending: false })
+  } catch (e) {
+    change(roomId, (r) => absorb(r, [{ kind: 'redact', target: '~' + txnId }]))
+    throw e
+  } finally {
+    reacting.delete(txnId)
+  }
+}
+
+async function unreact(roomId, target, mine) {
+  // Its transaction is remembered too, so the server's copy of a reaction
+  // taken back before it was confirmed is not shown when it arrives.
+  change(roomId, (r) => {
+    const out = absorb(r, [{ kind: 'redact', target: mine.id }])
+    return mine.txn ? { ...out, gone: [...out.gone, mine.txn] } : out
+  })
+  try {
+    const id = mine.id.startsWith('~') ? await reacting.get(mine.txn) : mine.id
+    await mx('PUT', `${roomPath(roomId)}/redact/${encodeURIComponent(id)}/${newTxn()}`, {})
+  } catch (e) {
+    change(roomId, (r) => absorb({ ...r, gone: r.gone.filter((x) => x !== mine.id && x !== mine.txn) }, [{ ...mine, kind: 'react', target, pending: false }]))
+    throw e
+  }
+}
+
+// editMessage replaces the text of one's own message, at once on screen; a
+// refusal puts the previous text back and is thrown.
+export async function editMessage(roomId, e, body) {
+  const txnId = newTxn()
+  const before = rooms.value[roomId]?.edits?.[e.id]
+  change(roomId, (r) => absorb(r, [{ kind: 'edit', id: '~' + txnId, txn: txnId, sender: me(), target: e.id, body, ts: Date.now(), pending: true }]))
+  try {
+    const res = await mx('PUT', `${roomPath(roomId)}/send/m.room.message/${txnId}`, {
+      msgtype: 'm.text', body: '* ' + body,
+      'm.new_content': { msgtype: 'm.text', body },
+      'm.relates_to': { rel_type: 'm.replace', event_id: e.id },
+    })
+    settle(roomId, txnId, { id: res.event_id, pending: false })
+  } catch (err) {
+    change(roomId, (r) => {
+      if (r.edits?.[e.id]?.txn !== txnId) return r
+      const edits = { ...r.edits }
+      if (before) edits[e.id] = before
+      else delete edits[e.id]
+      return { ...r, edits }
+    })
+    throw err
+  }
+}
+
+// deleteMessage removes a message for everyone, at once on screen; a refusal
+// brings it back and is thrown. A message that never got sent is only on
+// this device, so it is just removed.
+export async function deleteMessage(roomId, e) {
+  change(roomId, (r) => absorb(r, [{ kind: 'redact', target: e.id }]))
+  if (!e.id?.startsWith('$')) return
+  try {
+    await mx('PUT', `${roomPath(roomId)}/redact/${encodeURIComponent(e.id)}/${newTxn()}`, {})
+  } catch (err) {
+    change(roomId, (r) => restore(r, e))
+    throw err
+  }
 }
 
 // sendFile shows the file from the device while it uploads. A picture's
 // size is read from the file before it is shown, so its echo is laid out at
 // its final size in its first frame; it keeps that copy, so nothing reloads
 // or changes size when the server confirms it.
-export async function sendFile(roomId, file) {
+export async function sendFile(roomId, file, thread) {
   const local = URL.createObjectURL(file)
   const dims = file.type.startsWith('image/') ? await pictureSize(local) : null
   const { echo, content } = fileMessage(file, local, dims)
-  return sendContent(roomId, echo, async () => {
+  return sendContent(roomId, thread ? { ...echo, thread } : echo, async () => {
     const up = await mx('POST', '/_matrix/media/v3/upload?filename=' + encodeURIComponent(file.name), file, true)
     const url = up.content_uri
     for (const key of [url, url + ':t']) {
@@ -362,7 +433,14 @@ function pictureSize(url) {
 export async function markRead(roomId) {
   const room = rooms.value[roomId]
   if (!room || room.draft) return
-  const last = [...room.timeline].reverse().find((e) => !e.pending && e.id?.startsWith('$'))
+  // The newest message anywhere in the room, thread replies included: a
+  // receipt covers everything before the message it names.
+  const sent = (e) => !e.pending && e.id?.startsWith('$')
+  let last = [...room.timeline].reverse().find(sent)
+  for (const list of Object.values(room.threads || {})) {
+    const e = [...list].reverse().find(sent)
+    if (e && (!last || e.ts > last.ts)) last = e
+  }
   if (room.unread) commit({ ...rooms.value, [roomId]: { ...room, unread: 0 } })
   if (last && room.readUpTo !== last.id) {
     clearNotes(roomId)
@@ -385,9 +463,23 @@ export async function loadOlder(roomId) {
   const data = await mx('GET', `/rooms/${encodeURIComponent(roomId)}/messages?dir=b&limit=50&from=${encodeURIComponent(room.prev)}`)
   const older = (data.chunk || []).map(toEvent).filter(Boolean).reverse()
   const cur = rooms.value[roomId]
-  const have = new Set(cur.timeline.map((e) => e.id))
-  commit({ ...rooms.value, [roomId]: { ...cur, prev: data.end || null, timeline: [...older.filter((e) => !have.has(e.id)), ...cur.timeline] } })
-  return !!data.end && older.length > 0
+  commit({ ...rooms.value, [roomId]: { ...absorb(cur, older), prev: data.end || null } })
+  return !!data.end && (data.chunk || []).length > 0
+}
+
+// loadThread fetches a thread's replies (the newest hundred), for a thread
+// that started before this device was following the conversation.
+export async function loadThread(roomId, root) {
+  const data = await mx('GET', `/_matrix/client/v1/rooms/${encodeURIComponent(roomId)}/relations/${encodeURIComponent(root)}/m.thread?limit=100`)
+  const got = (data.chunk || []).map(toEvent).filter(Boolean).reverse()
+  const cur = rooms.value[roomId]
+  if (cur && got.length) commit({ ...rooms.value, [roomId]: absorb(cur, got) })
+}
+
+// fetchEvent reads one message, for a thread opened on a message that is not
+// in the part of the conversation on this device.
+export async function fetchEvent(roomId, id) {
+  return toEvent(await mx('GET', `/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(id)}`))
 }
 
 // A conversation with someone not written to yet is a draft, addressed by
@@ -409,7 +501,7 @@ export function draftRoom(mxid) {
 function echo(roomId, event) {
   const room = rooms.value[roomId] || (isDraft(roomId) ? draftRoom(roomId) : null)
   if (!room) return
-  commit({ ...rooms.value, [roomId]: { ...room, timeline: [...room.timeline, event], ts: event.ts } })
+  commit({ ...rooms.value, [roomId]: { ...absorb(room, [event]), ts: event.thread ? room.ts : event.ts } })
 }
 
 // realRoom resolves to the room a message goes to, making a draft's room the
