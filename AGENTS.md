@@ -555,6 +555,32 @@ Notifications); `tests/e2e-push.cjs`.
   Tests: `server/demo_public_test.go`, the last part of
   `tests/e2e-signup.cjs`.
 
+## Chat: reactions, edits, deletions, threads (added 2026-12-15)
+
+- All four are standard Matrix relations, so other Matrix apps agree with
+  ours: `m.reaction` (`m.annotation`), `m.replace` edits (only the sender's
+  count, checked on display by `editOf`), redactions, and `m.thread` replies
+  with the reply fallback. `lib/chat-rel.js` is the pure part
+  (`tests/chat-unit.mjs`); `lib/matrix.js` sends them, shown at once and
+  undone with a toast when the server refuses.
+- Reactions and edits are filed by the message they point at (`room.reacts`,
+  `room.edits`), not in timeline order: paging back brings them before
+  their message. Thread replies live in `room.threads`, never in the
+  timeline. `room.gone` remembers what was deleted here so a late copy
+  (a reaction taken back before it was confirmed) is not shown. Reactions
+  come only from what the device has synced or paged through (nothing is
+  fetched per message); a thread's replies are fetched when it opens
+  (`/relations`).
+- A deleted message disappears, unless it started a thread: then it stays
+  as "This message was deleted." so its replies keep their place.
+- A thread is the conversation's address plus `?thread=<event id>`, so Back
+  closes it. Below 1100 px it takes the conversation's place.
+- Read receipts name the newest event in the room, thread replies included,
+  or a thread reply would leave the conversation unread.
+- Live check: `tests/e2e-chat-actions.cjs` (needs the colleague from
+  `tests/e2e.cjs`). Its short waits are 3 s, not 1 s: background tabs poll
+  slowly and a 1 s wait failed with the element already on screen.
+
 ## The public API, MCP server and agents (added 2026-11-26)
 
 - **One table.** Every operation of `/api/v1` is an `apiOp` in `api.go` (or
