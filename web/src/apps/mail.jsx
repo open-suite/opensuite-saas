@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { render } from 'preact'
+import { render, Fragment } from 'preact'
 import { computed, signal } from '@preact/signals'
 import {
   Inbox, Send, FileEdit, Archive, Trash2, ShieldAlert, Folder, PenSquare, Search, Reply, ReplyAll, Forward, Star,
   MailOpen, Paperclip, ArrowLeft, Image as ImageIcon, Mail as MailIcon,
   Users, Settings2, Eye, CornerUpLeft, CircleCheck, Clock, MailX,
-  SlidersHorizontal, PanelRight, PanelBottom, Square, Rows3, Rows4,
+  SlidersHorizontal, PanelRight, PanelBottom, Square, Rows3, Rows4, ChevronDown, Copy, Download, FileCode,
 } from 'lucide-preact'
 import { pdfOpen } from '../lib/pdf.js'
 import { Attachments } from './attachments.jsx'
@@ -13,7 +13,7 @@ import './mail.css'
 import './groups.css'
 import { toast, boot, user, peopleById, stored } from '../lib/store.js'
 import { query, navigate, path, layer, openLayer, closeLayer, useKeepScroll } from '../lib/router.js'
-import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled, STARRED, notCalendar, isLocal } from '../lib/mail.js'
+import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled, STARRED, notCalendar, isLocal, addrText } from '../lib/mail.js'
 import { mayManage, shortName } from '../lib/groups.js'
 import { cx, when, whenFull, escapeHtml, idle } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu, Modal } from '../ui.jsx'
@@ -28,7 +28,7 @@ const label = (m) => folderName[m.role] || m.name
 // typed as a bare address still shows by name.
 const known = computed(() => Object.fromEntries(addressBook.value.filter((a) => a.name).map((a) => [a.email.toLowerCase(), a.name])))
 const person = (a) => a?.name || known.value[a?.email?.toLowerCase()] || a?.email || ''
-const addrList = (list) => (list || []).map((a) => (a.name && a.email ? `${a.name} <${a.email}>` : a.email || a.name)).filter(Boolean).join(', ')
+const addrList = (list) => (list || []).map(addrText).filter(Boolean).join(', ')
 const blobURL = attachmentURL
 // topic is a conversation's subject without the Re: and Fwd: of replies, so
 // the list row and the heading say the same.
@@ -216,22 +216,70 @@ function Delivery({ email, delivery: d }) {
   )
 }
 
+// Original shows a message exactly as the server holds it: every header and
+// part, as text. It can be copied or downloaded as an .eml file.
+function Original({ email, group, onClose }) {
+  const [text, setText] = useState(null)
+  const url = attachmentURL({ blobId: email.blobId, name: (email.subject || 'message').slice(0, 80) + '.eml', type: 'message/rfc822' }, group, '&dl=1')
+  useEffect(() => {
+    let live = true
+    fetch(url, { credentials: 'same-origin' }).then((r) => (r.ok ? r.text() : Promise.reject())).then((t) => live && setText(t), () => live && setText(false))
+    return () => { live = false }
+  }, [url])
+  const copy = () => navigator.clipboard.writeText(text).then(() => toast('Copied.'), () => toast("Couldn't copy it."))
+  return (
+    <Modal title="Original message" width={920} onClose={onClose} footer={<>
+      <Button icon={Copy} disabled={!text} onClick={copy}>Copy</Button>
+      <Button icon={Download} onClick={() => { location.href = url }}>Download .eml</Button>
+    </>}>
+      {text === null ? <div class="muted">Loading…</div> : text === false ? <div>The original couldn't be loaded.</div> : <pre class="msg-original">{text}</pre>}
+    </Modal>
+  )
+}
+
+// Details lists everyone a message went to and when, in full.
+function Details({ email }) {
+  const rows = [['From', email.from], ['Reply to', email.replyTo], ['To', email.to], ['Cc', email.cc], ['Bcc', email.bcc]].filter(([, l]) => l?.length)
+  return (
+    <dl class="msg-details" onClick={(e) => e.stopPropagation()}>
+      {rows.map(([k, l]) => <Fragment key={k}><dt>{k}</dt><dd>{l.map((a, i) => <div key={i}>{a.name ? <>{a.name} <span class="muted">&lt;{a.email}&gt;</span></> : a.email}</div>)}</dd></Fragment>)}
+      <dt>Date</dt><dd>{whenFull(new Date(email.sentAt || email.receivedAt).getTime())}</dd>
+      <dt>Subject</dt><dd>{email.subject || '(no subject)'}</dd>
+    </dl>
+  )
+}
+
 function Message({ email, open, onToggle, group, delivery }) {
   const failed = delivery?.state === 'failed' || (!delivery && email.keywords?.[undeliveredMark])
   const from = email.from?.[0]
   const files = shownFiles(email)
+  const [details, setDetails] = useState(false)
+  const [original, setOriginal] = useState(false)
+  const recipients = [...(email.to || []), ...(email.cc || []), ...(email.bcc || [])]
   return (
     <article class="msg">
       <div class={cx('msg-head', 'fold')} onClick={onToggle}>
         <Avatar name={person(from)} email={from?.email} size={34} />
         <div class="meta">
           <div class="from ellipsis">{person(from)} {from?.name && <span class="muted" style={{ fontWeight: 400 }}>&lt;{from.email}&gt;</span>}</div>
-          <div class="to ellipsis">{open ? 'to ' + addrList([...(email.to || []), ...(email.cc || [])]) : email.preview}</div>
+          {open ? (
+            <button type="button" class="to msg-to" aria-expanded={details} title={details ? 'Hide details' : 'Show all recipients and details'} onClick={(e) => { e.stopPropagation(); setDetails(!details) }}>
+              <span class="ellipsis">{'to ' + (recipients.map(person).join(', ') || '(nobody)')}</span>
+              <ChevronDown size={14} class={cx('msg-to-chev', details && 'on')} />
+            </button>
+          ) : <div class="to ellipsis">{email.preview}</div>}
         </div>
         {!open && failed && <span class="dl-badge"><MailX size={13} />Not delivered</span>}
         {!open && delivery?.state === 'delayed' && <span class="dl-badge dl-badge-wait"><Clock size={13} />Retrying</span>}
         <div class="date" title={whenFull(new Date(email.receivedAt).getTime())}>{when(new Date(email.receivedAt).getTime())}</div>
       </div>
+      {open && details && (
+        <div class="msg-more">
+          <Details email={email} />
+          {email.blobId && <button type="button" class="dl-more" onClick={() => setOriginal(true)}><FileCode size={13} /> Show original</button>}
+        </div>
+      )}
+      {original && <Original email={email} group={group} onClose={() => setOriginal(false)} />}
       {open && <Delivery email={email} delivery={delivery} />}
       {open && !group && <Invitation email={email} />}
       {open && (email.bodyValues ? <MessageBody email={email} group={group} /> : <div class="msg-body muted">{email.preview}</div>)}
