@@ -9,6 +9,7 @@
 import { signal, computed, effect, untracked } from '@preact/signals'
 import { boot, confirmed, unread, user, toast } from './store.js'
 import { navigate } from './router.js'
+import { beforeUpdate } from './update.js'
 import { api } from './api.js'
 import { senderName } from './groups.js'
 import { kvGet, kvSet } from './idb.js'
@@ -98,7 +99,7 @@ function makeBox(group) {
     }
     const deliveries = Object.fromEntries(Object.entries(box.deliveries.value).filter(([id]) => slim[id]))
     const lists = Object.fromEntries(Object.entries(box.lists.value).map(([k, l]) => [k, { ...l, ids: l.ids.filter((id) => !isLocal(id)) }]))
-    kvSet(store(), { user: boot.value?.mail?.address, mailboxes: box.mailboxes.value, lists, emails: slim, threads: box.threads.value, identity: box.identity.value, deliveries })
+    return kvSet(store(), { user: boot.value?.mail?.address, mailboxes: box.mailboxes.value, lists, emails: slim, threads: box.threads.value, identity: box.identity.value, deliveries })
   }, 1000)
 
   // mergeDeliveries keeps the latest submission of each message.
@@ -266,14 +267,19 @@ function makeBox(group) {
   const loading = new Map()
   const asked = new Set() // conversations whose deliveries were asked for this session
 
-  // loadThread fetches every message of a conversation with bodies.
+  // loadThread fetches every message of a conversation with bodies. quiet
+  // (a fetch ahead) drops a failure; the conversation on screen, joining
+  // the same fetch, still hears of it.
   box.loadThread = (threadId, quiet = false) => {
     const have = box.threads.value[threadId]
     if (have && have.every((id) => box.emails.value[id]?.bodyValues)) {
       keepInvitations(have.map((id) => box.emails.value[id]))
       return Promise.resolve()
     }
-    if (loading.has(threadId)) return loading.get(threadId)
+    const p = loading.get(threadId) || fetchThread(threadId)
+    return quiet ? p.catch(() => {}) : p
+  }
+  function fetchThread(threadId) {
     // A group's viewers may not ask what happened to the group's mail.
     if (box.maySend()) asked.add(threadId)
     const since = Date.now()
@@ -283,14 +289,12 @@ function makeBox(group) {
       ...(box.maySend() ? submissionCalls(threadId) : []),
     ])
       .then(([t, g, , sg]) => {
-        mergeEmails(g.list || [], since)
+        if (!g.list) throw new Error("That conversation couldn't be loaded.")
+        mergeEmails(g.list, since)
         mergeDeliveries(sg)
         if (t.list?.[0]) box.threads.value = { ...box.threads.value, [threadId]: t.list[0].emailIds }
         persist()
-        keepInvitations(g.list || [])
-      })
-      .catch((e) => {
-        if (!quiet) throw e
+        keepInvitations(g.list)
       })
       .finally(() => loading.delete(threadId))
     loading.set(threadId, p)
@@ -533,13 +537,29 @@ function makeBox(group) {
   // Sent, as being sent (and the draft it was written in, if any, gone).
   // Then it stores and submits it in one request, replacing that draft; the
   // server moves it from Drafts to Sent once it has been accepted for
-  // delivery. A failure takes it away again and is thrown; a message stored
-  // but not submitted stays in Drafts as the draft (err.draft). A reply from
-  // a group marks the message it answers, so the group sees who did.
-  box.send = async ({ replaces, answers, threadId, ...m }) => {
+  // delivery, and finishes it even if this page goes away meanwhile.
+  //
+  // A refusal takes it away again and is thrown; a message stored but not
+  // submitted stays in Drafts as the draft (err.draft). When no answer came
+  // back (the connection dropped) nobody here knows whether it went:
+  // err.unknown, and the lists are read again so they show what the server
+  // has. A reply from a group marks the message it answers, so the group
+  // sees who did.
+  //
+  // An app update waits for the answer and for the device copy to match it,
+  // so the page it reloads into never shows a sent message as a draft.
+  box.send = (m) => {
+    const done = sendNow(m)
+    const after = done.catch(() => {}).then(() => persist.flush())
+    const unhold = beforeUpdate(() => after)
+    after.finally(unhold)
+    return done
+  }
+  async function sendNow({ replaces, answers, threadId, ...m }) {
     const drafts = box.byRole('drafts')?.id
     const sent = box.byRole('sent')?.id
     const me = box.identity.value
+    if (!me) throw new Error("This mailbox can't send yet. Try again in a moment.")
     const email = draftEmail(m)
     const { to = [], cc = [], bcc = [] } = m
     const local = showLocal(email, { ...m, threadId }, sent, { $seen: true })
@@ -549,7 +569,12 @@ function makeBox(group) {
     try {
       // replaces is a draft's id, or a promise of one (a save on its way).
       old = await replaces
-      if (old) box.hide(old)
+      if (old) {
+        box.hide(old)
+        // Off the device copy too: should this page go before the answer,
+        // the next one shows the server's Drafts, not this draft.
+        persist.flush()
+      }
       ;[set, sub] = await call([
         ['Email/set', { create: { m: email }, ...(old ? { destroy: [old] } : {}) }],
         ['EmailSubmission/set', {
@@ -559,8 +584,9 @@ function makeBox(group) {
       ])
     } catch (e) {
       rename(null)
-      if (old) box.changed() // the draft is still there
-      throw e
+      box.changed()
+      // Only a refusal (4xx) says the server did nothing.
+      throw Object.assign(e, { unknown: !(e.status >= 400 && e.status < 500) })
     }
     const err = set.notCreated?.m || sub.notCreated?.s
     if (err) {

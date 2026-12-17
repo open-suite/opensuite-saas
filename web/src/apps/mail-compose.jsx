@@ -101,7 +101,8 @@ async function mailFile(a, box) {
 // its place. init: the fields, plus attachments carried over from a message
 // in box (a forward, a draft) and draftId when it resumes a draft. A send
 // the server refused comes back with saving: the save of its draft, made
-// whether or not the window is still wanted.
+// whether or not the window is still wanted. One whose answer never came
+// comes back unsent: tied to its old draft (saving) but not saved yet.
 //
 // The window can be minimised to its title bar, made full screen, or popped
 // out into a browser window of its own (popOut): the message is saved and
@@ -119,7 +120,7 @@ export function Compose({ init, onClose, onFail, popped = false }) {
   const [files, setFiles] = useState(() => (init.box === from ? (init.attachments || []).map((a) => ({ ...a, source: { mail: a, box: init.box } })) : []))
   // d.id is the saved copy in d.box; d.shown the copy on screen (a local id
   // while its save is on the way, then the saved one's).
-  const draft = useRef({ id: init.draftId || null, box: init.draftId ? init.box : null, shown: init.draftId || init.shownId ? [init.box, init.draftId || init.shownId] : null, chain: Promise.resolve(), dirty: false, timer: 0, over: false, html: init.html || '', text: '' })
+  const draft = useRef({ id: init.draftId || null, box: init.draftId ? init.box : null, shown: init.draftId || init.shownId ? [init.box, init.draftId || init.shownId] : null, chain: Promise.resolve(), dirty: !!init.unsent, timer: 0, over: false, html: init.html || '', text: '' })
   const now = useRef()
   now.current = { f, files, from }
   // unshow takes this message's copy off the screen at once.
@@ -307,10 +308,19 @@ export function Compose({ init, onClose, onFail, popped = false }) {
         if (popped) window.close()
       })
       .catch((e) => {
-        toast(e.message, 'error')
-        // The text is kept in Drafts, should Mail have been left meanwhile:
-        // the copy the server stored, else a new save over the old draft.
         const kept = files.filter((a) => !a.uploading)
+        if (e.unknown) {
+          // No answer came back, so it may have gone: nothing is saved over
+          // it. The window comes back with the text, tied to the draft it
+          // was written in, and keeps it in Drafts only if it is closed.
+          toast("Couldn't confirm that your message was sent. Check Sent before sending it again.", 'error')
+          onFail({ ...f, html, box: from, attachments: kept, draftId: null, saving: old, unsent: true })
+          return
+        }
+        toast(e.message, 'error')
+        // Refused, so not sent. The text is kept in Drafts, should Mail have
+        // been left meanwhile: the copy the server stored, else a new save
+        // over the old draft.
         const saving = e.draft ? null : old.then((was) => from.saveDraft({ to: loose(f.to), cc: loose(f.cc), bcc: loose(f.bcc), subject: f.subject, html, text, attachments: kept, inReplyTo: f.inReplyTo, references: f.references, threadId: f.threadId }, { replaces: was }).saved).catch(() => null)
         onFail({ ...f, html, box: from, attachments: kept, draftId: e.draft || null, saving })
       })
@@ -318,6 +328,36 @@ export function Compose({ init, onClose, onFail, popped = false }) {
   const cmd = (c) => () => {
     body.current.focus()
     document.execCommand(c)
+  }
+  // Gmail's compose keys, with Ctrl or Cmd: Enter sends; Shift with C, B
+  // or F goes to Cc, Bcc or From (showing them first); Shift with 7 or 8
+  // makes a numbered or bulleted list. Bold, italic and underline (B, I, U)
+  // are the browser's own in the message.
+  const root = useRef()
+  const [goTo, setGoTo] = useState(null)
+  useLayoutEffect(() => {
+    if (!goTo) return
+    root.current.querySelector(goTo)?.focus()
+    setGoTo(null)
+  }, [goTo])
+  const onKey = (e) => {
+    if (!e.metaKey && !e.ctrlKey) return
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      return submit()
+    }
+    if (!e.shiftKey || e.altKey) return
+    const field = { KeyC: '#c-cc', KeyB: '#c-bcc', KeyF: choices.length > 1 && '#c-from' }[e.code]
+    const list = { Digit7: 'insertOrderedList', Digit8: 'insertUnorderedList' }[e.code]
+    if (field) {
+      e.preventDefault()
+      setShowCc(true)
+      if (size === 'min') setSize('normal')
+      setGoTo(field)
+    } else if (list) {
+      e.preventDefault()
+      cmd(list)()
+    }
   }
   const choices = senders()
   const title = f.subject || 'New message'
@@ -335,7 +375,7 @@ export function Compose({ init, onClose, onFail, popped = false }) {
   return (
     <>
       {size === 'max' && !leaving && <div class="compose-scrim" onClick={() => setSize('normal')} />}
-      <div class={cx('compose', min && 'compose-min', size === 'max' && 'compose-max', popped && 'compose-popped', leaving && 'compose-leaving')} role="dialog" aria-label={title} onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === 'Enter' && submit()}>
+      <div ref={root} class={cx('compose', min && 'compose-min', size === 'max' && 'compose-max', popped && 'compose-popped', leaving && 'compose-leaving')} role="dialog" aria-label={title} onKeyDown={onKey}>
         <header onClick={onBar}>
           <span class="grow ellipsis">{title}</span>
           {!popped && <IconButton icon={Minus} label={min ? 'Restore' : 'Minimise'} onClick={toggleMin} />}

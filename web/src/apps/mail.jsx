@@ -405,8 +405,18 @@ function Splitter({ mail, below }) {
   return <div class="mail-split" role="separator" tabIndex={0} aria-orientation={below ? 'horizontal' : 'vertical'} aria-label="Resize the message list" onPointerDown={down} onKeyDown={keys} onDblClick={() => setView({ [key]: undefined })} />
 }
 
-const shortcuts = [['c', 'Write a message'], ['j / k', 'Next / previous conversation'], ['Esc', 'Back to the list'], ['r', 'Reply'], ['e', 'Archive'], ['#', 'Delete'], ['?', 'These shortcuts']]
+// The keys are Gmail's, so people coming from it need learn nothing.
+const shortcuts = [
+  ['c', 'Write a message'], ['j / k', 'Next / previous conversation'], ['o', 'Open the first conversation'], ['u or Esc', 'Back to the list'],
+  ['r', 'Reply'], ['a', 'Reply all'], ['f', 'Forward'], ['e', 'Archive'], ['#', 'Delete'], ['!', 'Move to Spam'], ['s', 'Star or unstar'],
+  ['Shift + I', 'Mark read'], ['Shift + U', 'Mark unread'], ['/', 'Search everything'],
+  ['g then i', 'Go to Inbox'], ['g then s', 'Go to Starred'], ['g then t', 'Go to Sent'], ['g then d', 'Go to Drafts'], ['g then a', 'Go to Archive'],
+  ['Ctrl/⌘ + Enter', 'Send (while writing)'], ['Ctrl/⌘ + Shift + C', 'Add Cc (while writing)'], ['Ctrl/⌘ + Shift + B', 'Add Bcc (while writing)'],
+  ['Ctrl/⌘ + Shift + F', 'Change From (while writing)'], ['Ctrl/⌘ + Shift + 7 / 8', 'Numbered / bulleted list (while writing)'],
+  ['?', 'These shortcuts'],
+]
 let composeSeq = 0
+let goAt = 0 // when g was pressed, for "g then a letter"
 const READING = 'mail-read' // the history layer of an open conversation
 // shownAs keeps how each recent conversation was shown (messages expanded,
 // and those unread when it was opened, which stay expanded), in memory.
@@ -570,7 +580,11 @@ export function Mail() {
   }
   const open = (e) => {
     if (folder?.role === 'drafts' && !words) return resume(e)
-    if (e.threadId === openId) return markSeen()
+    if (e.threadId === openId) {
+      // Clicked again: anything that did not load is asked for again.
+      box.loadThread(openId).catch((err) => toast(err.message, 'error'))
+      return markSeen()
+    }
     shownMap.delete(e.threadId) // opened afresh from the list
     read(e.threadId)
   }
@@ -595,7 +609,7 @@ export function Mail() {
     done.catch((e) => toast(e.message, 'error'))
     toast(words, 'info', { label: 'Undo', run: () => undo().catch((e) => toast(e.message, 'error')) })
   }
-  const fileAway = (role, name) => moveHere(box.byRole(role)?.id || box.ensureMailbox(role, name), role === 'trash' ? 'Moved to Trash.' : 'Archived.')
+  const fileAway = (role, name) => moveHere(box.byRole(role)?.id || box.ensureMailbox(role, name), { trash: 'Moved to Trash.', junk: 'Moved to Spam.' }[role] || 'Archived.')
   const remove = () => {
     if (folder?.role !== 'trash') return fileAway('trash', 'Trash')
     const ids = here()
@@ -607,7 +621,9 @@ export function Mail() {
     onward()
     box.destroy(ids).then(() => toast('Deleted for ever.'), (e) => toast(e.message, 'error'))
   }
-  const startCompose = (init) => setCompose({ ...(init || blank(writer ? group?.id || '' : '')), n: ++composeSeq })
+  // A new message is from the person's own address, whichever mailbox is on
+  // screen; only a reply to a group's mail goes from the group (draftFor).
+  const startCompose = (init) => setCompose({ ...(init || blank()), n: ++composeSeq })
 
   useEffect(() => {
     const onKey = (e) => {
@@ -615,14 +631,32 @@ export function Mail() {
       // closed it a moment ago (and left pdfOpen empty). Escape itself is
       // lib/router.js's: it closes the conversation like Back.
       if (e.defaultPrevented || pdfOpen.value || help || forever || e.target.closest('input,textarea,select,[contenteditable],.modal') || e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.key === 'c') { e.preventDefault(); startCompose() }
+      // g, then a letter: go to a folder (as in Gmail).
+      if (Date.now() - goAt < 1500) {
+        goAt = 0
+        const to = { i: 'inbox', t: 'sent', d: 'drafts', a: 'archive' }[e.key]
+        if (e.key === 's') return choose(null, STARRED)
+        if (to && box.byRole(to)) return choose(group, box.byRole(to).id)
+      }
+      const reply = (mode) => { e.preventDefault(); startCompose(draftFor(mode, last, box, said)) }
+      if (e.key === 'g') goAt = Date.now()
+      else if (e.key === 'c') { e.preventDefault(); startCompose() }
       else if (e.key === '?') setHelp(true)
       else if (e.key === 'j') openId ? step(1) : rows[0] && open(rows[0])
       else if (e.key === 'k') openId && step(-1)
-      else if (!last || !writer) return
+      else if (e.key === 'o') !openId && rows[0] && open(rows[0])
+      else if (e.key === 'u') openId && read(null)
+      else if (!last) return
+      else if (e.key === 'f') reply('forward')
+      else if (!writer) return
+      else if (e.key === 'r') reply('reply')
+      else if (e.key === 'a') reply('all')
       else if (e.key === 'e') fileAway('archive', 'Archive')
       else if (e.key === '#') remove()
-      else if (e.key === 'r') { e.preventDefault(); startCompose(draftFor('reply', last, box)) }
+      else if (e.key === '!') fileAway('junk', 'Spam')
+      else if (e.key === 's') box.setKeyword(said.map((x) => x.id), '$flagged', !starred)
+      else if (e.key === 'I') box.markRead(said.map((x) => x.id)).catch(() => {})
+      else if (e.key === 'U') { box.markUnread(said.map((x) => x.id)); read(null) }
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
@@ -777,7 +811,13 @@ export function Mail() {
                   )
                 }
                 const isOpen = shown.expanded[e.id] ?? (e === last || unreadAtOpen.has(e.id))
-                return <Message key={e.id} email={e} group={group} delivery={deliveries[e.id]} open={isOpen} onToggle={() => { shown.expanded = { ...shown.expanded, [e.id]: !isOpen }; redraw((n) => n + 1) }} />
+                // Opening a message whose text is not here yet asks for it again.
+                const toggle = () => {
+                  shown.expanded = { ...shown.expanded, [e.id]: !isOpen }
+                  redraw((n) => n + 1)
+                  if (!isOpen && !e.bodyValues) box.loadThread(openId).catch((err) => toast(err.message, 'error'))
+                }
+                return <Message key={e.id} email={e} group={group} delivery={deliveries[e.id]} open={isOpen} onToggle={toggle} />
               })}
               <div class="row" style={{ marginTop: 6 }}>
                 {writer && <Button icon={Reply} onClick={() => startCompose(draftFor('reply', last, box))}>{group ? 'Reply as ' + group.name : 'Reply'}</Button>}

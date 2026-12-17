@@ -596,8 +596,17 @@ func (s *Server) handleJMAP(w http.ResponseWriter, r *http.Request, u *User) {
 	// Attachments are handed out under the names and types fileIdentity
 	// gives them, so every screen and every download agrees. Submissions
 	// carry their delivery in plain words, and new ones are watched until
-	// they arrive or fail (delivery.go).
-	req, err := http.NewRequestWithContext(r.Context(), "POST", s.cfg.MailURL+"/jmap/", bytes.NewReader(body))
+	// they arrive or fail (delivery.go). A send that has reached us is
+	// finished even if the page goes away meanwhile (a reload, a closed tab):
+	// cut off half way, the message would be stored but not sent, or sent
+	// with nobody told.
+	ctx := r.Context()
+	if sends {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", s.cfg.MailURL+"/jmap/", bytes.NewReader(body))
 	if err != nil {
 		fail(w, 500, "mail error")
 		return
