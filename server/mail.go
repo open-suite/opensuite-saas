@@ -940,7 +940,10 @@ func (s *Server) handleMailBlob(w http.ResponseWriter, r *http.Request, u *User)
 	// Attachments are data. Only plain raster images may render inline.
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	if inlineImage[ctype] && r.URL.Query().Get("dl") == "" {
+	if r.URL.Query().Get("original") != "" {
+		// Show original: the message source as text in a tab of its own.
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+	} else if inlineImage[ctype] && r.URL.Query().Get("dl") == "" {
 		h.Set("Content-Type", ctype)
 		h.Set("Cache-Control", "private, max-age=86400")
 	} else {

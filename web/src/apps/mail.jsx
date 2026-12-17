@@ -5,7 +5,7 @@ import {
   Inbox, Send, FileEdit, Archive, Trash2, ShieldAlert, Folder, PenSquare, Search, Reply, ReplyAll, Forward, Star,
   MailOpen, Paperclip, ArrowLeft, Image as ImageIcon, Mail as MailIcon,
   Users, Settings2, Eye, CornerUpLeft, CircleCheck, Clock, MailX,
-  SlidersHorizontal, PanelRight, PanelBottom, Square, Rows3, Rows4, ChevronDown, Copy, Download, FileCode,
+  SlidersHorizontal, PanelRight, PanelBottom, Square, Rows3, Rows4, ChevronDown, Download, FileCode,
 } from 'lucide-preact'
 import { pdfOpen } from '../lib/pdf.js'
 import { Attachments } from './attachments.jsx'
@@ -216,26 +216,10 @@ function Delivery({ email, delivery: d }) {
   )
 }
 
-// Original shows a message exactly as the server holds it: every header and
-// part, as text. It can be copied or downloaded as an .eml file.
-function Original({ email, group, onClose }) {
-  const [text, setText] = useState(null)
-  const url = attachmentURL({ blobId: email.blobId, name: (email.subject || 'message').slice(0, 80) + '.eml', type: 'message/rfc822' }, group, '&dl=1')
-  useEffect(() => {
-    let live = true
-    fetch(url, { credentials: 'same-origin' }).then((r) => (r.ok ? r.text() : Promise.reject())).then((t) => live && setText(t), () => live && setText(false))
-    return () => { live = false }
-  }, [url])
-  const copy = () => navigator.clipboard.writeText(text).then(() => toast('Copied.'), () => toast("Couldn't copy it."))
-  return (
-    <Modal title="Original message" width={920} onClose={onClose} footer={<>
-      <Button icon={Copy} disabled={!text} onClick={copy}>Copy</Button>
-      <Button icon={Download} onClick={() => { location.href = url }}>Download .eml</Button>
-    </>}>
-      {text === null ? <div class="muted">Loading…</div> : text === false ? <div>The original couldn't be loaded.</div> : <pre class="msg-original">{text}</pre>}
-    </Modal>
-  )
-}
+// originalURL: a message exactly as the server holds it, every header and
+// part, shown as text in a tab of its own (Show original); and the same as
+// an .eml file to download.
+const originalURL = (email, group, extra) => attachmentURL({ blobId: email.blobId, name: 'message.eml', type: 'message/rfc822' }, group, extra)
 
 // Details lists everyone a message went to and when, in full.
 function Details({ email }) {
@@ -254,7 +238,6 @@ function Message({ email, open, onToggle, group, delivery }) {
   const from = email.from?.[0]
   const files = shownFiles(email)
   const [details, setDetails] = useState(false)
-  const [original, setOriginal] = useState(false)
   const recipients = [...(email.to || []), ...(email.cc || []), ...(email.bcc || [])]
   return (
     <article class="msg">
@@ -276,10 +259,14 @@ function Message({ email, open, onToggle, group, delivery }) {
       {open && details && (
         <div class="msg-more">
           <Details email={email} />
-          {email.blobId && <button type="button" class="dl-more" onClick={() => setOriginal(true)}><FileCode size={13} /> Show original</button>}
+          {email.blobId && (
+            <div class="msg-original-links">
+              <a class="dl-more" href={originalURL(email, group, '&original=1')} target="_blank" rel="noopener"><FileCode size={13} /> Show original</a>
+              <a class="dl-more" href={originalURL(email, group, '&dl=1')}><Download size={13} /> Download .eml</a>
+            </div>
+          )}
         </div>
       )}
-      {original && <Original email={email} group={group} onClose={() => setOriginal(false)} />}
       {open && <Delivery email={email} delivery={delivery} />}
       {open && !group && <Invitation email={email} />}
       {open && (email.bodyValues ? <MessageBody email={email} group={group} /> : <div class="msg-body muted">{email.preview}</div>)}
