@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Send, Paperclip, X, Bold, Italic, List, FolderOpen, Trash2, Minus, Maximize2, Minimize2, ExternalLink } from 'lucide-preact'
 import { attachFile, pickFromFiles } from '../lib/files.js'
 import { demoOutside, toast, user } from '../lib/store.js'
-import { own, boxFor, myGroups, attachmentURL } from '../lib/mail.js'
+import { own, boxFor, myGroups, attachmentURL, splitAddrs, addrText } from '../lib/mail.js'
 import { cx, bytes } from '../lib/util.js'
 import { Avatar, Button, IconButton } from '../ui.jsx'
 import { suggest } from '../lib/contacts.js'
@@ -16,9 +16,7 @@ import { beforeUpdate } from '../lib/update.js'
 // person in the address book it matches.
 function parseAddrs(text) {
   const out = []
-  for (const raw of text.split(/[,;]/)) {
-    const s = raw.trim()
-    if (!s) continue
+  for (const s of splitAddrs(text)) {
     const m = s.match(/^(.*)<([^>]+)>$/)
     const email = (m ? m[2] : s).trim()
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
@@ -32,10 +30,10 @@ function parseAddrs(text) {
   return out
 }
 
-// lastToken: the address being typed, after the last comma.
-const lastToken = (v) => v.slice(Math.max(v.lastIndexOf(','), v.lastIndexOf(';')) + 1)
+// lastToken: the address being typed, after the last comma or address.
+const lastToken = (v) => v.slice(Math.max(v.lastIndexOf(','), v.lastIndexOf(';')) + 1).replace(/^.*@\S*\s+/, '')
 // inField: the addresses already in a field, left out of the suggestions.
-const inField = (v) => v.split(/[,;]/).map((s) => (s.match(/<([^>]+)>/)?.[1] || s).trim()).filter((s) => s.includes('@'))
+const inField = (v) => splitAddrs(v).map((s) => (s.match(/<([^>]+)>/)?.[1] || s).trim()).filter((s) => s.includes('@'))
 
 // AddressField completes the address being typed, after any already there.
 function AddressField({ id, value, onValue, autofocus }) {
@@ -44,8 +42,8 @@ function AddressField({ id, value, onValue, autofocus }) {
   const typed = lastToken(value).trim()
   const options = shown && typed && !typed.includes('<') ? suggest(typed, inField(value)) : []
   const add = (a) => {
-    const head = value.slice(0, value.length - lastToken(value).length)
-    onValue((head ? head.trimEnd() + ' ' : '') + (a.name ? `${a.name} <${a.email}>` : a.email) + ', ')
+    const head = value.slice(0, value.length - lastToken(value).length).trimEnd()
+    onValue((head ? head.replace(/[^,;]$/, '$&,') + ' ' : '') + addrText(a) + ', ')
     setPick(0)
   }
   return (
@@ -53,6 +51,14 @@ function AddressField({ id, value, onValue, autofocus }) {
       <input id={id} autofocus={autofocus} value={value} autocomplete="off" role="combobox" aria-expanded={options.length > 0}
         onInput={(e) => { onValue(e.target.value); setShown(true); setPick(0) }}
         onBlur={() => setShown(false)}
+        onPaste={(e) => {
+          // A pasted list of one address per line keeps its line breaks as
+          // commas; the field itself would run the lines together.
+          const t = e.clipboardData.getData('text')
+          if (!/[\r\n]/.test(t)) return
+          e.preventDefault()
+          document.execCommand('insertText', false, t.trim().replace(/\s*[\r\n]+\s*/g, ', '))
+        }}
         onKeyDown={(e) => {
           if (!options.length) return
           if (e.key === 'ArrowDown') { e.preventDefault(); setPick(Math.min(options.length - 1, pick + 1)) }
@@ -81,7 +87,7 @@ const senders = () => [own, ...myGroups.value.filter((g) => g.role !== 'viewer')
 
 // loose reads an address field for a draft: what is not an address yet is
 // kept as a name, so a half-typed field comes back as it was.
-const loose = (text) => (text || '').split(/[,;]/).map((s) => s.trim()).filter(Boolean).map((s) => {
+const loose = (text) => splitAddrs(text).map((s) => {
   const m = s.match(/^(.*)<([^>]+)>$/)
   if (m) return { name: m[1].trim().replace(/^"|"$/g, '') || null, email: m[2].trim() }
   return s.includes('@') ? { email: s } : { name: s, email: '' }

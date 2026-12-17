@@ -694,6 +694,31 @@ export function loadInvitation(part) {
 // A message being sent has a local id until the server gives it one.
 export const isLocal = (id) => id.startsWith('local-')
 
+// splitAddrs splits an address field the way people type or paste one:
+// commas, semicolons and new lines separate entries, except inside quotes or
+// <…> ("Smith, Isabel" <i@x.com> is one), and spaces separate bare addresses
+// (a@x.com b@y.com) but not the words of a name.
+const BARE = /^[^@\s<>",;]+@[^@\s<>",;]+\.[^@\s<>",;]+$/
+export function splitAddrs(text) {
+  const parts = ['']
+  let quoted = false, angled = false
+  for (const ch of text || '') {
+    if (ch === '"') quoted = !quoted
+    else if (!quoted && ch === '<') angled = true
+    else if (!quoted && ch === '>') angled = false
+    else if (!quoted && !angled && /[,;\n]/.test(ch)) { parts.push(''); continue }
+    parts[parts.length - 1] += ch
+  }
+  return parts.flatMap((p) => {
+    const words = p.trim().split(/\s+/).filter(Boolean)
+    return words.length > 1 && words.every((w) => BARE.test(w)) ? words : words.length ? [p.trim()] : []
+  })
+}
+
+// addrText writes one address for an address field, quoting a name that
+// splitAddrs would otherwise split.
+export const addrText = (a) => !a.name || !a.email ? a.email || a.name || '' : /[,;"<>]/.test(a.name) ? `"${a.name.replace(/"/g, '')}" <${a.email}>` : `${a.name} <${a.email}>`
+
 // The person's own mailbox. Other parts of the suite (home, calendar, search)
 // work with it through these names.
 export const own = makeBox(null)

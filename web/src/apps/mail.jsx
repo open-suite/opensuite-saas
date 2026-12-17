@@ -13,7 +13,7 @@ import './mail.css'
 import './groups.css'
 import { toast, boot, user, peopleById, stored } from '../lib/store.js'
 import { query, navigate, path, layer, openLayer, closeLayer, useKeepScroll } from '../lib/router.js'
-import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled, STARRED, notCalendar, isLocal } from '../lib/mail.js'
+import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled, STARRED, notCalendar, isLocal, addrText } from '../lib/mail.js'
 import { mayManage, shortName } from '../lib/groups.js'
 import { cx, when, whenFull, escapeHtml, idle } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu, Modal } from '../ui.jsx'
@@ -28,7 +28,7 @@ const label = (m) => folderName[m.role] || m.name
 // typed as a bare address still shows by name.
 const known = computed(() => Object.fromEntries(addressBook.value.filter((a) => a.name).map((a) => [a.email.toLowerCase(), a.name])))
 const person = (a) => a?.name || known.value[a?.email?.toLowerCase()] || a?.email || ''
-const addrList = (list) => (list || []).map((a) => (a.name && a.email ? `${a.name} <${a.email}>` : a.email || a.name)).filter(Boolean).join(', ')
+const addrList = (list) => (list || []).map(addrText).filter(Boolean).join(', ')
 const blobURL = attachmentURL
 // topic is a conversation's subject without the Re: and Fwd: of replies, so
 // the list row and the heading say the same.
