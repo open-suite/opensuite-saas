@@ -296,6 +296,20 @@ quick reconnect are not offline.
   with `send`); opening that row before the server answers continues the
   save (`box.pending`). Forward carries the files of the whole
   conversation, each once.
+- Sending is one state on the server, never two (2026-12-17, after a
+  Kenton Asian send that went out, came back as a draft and was sent
+  again): the store, the draft's removal and the submission are one
+  request, which the server finishes even if the page goes away
+  (`context.WithoutCancel` in `handleJMAP`); an app update waits for a send
+  in flight and for the device copy (`box.send` registers `beforeUpdate`);
+  the replaced draft leaves the device copy the moment the send starts.
+  Only a 4xx is a refusal (saved back to Drafts). No answer at all is
+  `err.unknown`: nothing is saved, the lists are re-read, and the window
+  comes back saying to check Sent; closing it keeps it in Drafts. Do not
+  add retries or a resend on that path.
+- New messages are from the person's own address on every mailbox screen;
+  only a reply to a group's mail goes from the group. Keyboard shortcuts
+  are Gmail's (list in `shortcuts`, compose keys in `Compose`'s `onKey`).
 - A group's mailbox starts only once `/api/boot` has confirmed the person
   is still in the group (`box.start` reads `myGroups`): a reload from the
   service worker's shell paints from the device's old boot object.

@@ -65,7 +65,7 @@ export function debounce(fn, ms) {
   }
   d.flush = (...a) => {
     clearTimeout(t)
-    fn(...a)
+    return fn(...a)
   }
   return d
 }
