@@ -20,7 +20,7 @@ import { parseICS } from './ics.js'
 export const mailReady = signal(false)
 
 const SUMMARY = ['id', 'threadId', 'mailboxIds', 'keywords', 'from', 'to', 'cc', 'subject', 'receivedAt', 'preview', 'hasAttachment']
-const FULL = [...SUMMARY, 'bcc', 'replyTo', 'messageId', 'inReplyTo', 'references', 'sentAt', 'htmlBody', 'textBody', 'bodyValues', 'attachments']
+const FULL = [...SUMMARY, 'blobId', 'bcc', 'replyTo', 'messageId', 'inReplyTo', 'references', 'sentAt', 'htmlBody', 'textBody', 'bodyValues', 'attachments']
 const PAGE = 50
 const KEEP_IMAGES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']) // those served cacheable (server/mail.go inlineImage)
 const BOXES = ['name', 'role', 'totalEmails', 'unreadEmails', 'parentId', 'sortOrder']
