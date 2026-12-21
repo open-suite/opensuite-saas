@@ -127,16 +127,22 @@ void main() {
 const MASK = 256 // the model's own size
 const SHRINK = 4 // the blur works on a quarter-size picture
 const FINE = 2 // the refined mask is half the frame's size; the blend smooths it the rest of the way
+// The longest side the mask is refined and the background blurred at. Those
+// passes cost per pixel, and the refining one is the heaviest after the
+// model: on a phone, 640 is a quarter of the work of 1280.
+const LONG = { full: 1280, small: 640 }
 
 export class Matte {
-  // opts: { runtime, model, mode, onFrame(ms, segmentMs), onFail() }
+  // opts: { runtime, model, mode, small, onFrame(ms, segmentMs), onFail() }
   // mode: { kind: 'blur', strength: px } | { kind: 'image', url }
+  // small: a phone or tablet. It starts in light mode (below) at the smaller
+  // size, instead of finding out it is slow while the person looks laggy.
   constructor(opts) {
     this.opts = opts
     this.mode = opts.mode
     this.errors = 0
     this.count = 0
-    this.light = false
+    this.light = !!opts.small
   }
 
   async init({ outputCanvas }) {
@@ -276,11 +282,19 @@ export class Matte {
     const started = performance.now()
     try {
       if (!this.gl || !this.segmenter || !frame.displayWidth) return
-      const w = frame.displayWidth
-      const h = frame.displayHeight
+      // The picture sent stays the camera's size (the model sizes the shared
+      // canvas to its input anyway); w x h is the size the mask is refined
+      // and the background blurred at.
+      const fit = Math.min(1, (this.opts.small ? LONG.small : LONG.full) / Math.max(frame.displayWidth, frame.displayHeight))
+      const w = Math.round(frame.displayWidth * fit)
+      const h = Math.round(frame.displayHeight * fit)
+      if (this.canvas.width !== frame.displayWidth || this.canvas.height !== frame.displayHeight) {
+        this.canvas.width = frame.displayWidth
+        this.canvas.height = frame.displayHeight
+      }
       if (w !== this.w || h !== this.h) {
-        this.canvas.width = this.w = w
-        this.canvas.height = this.h = h
+        this.w = w
+        this.h = h
         this.size('fine', Math.ceil(w / FINE), Math.ceil(h / FINE))
         this.size('blurA', Math.ceil(w / SHRINK), Math.ceil(h / SHRINK))
         this.size('blurB', Math.ceil(w / SHRINK), Math.ceil(h / SHRINK))
@@ -387,8 +401,10 @@ export class Matte {
     gl.uniform1i(prog.refine.u.frame, 0)
     gl.uniform1i(prog.refine.u.mask, 1)
     gl.uniform2f(prog.refine.u.px, 1 / fw, 1 / fh)
+    // 9 x 9 taps; light mode takes 5 x 5, a third of the reads, with the
+    // same reach (the edge stays as wide, slightly less exact).
     gl.uniform1f(prog.refine.u.reach, grain * 1.6)
-    gl.uniform1f(prog.refine.u.stride, grain * 0.4)
+    gl.uniform1f(prog.refine.u.stride, grain * (this.light ? 0.8 : 0.4))
     gl.uniform1f(prog.refine.u.sigmaSpace, grain * 0.9)
     gl.uniform1f(prog.refine.u.sigmaColor, 0.1)
     run()
@@ -425,9 +441,10 @@ export class Matte {
       const sy = Math.min(1, (iw / ih) / (w / h))
       fit = [sx, sy, (1 - sx) / 2, (1 - sy) / 2]
     }
+    // The blend is cheap: it runs at the full size of the picture sent.
     bind(1, tex.fine)
     bind(2, back)
-    pass(prog.blend, null, w, h)
+    pass(prog.blend, null, this.canvas.width, this.canvas.height)
     gl.uniform1i(prog.blend.u.frame, 0)
     gl.uniform1i(prog.blend.u.mask, 1)
     gl.uniform1i(prog.blend.u.back, 2)

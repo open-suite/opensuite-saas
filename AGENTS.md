@@ -376,6 +376,14 @@ Notifications); `tests/e2e-push.cjs`.
   switches (chat, calls, mail). Removed on 404/410 from the push service, on
   "all switches off", and for the demo organisation on every reset. Permission
   is only asked when a switch is turned on.
+- **The offer** (`apps/push-prompt.jsx`, on Home and above the chat list,
+  added 2026-12-21). Until then nobody found Account → Notifications, and
+  Kenton Asian had no device subscribed a week after launch. Turn on sets all
+  three switches (`setPush` in `lib/push.js`, shared with Account); Turn on
+  or Not now hides it on that device for good (`os-push-offer`). On an
+  iPhone outside the Home Screen it says how to add it instead. In checks,
+  use `b.open({ persistent: true })`: a throwaway context cannot be granted
+  the permission and the browser's prompt waits unseen.
 - **Chat and calls** come from the chat engine: one HTTP pusher per person
   (`chatPusherSync`) with this server as gateway
   (`POST /_matrix/push/v1/notify`). The engine applies push rules, so mutes
@@ -508,7 +516,13 @@ Notifications); `tests/e2e-push.cjs`.
   Judge any change at 3x zoom on a real photo or video, never on a
   thumbnail. The model draws into the same WebGL context, so `draw()` sets
   all the state it needs every frame. A graphics card that cannot keep up
-  drops to asking the model every other frame (`light`).
+  drops to asking the model every other frame (`light`). A touch screen
+  (`pointer: coarse`) starts in light mode, refines the mask and blurs at
+  640 px on the long side, and takes 5 x 5 refine taps instead of 9 x 9;
+  `tests/e2e-backdrop.cjs` with `OS_PHONE=1` checks that path. The canvas
+  and the picture sent stay the camera's size: the model resizes the shared
+  canvas to its input, so drawing the output smaller left it in one corner
+  with the rest black.
   The runtime and model are served from `/assets/seg-<version>/` (copied by
   `vite.config.js`, model committed under `web/public/assets/seg/`), never
   from the CDNs MediaPipe defaults to. Those files and `/assets/bg/` are
@@ -518,7 +532,14 @@ Notifications); `tests/e2e-push.cjs`.
   WebGL2 means no chooser (`supported`). The built-in scenes are drawn by
   `web/scripts/backgrounds.cjs`; rename the folder if they change.
   `tests/e2e-backdrop.cjs` reads the pixels; give it `OS_PORTRAIT` to judge
-  edges on a real photo.
+  edges on a real photo. Its first-effect wait includes the 18 MB download
+  and has failed at about 15 s on a busy machine; rerun before suspecting
+  the pipeline.
+- **Call layout** (`lib/call-grid.js`, `tests/meet-unit.mjs`, added
+  2026-12-21). The columns come from the stage's measured size: whichever
+  count shows each person biggest, judged as a 4:3 picture on a wide stage
+  and a square one on a tall stage. Two people sit side by side on a
+  computer and one above the other on an upright phone.
 
 - **Demo reset** (`server/demo.go`, `server/demo/`, added 2026-11-26). The
   organisation named by `OS_DEMO` is put back to `demo/seed.json` every
