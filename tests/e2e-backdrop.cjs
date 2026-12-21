@@ -10,6 +10,8 @@
 // left corner, a person in the middle), that photo is the camera instead and
 // the check also proves the person is left alone. Set OS_SHOTS to a directory
 // to keep pictures of each effect; that is how edge quality is judged.
+// OS_PHONE=1 runs it as a touch screen, which must get the phone's lighter
+// pipeline (lib/matte.js).
 // Where the video engine runs (not OS_E2E_NO_CHAT), a colleague also joins
 // and must receive the processed picture, not the raw camera.
 const fs = require('fs')
@@ -21,6 +23,7 @@ const ADMIN = { user: process.env.OS_E2E_USER, pass: process.env.OS_E2E_PASS }
 const COLLEAGUE_PASS = process.env.OS_E2E_COLLEAGUE_PASS || 'compilers-are-great-07'
 if (!ADMIN.user || !ADMIN.pass) throw new Error('set OS_E2E_USER and OS_E2E_PASS')
 const SHOTS = process.env.OS_SHOTS
+const PHONE = !!process.env.OS_PHONE // run as a touch screen: the phone's lighter pipeline
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true })
 const portrait = process.env.OS_PORTRAIT ? 'data:image/jpeg;base64,' + fs.readFileSync(process.env.OS_PORTRAIT).toString('base64') : null
 
@@ -122,6 +125,8 @@ const far = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a
     await A.addInitScript(fakeCamera, portrait)
     collect(A, 'admin', problems)
     A.on('console', (m) => m.type() === 'warning' && /backdrop/.test(m.text()) && problems.push('admin warning: ' + m.text().slice(0, 400)))
+    // A touch screen, as a phone has, before the app first loads.
+    if (PHONE) await (await A.context().newCDPSession(A)).send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
     await login(A, ADMIN.user, ADMIN.pass)
     await A.evaluate(() => localStorage.removeItem('os:backdrop'))
     const code = await A.evaluate(async () => {
@@ -189,6 +194,10 @@ const far = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a
     console.log(`info  ${fps.toFixed(1)} frames a second with a scene on, ${plain.toFixed(1)} with none; ${timing ? `${timing.ms.toFixed(1)} ms a frame, of which ${timing.segment.toFixed(1)} ms finding the person` : 'no timing'}`)
     if (fps < plain * 0.85) throw new Error(`${fps.toFixed(1)} frames a second with a scene on, ${plain.toFixed(1)} without`)
     ok('no frames are lost to the effect')
+    if (PHONE) {
+      if (!timing.light) throw new Error('a phone should get the light pipeline from the start')
+      ok('a phone gets the light pipeline')
+    }
 
     // A picture of the person's own.
     const picked = A.waitForEvent('filechooser')

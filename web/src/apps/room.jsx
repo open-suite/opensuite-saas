@@ -11,6 +11,7 @@ import { navigate, back, backLabel, useBack } from '../lib/router.js'
 import { get, post } from '../lib/api.js'
 import { meetLink, whenMeetSaved } from '../lib/docs.js'
 import { cx, copyText } from '../lib/util.js'
+import { columns } from '../lib/call-grid.js'
 import { Avatar, Button, Logo } from '../ui.jsx'
 
 function VideoTile({ track, name, id, muted, speaking, mirror, screen, label }) {
@@ -29,10 +30,25 @@ function VideoTile({ track, name, id, muted, speaking, mirror, screen, label }) 
   )
 }
 
-function gridStyle(n) {
-  const cols = n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4
+function gridStyle(n, size) {
+  const cols = columns(n, size?.w, size?.h)
   const rows = Math.ceil(n / cols)
   return { gridTemplateColumns: `repeat(${cols}, minmax(0, ${n === 1 ? '1100px' : '1fr'}))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }
+}
+
+// useSize is an element's size, kept current as it changes (a phone turned
+// round, a window resized).
+// It takes the element itself (a callback ref's state), as the stage is only
+// there once the person has joined.
+function useSize(el) {
+  const [size, setSize] = useState(null)
+  useEffect(() => {
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [el])
+  return size
 }
 
 export default function RoomView({ code }) {
@@ -53,6 +69,8 @@ export default function RoomView({ code }) {
   const [note, setNote] = useState('')
   const [fx, setFx] = useState(false) // the background chooser is open
   const fxPanel = useRef()
+  const [stage, setStage] = useState(null)
+  const stageSize = useSize(stage)
   useBack(fx, () => setFx(false))
   useEffect(() => {
     if (!fx) return
@@ -312,7 +330,7 @@ export default function RoomView({ code }) {
         <span class="row muted"><Users size={16} />{everyone.length}</span>
       </div>
       {note && <div class="call-note">{note}</div>}
-      <div class="stage">
+      <div class="stage" ref={setStage}>
         {shares.length > 0 ? (
           <>
             <div class="grid" style={gridStyle(1)}>
@@ -321,7 +339,7 @@ export default function RoomView({ code }) {
             <div class="strip">{tiles}</div>
           </>
         ) : (
-          <div class="grid" style={gridStyle(tiles.length)}>{tiles}</div>
+          <div class="grid" style={gridStyle(tiles.length, stageSize)}>{tiles}</div>
         )}
       </div>
       {fx && (

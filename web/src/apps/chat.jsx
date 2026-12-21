@@ -19,6 +19,7 @@ import { QUICK, findEmoji, recentEmoji, noteEmoji } from '../lib/emoji.js'
 import { newMeeting, meetLink } from '../lib/docs.js'
 import { cx, clock, dayLabel, bytes, when, saveUrl } from '../lib/util.js'
 import { Avatar, Button, Empty, Field, IconButton, Menu, Modal, keepFocus } from '../ui.jsx'
+import { PushPrompt } from './push-prompt.jsx'
 
 const roomPath = (id) => '/chat/' + encodeURIComponent(id)
 const threadPath = (roomId, root) => roomPath(roomId) + '?thread=' + encodeURIComponent(root)
@@ -540,6 +541,7 @@ export function Chat() {
       <aside class="chat-side">
         <header><h1>Chat</h1><IconButton icon={Plus} label="New group" onClick={() => setDialog('new')} /></header>
         <div class="scroll">
+          <PushPrompt />
           {all.length > 0 && <h4>Conversations</h4>}
           {all.map((r) => {
             const peer = directPeer(r)

@@ -36,6 +36,10 @@ export const supported = (() => {
   }
 })()
 
+// A phone or tablet (touch is how it is used): a smaller, lighter picture
+// pipeline, see Matte.
+const phone = matchMedia('(pointer: coarse)').matches
+
 // choice: { kind: 'none' | 'soft' | 'blur' | 'scene' | 'own', id? }
 const KEY = 'os:backdrop'
 function saved() {
@@ -141,6 +145,7 @@ export function apply(track, c = choice.value) {
             runtime: SEG,
             model: SEG + MODEL,
             rate: track.mediaStreamTrack?.getSettings?.().frameRate,
+            small: phone,
             onFrame: (ms, segment, light) => { timing.ms = ms; timing.segment = segment; timing.light = light },
             // The picture can no longer be drawn (the graphics context was
             // lost, say). Say so and switch the effect off, rather than

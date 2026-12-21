@@ -8,6 +8,7 @@ import { when } from '../lib/util.js'
 import { Avatar, Empty } from '../ui.jsx'
 import { KindIcon } from './docs.jsx'
 import { AgendaCard } from './agenda.jsx'
+import { PushPrompt } from './push-prompt.jsx'
 
 function greeting() {
   const h = new Date().getHours()
@@ -38,6 +39,7 @@ export function Home() {
           <button class="quick-btn" onClick={startMeeting}><span class="kind-icon kind-meet"><Video size={17} /></span>Start a meeting</button>
           <a class="quick-btn" href="/mail?compose=1"><span class="kind-icon kind-doc"><PenSquare size={17} /></span>Write an email</a>
         </div>
+        <PushPrompt class="home-pp" />
         <div class="home-grid">
           <AgendaCard />
           <section class="card wide">
