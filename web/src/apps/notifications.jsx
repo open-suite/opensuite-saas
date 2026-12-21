@@ -3,7 +3,7 @@
 // chooses for itself. Its own chunk, fetched when Account opens.
 import { useEffect, useState } from 'preact/hooks'
 import { toast } from '../lib/store.js'
-import { OFF, pushLimit, pushPrefs, setPush } from '../lib/push.js'
+import { OFF, PushError, pushLimit, pushPrefs, setPush } from '../lib/push.js'
 import './notifications.css'
 
 const KINDS = [
@@ -34,9 +34,9 @@ export function Notifications() {
         setPrefs(before)
         setWhy(pushLimit())
       }
-    } catch {
+    } catch (e) {
       setPrefs(before)
-      toast("Notifications couldn't be changed on this device. Try again.", 'error')
+      toast(e instanceof PushError ? e.message : "Notifications couldn't be changed on this device. Try again.", 'error')
     } finally {
       setBusy(false)
     }

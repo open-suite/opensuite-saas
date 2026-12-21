@@ -7,7 +7,7 @@ import { signal } from '@preact/signals'
 import { useEffect } from 'preact/hooks'
 import { BellRing } from 'lucide-preact'
 import { toast } from '../lib/store.js'
-import { ALL, canPush, pushLimit, setPush } from '../lib/push.js'
+import { ALL, PushError, canPush, pushLimit, setPush } from '../lib/push.js'
 import { Button } from '../ui.jsx'
 
 const KEY = 'os-push-offer' // 'done': turned on here, or not wanted
@@ -47,8 +47,8 @@ export function PushPrompt({ class: cls }) {
         finish()
         toast(pushLimit() || 'Notifications were not allowed.', 'error')
       }
-    } catch {
-      toast("Notifications couldn't be turned on. Try again.", 'error')
+    } catch (e) {
+      toast(e instanceof PushError ? e.message : "Notifications couldn't be turned on. Try again.", 'error')
     } finally {
       busy.value = false
     }

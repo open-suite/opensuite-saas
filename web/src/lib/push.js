@@ -39,8 +39,24 @@ export async function pushPrefs() {
   return d ? { chat: d.chat, calls: d.calls, mail: d.mail } : OFF
 }
 
+// PushError is the browser refusing to register with its push service,
+// which happens after permission was given. Its message says what to do;
+// the browser's own reason goes on the end so a report can be traced.
+// Chrome-based browsers on Android register through Google Play services,
+// and Brave has its push service off by default; both fail with an
+// AbortError.
+export class PushError extends Error {
+  constructor(e) {
+    const why = e?.name === 'AbortError'
+      ? "This browser couldn't reach its notification service. On Android, use Chrome with Google Play services; in Brave, turn on Settings → Privacy and security → Use Google services for push messaging."
+      : "This browser couldn't set up notifications."
+    super(why + ' (' + (e?.name || 'Error') + ': ' + (e?.message || e) + ')')
+  }
+}
+
 // setPush makes this device's switches `next`. It returns false when the
-// person did not allow notifications, and throws when it could not be done.
+// person did not allow notifications, and throws when it could not be done
+// (a PushError when the browser's push service refused).
 export async function setPush(next) {
   const any = next.chat || next.calls || next.mail
   if (any && Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') return false
@@ -49,7 +65,11 @@ export async function setPush(next) {
   if (!sub && !any) return true
   if (!sub) {
     const { key: server } = await get('/api/push')
-    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(server) })
+    try {
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(server) })
+    } catch (e) {
+      throw new PushError(e)
+    }
   }
   await post('/api/push/subscribe', { subscription: sub.toJSON(), ...next })
   if (!any) await sub.unsubscribe()
