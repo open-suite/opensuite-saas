@@ -371,10 +371,17 @@ table.table { width: 100%; border-collapse: collapse; }
 /* What the shared demo login may not do, said where the control would be. */
 .demo-note { padding: 9px 12px; border-radius: var(--radius); background: var(--accent-soft); color: var(--ink); font-size: 13px; line-height: 1.45; }
 /* The offer to turn notifications on (apps/push-prompt.jsx). */
-.pp { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-radius: var(--radius); background: var(--accent-soft); font-size: 13px; line-height: 1.4; }
-.pp-icon { color: var(--accent); flex: none; }
-.pp-text { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.pp-actions { display: flex; gap: 8px; flex: none; margin-left: auto; }
+/* Icon beside the text, buttons under the text: never wider than the column
+   it sits in (the chat list on a phone is ~300 px). Wide Home puts the
+   buttons on the right instead. */
+.pp { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 12px; align-items: start; padding: 12px 14px; border-radius: var(--radius); background: var(--accent-soft); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.pp-icon { color: var(--accent); margin-top: 1px; }
+.pp-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pp-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+@media (min-width: 861px) {
+  .home-pp { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
+  .home-pp .pp-actions { grid-column: 3; }
+}
 .home-pp { margin-bottom: 16px; }
 .chat-side .pp { margin: 6px 10px 10px; }
 /* The public demo's sign-in note (apps/auth.jsx): a sticky note beside the
@@ -415,6 +422,9 @@ table.table { width: 100%; border-collapse: collapse; }
   .rail-more { display: flex; }
   .page-inner { padding: 18px 14px 32px; }
   .save-state { display: none; }
+  /* Toasts use the phone's width (left: 50% alone squeezed them to half of
+     it) and sit above the bottom bar instead of on it. */
+  .toasts { left: 12px; right: 12px; transform: none; bottom: calc(76px + env(safe-area-inset-bottom)); }
   /* Tab strips scroll sideways rather than push the page wider. */
   .tabs { overflow-x: auto; scrollbar-width: none; }
   .tab { white-space: nowrap; flex: none; }
