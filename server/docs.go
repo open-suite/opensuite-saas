@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -270,19 +271,22 @@ func (s *Server) handleDocDelete(w http.ResponseWriter, r *http.Request, u *User
 // document is a snapshot plus an ordered log of opaque updates. Text documents
 // send Yjs updates (order-free), spreadsheets send engine diffs (ordered); the
 // server gives every update a sequence number, stores it and fans it out.
-// Each update starts with an 8-byte id chosen by its author so a resend after
-// a dropped connection is recognised instead of applied twice.
+// Each update starts with an 8-byte id chosen by its author so a resend is
+// recognised instead of applied twice, however much later it comes
+// (docops.go). An ordered update also says which sequence it was built on.
 
 const (
-	msgUpdate    = 1 // c->s: opid+data          s->c: seq, opid+data
-	msgAwareness = 2 // c->s: payload            s->c: peer, payload
-	msgSnapshot  = 3 // c->s: seq, state
-	msgSynced    = 4 // s->c: seq
-	msgAck       = 5 // s->c: seq, opid
-	msgBase      = 6 // s->c: seq, state
-	msgLeave     = 7 // s->c: peer
-	msgHello     = 8 // s->c: peer, canEdit
-	msgTitle     = 9 // s->c: title
+	msgUpdate    = 1  // c->s: opid+data          s->c: seq, opid+data
+	msgAwareness = 2  // c->s: payload            s->c: peer, payload
+	msgSnapshot  = 3  // c->s: seq, state
+	msgSynced    = 4  // s->c: seq
+	msgAck       = 5  // s->c: seq, opid
+	msgBase      = 6  // s->c: seq, state
+	msgLeave     = 7  // s->c: peer
+	msgHello     = 8  // s->c: peer, canEdit
+	msgTitle     = 9  // s->c: title
+	msgEdit      = 11 // c->s: base seq, opid+data  (an ordered update; fanned out as msgUpdate)
+	msgStale     = 12 // s->c: opid                 (that update was refused: built on a state too old)
 )
 
 type Hub struct {
@@ -293,13 +297,13 @@ type Hub struct {
 }
 
 type room struct {
-	id     string
-	holds  int // callers between Hub.room and Hub.release; guarded by Hub.mu
-	mu     sync.Mutex
-	seq    int64
-	peers  map[*peer]struct{}
-	recent map[[8]byte]int64
-	order  [][8]byte
+	id      string
+	holds   int // callers between Hub.room and Hub.release; guarded by Hub.mu
+	mu      sync.Mutex
+	seq     int64
+	peers   map[*peer]struct{}
+	ordered bool  // its updates are order-dependent (orderedKinds)
+	floor   int64 // docs.op_floor: update ids below this may be forgotten
 
 	// Version history bookkeeping (versions.go).
 	updated int64               // when the last update was stored
@@ -314,7 +318,11 @@ type peer struct {
 	out  chan []byte
 	conn *websocket.Conn
 	edit bool
+	base int64 // what its msgUpdates are built on (handleDocSync); guarded by room.mu
 }
+
+// noBase is the base of an update that names none: its connection's.
+const noBase = -1
 
 func newHub(s *Server) *Hub { return &Hub{s: s, rooms: map[string]*room{}} }
 
@@ -329,8 +337,10 @@ func (h *Hub) room(id string) *room {
 		rm.holds++
 		return rm
 	}
-	rm := &room{id: id, holds: 1, peers: map[*peer]struct{}{}, recent: map[[8]byte]int64{}}
-	h.s.r.QueryRow(`SELECT seq, updated, created FROM docs WHERE id = ?`, id).Scan(&rm.seq, &rm.updated, &rm.verAt)
+	rm := &room{id: id, holds: 1, peers: map[*peer]struct{}{}}
+	var kind string
+	h.s.r.QueryRow(`SELECT seq, updated, created, kind, op_floor FROM docs WHERE id = ?`, id).Scan(&rm.seq, &rm.updated, &rm.verAt, &kind, &rm.floor)
+	rm.ordered = orderedKinds[kind]
 	h.s.loadVersionState(rm)
 	h.rooms[id] = rm
 	return rm
@@ -440,6 +450,15 @@ func (s *Server) handleDocSync(w http.ResponseWriter, r *http.Request, u *User) 
 	// Collect the backlog and join the room atomically so no update falls in
 	// the gap between "read history" and "receive live".
 	rm.mu.Lock()
+	// An msgUpdate carries no base. Whatever a device sends on this
+	// connection it built on the sequence it asked to resume from, or on
+	// something newer, so that is the base of its msgUpdates (an app from
+	// before msgEdit sends spreadsheet edits that way). A device that says
+	// it is ahead of the server has no base the server knows.
+	p.base = since
+	if since > rm.seq {
+		p.base = -1
+	}
 	var backlog [][]byte
 	var snap []byte
 	var snapSeq int64
@@ -522,7 +541,11 @@ func (s *Server) handleDocSync(w http.ResponseWriter, r *http.Request, u *User) 
 		switch msg[0] {
 		case msgUpdate:
 			if p.edit && len(msg) > 9 {
-				s.applyUpdate(rm, p, p.user, msg[1:])
+				s.applyUpdate(rm, p, noBase, msg[1:])
+			}
+		case msgEdit:
+			if base, n := readVarint(msg[1:]); p.edit && n > 0 && len(msg) > 9+n {
+				s.applyUpdate(rm, p, int64(min(base, math.MaxInt64)), msg[1+n:])
 			}
 		case msgAwareness:
 			out := append(varint([]byte{msgAwareness}, p.id), msg[1:]...)
@@ -589,20 +612,50 @@ func (s *Server) handleDocState(w http.ResponseWriter, r *http.Request, u *User)
 	w.Write(out)
 }
 
-// applyUpdate stores one update from a member and sends it to everyone in
-// the room. from is the connection it came on, or nil when the API wrote it
-// on the member's behalf (content.go); then everyone receives it as news.
-func (s *Server) applyUpdate(rm *room, from *peer, user string, payload []byte) {
-	var op [8]byte
-	copy(op[:], payload)
+// applyUpdate takes one update from a connection and answers it. base is
+// the sequence its author built it on (noBase: the connection's).
+//
+//   - Its id is known: it was stored before and the acknowledgement was lost.
+//     The author is told the sequence it has, and nothing is stored.
+//   - The document is ordered and the update was built below the floor (or on
+//     a sequence the server does not have): whether it was ever stored can no
+//     longer be told, so it is refused. Appending it could apply an old edit
+//     a second time, on top of everyone's later work.
+//   - Otherwise it was never stored, and it goes at the head. An ordered
+//     update lands on a state newer than the one it was built on; its author
+//     replays it in that order too (base + log + its own, sheet-core.js), so
+//     everyone converges.
+func (s *Server) applyUpdate(rm *room, from *peer, base int64, payload []byte) {
+	op := payload[:8]
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	if seq, dup := rm.recent[op]; dup {
-		if from != nil {
-			from.send(append(varint([]byte{msgAck}, uint64(seq)), op[:]...))
-		}
-		return
+	if base == noBase {
+		base = from.base
 	}
+	seq, known := s.opSeq(rm, op)
+	switch {
+	case known && seq > 0:
+		from.send(append(varint([]byte{msgAck}, uint64(seq)), op...))
+	case known:
+		from.send(append([]byte{msgStale}, op...)) // refused before: refused for good
+	case rm.ordered && (base < rm.floor || base > rm.seq):
+		// The refusal is remembered like a stored id. An app from before
+		// msgEdit ignores msgStale and sends the update again on its next
+		// connection, whose base is newer; it must get the same answer.
+		s.w.Exec(`INSERT OR IGNORE INTO doc_ops(doc_id, op, seq) VALUES(?,?,?)`, rm.id, op, -max(rm.seq, 1))
+		from.send(append([]byte{msgStale}, op...))
+	default:
+		s.put(rm, from, from.user, payload)
+	}
+}
+
+// put gives an update the next sequence, stores it with its id and sends it
+// to everyone in the room. from is the connection it came on, which gets the
+// acknowledgement instead, or nil when the API wrote it on the member's
+// behalf (content.go); then everyone receives it as news. Called with rm.mu
+// held; it reports whether the update was stored.
+func (s *Server) put(rm *room, from *peer, user string, payload []byte) bool {
+	op := payload[:8]
 	t := now()
 	// The state as it stood before this edit is kept as a version when the
 	// edit opens a new sitting, or a long one has run on.
@@ -610,31 +663,27 @@ func (s *Server) applyUpdate(rm *room, from *peer, user string, payload []byte) 
 	seq := rm.seq + 1
 	tx, err := s.w.Begin()
 	if err != nil {
-		return
+		return false
 	}
 	_, e1 := tx.Exec(`INSERT INTO doc_updates(doc_id, seq, data) VALUES(?,?,?)`, rm.id, seq, payload)
 	_, e2 := tx.Exec(`UPDATE docs SET seq = ?, updated = ? WHERE id = ?`, seq, t, rm.id)
-	if e1 != nil || e2 != nil || tx.Commit() != nil {
+	e3 := keepOp(tx, rm.id, op, seq)
+	if e1 != nil || e2 != nil || e3 != nil || tx.Commit() != nil {
 		tx.Rollback()
-		return
+		return false
 	}
 	rm.seq = seq
 	rm.updated = t
 	s.noteEditor(rm, user, t)
-	rm.recent[op] = seq
-	rm.order = append(rm.order, op)
-	if len(rm.order) > 4096 {
-		delete(rm.recent, rm.order[0])
-		rm.order = rm.order[1:]
-	}
 	out := append(varint([]byte{msgUpdate}, uint64(seq)), payload...)
 	for o := range rm.peers {
 		if o == from {
-			o.send(append(varint([]byte{msgAck}, uint64(seq)), op[:]...))
+			o.send(append(varint([]byte{msgAck}, uint64(seq)), op...))
 		} else {
 			o.send(out)
 		}
 	}
+	return true
 }
 
 // applySnapshot replaces the log up to seq with one compact state. A client
@@ -653,5 +702,8 @@ func (s *Server) applySnapshot(rm *room, seq int64, state []byte) {
 	}
 	tx.Exec(`UPDATE docs SET snap = ?, snap_seq = ? WHERE id = ?`, state, seq, rm.id)
 	tx.Exec(`DELETE FROM doc_updates WHERE doc_id = ? AND seq <= ?`, rm.id, seq)
-	tx.Commit()
+	floor := trimOps(tx, rm, seq, 0) // the folded updates keep their ids (docops.go)
+	if tx.Commit() == nil {
+		rm.floor = floor
+	}
 }

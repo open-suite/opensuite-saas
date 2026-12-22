@@ -59,12 +59,21 @@ func framesState(frames []byte) (engineState, bool) {
 	return st, true
 }
 
-func (s *Server) docState(id string) (engineState, bool) {
+// docState is a document's state for the engine and the sequence it stands
+// at, read under the room's lock so that no update or compaction lands
+// between the snapshot and the log.
+func (s *Server) docState(id string) (st engineState, at int64, found bool) {
+	rm := s.hub.room(id)
+	rm.mu.Lock()
 	frames, _, found := s.stateFrames(id)
+	at = rm.seq
+	rm.mu.Unlock()
+	s.hub.release(rm)
 	if !found {
-		return engineState{}, false
+		return engineState{}, 0, false
 	}
-	return framesState(frames)
+	st, found = framesState(frames)
+	return st, at, found
 }
 
 // content runs an engine request for a member, answering its questions
@@ -130,18 +139,36 @@ func (s *Server) blobForEngine(u *User, src string) any {
 
 // writeUpdate stores an update made on the member's behalf and sends it to
 // everyone with the document open, exactly as if their browser had sent it.
+// at is the sequence of the state the engine made it from (docState). An
+// ordered document takes the update only while it still stands at that
+// sequence: a spreadsheet diff made from an older state would land on the
+// wrong cells. It then reports false, and the caller reads the state and
+// runs the engine again. Other documents merge whatever came in between.
 // text is the document's plain text afterwards, for the search index; a
 // change beside the text (a comment) passes nil and leaves the index be.
-func (s *Server) writeUpdate(u *User, id, update string, text *string) {
+func (s *Server) writeUpdate(u *User, id, update string, text *string, at int64) bool {
 	rm := s.hub.room(id)
 	defer s.hub.release(rm)
 	if data, err := base64.StdEncoding.DecodeString(update); err == nil && len(data) > 0 {
-		s.applyUpdate(rm, nil, u.ID, append([]byte(newID(8)), data...))
+		rm.mu.Lock()
+		moved := rm.ordered && rm.seq != at
+		if !moved {
+			s.put(rm, nil, u.ID, append([]byte(newID(8)), data...))
+		}
+		rm.mu.Unlock()
+		if moved {
+			return false
+		}
 	}
 	if text != nil {
 		s.indexText(rm, []byte(*text))
 	}
+	return true
 }
+
+// writeTries is how often an API write to an ordered document reads the
+// state again after someone else's edit got in first.
+const writeTries = 6
 
 type engineWrite struct {
 	Update string `json:"update"`
@@ -171,11 +198,23 @@ func (s *Server) contentDoc(w http.ResponseWriter, r *http.Request, u *User, kin
 var kindNames = map[string]string{"doc": "text document", "sheet": "spreadsheet", "slides": "presentation"}
 
 func (s *Server) stateOf(w http.ResponseWriter, id string) (engineState, bool) {
-	st, found := s.docState(id)
+	st, _, found := s.stateAt(w, id)
+	return st, found
+}
+
+// stateAt is stateOf for a caller that goes on to write: it also returns the
+// sequence to hand to writeUpdate.
+func (s *Server) stateAt(w http.ResponseWriter, id string) (engineState, int64, bool) {
+	st, at, found := s.docState(id)
 	if !found {
 		fail(w, 404, "That document doesn't exist.")
 	}
-	return st, found
+	return st, at, found
+}
+
+// busy answers a write that lost to other edits writeTries times running.
+func busy(w http.ResponseWriter) {
+	fail(w, 409, "This spreadsheet is being changed too quickly to edit through the API right now. Try again in a moment.")
 }
 
 // --- formats ------------------------------------------------------------------
@@ -477,7 +516,7 @@ func (s *Server) handleDocumentCreate(w http.ResponseWriter, r *http.Request, u 
 		return
 	}
 	if update != "" || text != "" {
-		s.writeUpdate(u, d.ID, update, &text)
+		s.writeUpdate(u, d.ID, update, &text, 0)
 	}
 	s.handleDocCreated(w, r, u, d.ID)
 }
@@ -556,7 +595,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *User) {
 		fail(w, code, msg)
 		return
 	}
-	s.writeUpdate(u, d.ID, update, &text)
+	s.writeUpdate(u, d.ID, update, &text, 0)
 	s.handleDocCreated(w, r, u, d.ID)
 }
 
@@ -648,7 +687,7 @@ func (s *Server) handleWritePage(w http.ResponseWriter, r *http.Request, u *User
 		return
 	}
 	id := r.PathValue("id")
-	st, found := s.stateOf(w, id)
+	st, at, found := s.stateAt(w, id)
 	if !found {
 		return
 	}
@@ -659,7 +698,7 @@ func (s *Server) handleWritePage(w http.ResponseWriter, r *http.Request, u *User
 	if !s.content(w, r, u, "doc.setPage", map[string]any{"state": st, "page": in}, &res) {
 		return
 	}
-	s.writeUpdate(u, id, res.Update, nil)
+	s.writeUpdate(u, id, res.Update, nil, at)
 	ok(w, res.Page)
 }
 
@@ -676,7 +715,7 @@ func (s *Server) handleReplace(w http.ResponseWriter, r *http.Request, u *User) 
 		return
 	}
 	id := r.PathValue("id")
-	st, found := s.stateOf(w, id)
+	st, at, found := s.stateAt(w, id)
 	if !found {
 		return
 	}
@@ -689,7 +728,7 @@ func (s *Server) handleReplace(w http.ResponseWriter, r *http.Request, u *User) 
 		return
 	}
 	if res.Replaced > 0 {
-		s.writeUpdate(u, id, res.Update, &res.Text)
+		s.writeUpdate(u, id, res.Update, &res.Text, at)
 	}
 	ok(w, map[string]int{"replaced": res.Replaced})
 }
@@ -719,21 +758,27 @@ func (s *Server) handleWriteText(w http.ResponseWriter, r *http.Request, u *User
 }
 
 // edit runs a change through the engine against the current state and
-// stores the update it produces.
+// stores the update it produces. If a spreadsheet moved on while the engine
+// worked, the change is made again on the newer state.
 func (s *Server) edit(w http.ResponseWriter, r *http.Request, u *User, op string, args map[string]any) {
 	id := r.PathValue("id")
-	st, found := s.stateOf(w, id)
-	if !found {
-		return
-	}
-	args["state"] = st
 	args["author"] = map[string]string{"id": u.ID, "name": u.Name}
-	var res engineWrite
-	if !s.content(w, r, u, op, args, &res) {
-		return
+	for range writeTries {
+		st, at, found := s.stateAt(w, id)
+		if !found {
+			return
+		}
+		args["state"] = st
+		var res engineWrite
+		if !s.content(w, r, u, op, args, &res) {
+			return
+		}
+		if s.writeUpdate(u, id, res.Update, &res.Text, at) {
+			ok(w, map[string]bool{"ok": true})
+			return
+		}
 	}
-	s.writeUpdate(u, id, res.Update, &res.Text)
-	ok(w, map[string]bool{"ok": true})
+	busy(w)
 }
 
 func (s *Server) handleComments(w http.ResponseWriter, r *http.Request, u *User) {
@@ -768,7 +813,7 @@ func (s *Server) handleCommentAdd(w http.ResponseWriter, r *http.Request, u *Use
 		return
 	}
 	id := r.PathValue("id")
-	st, found := s.stateOf(w, id)
+	st, at, found := s.stateAt(w, id)
 	if !found {
 		return
 	}
@@ -780,7 +825,7 @@ func (s *Server) handleCommentAdd(w http.ResponseWriter, r *http.Request, u *Use
 		"author": map[string]string{"id": u.ID, "name": u.Name}}, &res) {
 		return
 	}
-	s.writeUpdate(u, id, res.Update, nil)
+	s.writeUpdate(u, id, res.Update, nil, at)
 	ok(w, res.Thread)
 }
 
@@ -810,7 +855,7 @@ func (s *Server) handleCommentResolve(w http.ResponseWriter, r *http.Request, u 
 // beside the text, not in it.
 func (s *Server) commentEdit(w http.ResponseWriter, r *http.Request, u *User, op string, args map[string]any) {
 	id := r.PathValue("id")
-	st, found := s.stateOf(w, id)
+	st, at, found := s.stateAt(w, id)
 	if !found {
 		return
 	}
@@ -820,7 +865,7 @@ func (s *Server) commentEdit(w http.ResponseWriter, r *http.Request, u *User, op
 	if !s.content(w, r, u, op, args, &res) {
 		return
 	}
-	s.writeUpdate(u, id, res.Update, nil)
+	s.writeUpdate(u, id, res.Update, nil, at)
 	ok(w, map[string]bool{"ok": true})
 }
 
@@ -943,23 +988,29 @@ func (s *Server) handleEditSheet(w http.ResponseWriter, r *http.Request, u *User
 		return
 	}
 	id := r.PathValue("id")
-	st, found := s.stateOf(w, id)
-	if !found {
-		return
-	}
-	args := map[string]any{"state": st, "ops": in.Ops, "author": map[string]string{"id": u.ID, "name": u.Name}}
+	args := map[string]any{"ops": in.Ops, "author": map[string]string{"id": u.ID, "name": u.Name}}
 	if len(in.Sheet) > 0 {
 		args["sheet"] = in.Sheet
 	}
-	var res struct {
-		engineWrite
-		Results []json.RawMessage `json:"results"`
+	for range writeTries {
+		st, at, found := s.stateAt(w, id)
+		if !found {
+			return
+		}
+		args["state"] = st
+		var res struct {
+			engineWrite
+			Results []json.RawMessage `json:"results"`
+		}
+		if !s.content(w, r, u, "sheet.ops", args, &res) {
+			return
+		}
+		if s.writeUpdate(u, id, res.Update, &res.Text, at) {
+			ok(w, map[string]any{"ok": true, "results": res.Results})
+			return
+		}
 	}
-	if !s.content(w, r, u, "sheet.ops", args, &res) {
-		return
-	}
-	s.writeUpdate(u, id, res.Update, &res.Text)
-	ok(w, map[string]any{"ok": true, "results": res.Results})
+	busy(w)
 }
 
 func (s *Server) handleReadSlides(w http.ResponseWriter, r *http.Request, u *User) {
@@ -1132,7 +1183,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request, u *User) 
 		return
 	}
 	version, valid := framesState(frames)
-	st, found := s.docState(id)
+	st, at, found := s.docState(id)
 	if !valid || !found {
 		fail(w, 500, "This version is damaged.")
 		return
@@ -1148,6 +1199,6 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request, u *User) 
 	}
 	rm.mu.Unlock()
 	s.hub.release(rm)
-	s.writeUpdate(u, id, res.Update, &res.Text)
+	s.writeUpdate(u, id, res.Update, &res.Text, at)
 	ok(w, map[string]bool{"ok": true})
 }

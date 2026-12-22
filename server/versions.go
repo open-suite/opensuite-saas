@@ -372,16 +372,25 @@ func (s *Server) handleVersionRestore(w http.ResponseWriter, r *http.Request, u 
 	tx.Exec(`UPDATE docs SET snap = ?, snap_seq = ?, seq = ?, updated = ? WHERE id = ?`, base, first, last, t, id)
 	for i, data := range updates {
 		tx.Exec(`INSERT INTO doc_updates(doc_id, seq, data) VALUES(?,?,?)`, id, first+1+int64(i), data)
+		if len(data) >= 8 {
+			keepOp(tx, id, data[:8], first+1+int64(i))
+		}
 	}
+	// The floor rises to the restore. An edit a device still holds from
+	// before it is acknowledged if it had been stored (its id is kept; the
+	// edit is in the version filed just above) and refused if it had not:
+	// it was built on the state the restore has just replaced.
+	floor := trimOps(tx, rm, first, first)
 	if tx.Commit() != nil {
 		fail(w, 500, "storage error")
 		return
 	}
 	rm.seq, rm.updated = last, t
 	rm.verAt, rm.verSeq = t, last
-	rm.recent, rm.order = map[[8]byte]int64{}, nil
+	rm.floor = floor
 	s.noteEditor(rm, u.ID, t)
 	for p := range rm.peers {
+		p.base = first // what it sends from here on is built on the restored state
 		p.send(append(varint([]byte{msgBase}, uint64(first)), base...))
 		for i, data := range updates {
 			p.send(append(varint([]byte{msgUpdate}, uint64(first+1+int64(i))), data...))
