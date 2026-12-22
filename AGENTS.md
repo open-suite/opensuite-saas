@@ -176,7 +176,13 @@ quick reconnect are not offline.
   OpenDocument by zip entries, legacy Office by the compound file's
   directory). Email/get answers are rewritten with it in `handleJMAP` and
   `mailCall`, so the browser never needs its own copy of the rules. Downloads
-  carry the real type except `activeTypes` (`downloadType`).
+  carry the real type except what a browser could run as a script, a style
+  sheet, a page or an SVG document of ours, which goes out as
+  `application/octet-stream` (`downloadType`: `scriptTypes`, `activeTypes`,
+  every text type not in `inertText`). `normType` answers only a well-formed
+  `type/subtype`. No response made of uploaded bytes may echo a stored or
+  asked-for type: pictures inside documents (`handleBlobGet`) show in place
+  only as the raster types in `blobInline`, under `sandboxPolicy`.
 - **PDFs** open in `apps/pdf-view.jsx` (pdf.js, lazy chunk), reached through
   `PreviewBody` in Files and `AttachmentPreview` (the mail overlay, driven by
   `pdfOpen` in `lib/pdf.js`). The 100 ms budget rests on: `warmPdf` at idle
@@ -321,6 +327,24 @@ quick reconnect are not offline.
   `moveTo` returns an undo.
 - Search text goes through `textFilter`: the engine reads a lone "-" as an
   operator and then finds nothing.
+
+## A message's HTML (added 2026-12-22)
+
+- `lib/mail-html.js` is the only code that reads a message's HTML. It parses
+  it apart and builds a new tree from lists of elements and attributes; it
+  never edits the parsed tree and writes it out again. `mailHtml(html,
+  picture)` is the message as read (styles and pictures too, for the
+  script-less frame); `mailHtml(html)` and `mailNodes(html)` are its text and
+  structure only, for a quote or a draft in the app's own page.
+- Compose takes whatever it starts with through `mailNodes` and
+  `replaceChildren`. Never give a message's HTML to the app's page to parse
+  (`innerHTML`, `insertAdjacentHTML`, `dangerouslySetInnerHTML`): the check
+  fails on any in `mail.jsx` or `mail-compose.jsx`.
+- To let another element or attribute through, add it to a list in that file
+  and to the lists in `tests/e2e-mail-html.cjs`, which runs hostile messages
+  through the file in a browser under the app's policy, and with
+  `OS_E2E_USER`/`OS_E2E_PASS` through the app itself (read, reply, draft,
+  forward).
 
 ## Compose window and mail layout (added 2026-12-09)
 
