@@ -147,6 +147,7 @@ func (s *Server) storeBlob(u *User, id, name, mime string, body io.Reader) (stri
 		os.Remove(path)
 		return "", 413, "That file is too large (50 MB limit)."
 	}
+	mime = normType(mime)
 	if mime == "" {
 		mime = "application/octet-stream"
 	}
@@ -155,19 +156,31 @@ func (s *Server) storeBlob(u *User, id, name, mime string, body io.Reader) (stri
 	return id, 0, ""
 }
 
+// blobInline are the pictures a document shows in place: raster formats
+// only, each answered with the constant here, never with what was stored.
+var blobInline = map[string]string{
+	"image/png": "image/png", "image/jpeg": "image/jpeg", "image/gif": "image/gif",
+	"image/webp": "image/webp", "image/avif": "image/avif", "image/bmp": "image/bmp",
+}
+
 func (s *Server) handleBlobGet(w http.ResponseWriter, r *http.Request, u *User) {
 	var mime, name string
 	if s.r.QueryRow(`SELECT mime, name FROM blobs WHERE id = ? AND org_id = ?`, r.PathValue("id"), u.OrgID).Scan(&mime, &name) != nil {
 		fail(w, 404, "No such picture.")
 		return
 	}
-	// Uploads are served as data, never as a page on our origin.
-	if !strings.HasPrefix(mime, "image/") || strings.Contains(mime, "svg") {
-		w.Header().Set("Content-Disposition", "attachment")
-		mime = "application/octet-stream"
+	// Uploads are served as data, never as a page on our origin. The stored
+	// type is read through normType here too: rows written before uploads
+	// were normalised hold whatever the uploader sent.
+	h := w.Header()
+	if ctype, shown := blobInline[normType(mime)]; shown {
+		h.Set("Content-Type", ctype)
+	} else {
+		h.Set("Content-Type", "application/octet-stream")
+		h.Set("Content-Disposition", "attachment")
 	}
-	w.Header().Set("Content-Type", mime)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", sandboxPolicy)
+	h.Set("Cache-Control", "private, max-age=31536000, immutable")
 	http.ServeFile(w, r, filepath.Join(s.cfg.DataDir, "blobs", r.PathValue("id")))
 }
