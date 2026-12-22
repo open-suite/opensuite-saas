@@ -308,9 +308,11 @@ export const loadParts = () => (fetching ??= Promise.all([import('./mail-compose
   partsReady.value = true
 }, () => (fetching = null)))
 
+// A plain-text message lists its text part in htmlBody too (JMAP), so only
+// a text/html part is read as HTML; read as HTML, plain text lost its lines.
 function quote(email) {
   const part = email.htmlBody?.[0]
-  const html = part && email.bodyValues?.[part.partId]?.value
+  const html = part?.type === 'text/html' && email.bodyValues?.[part.partId]?.value
   const tp = email.textBody?.[0]
   const text = tp && email.bodyValues?.[tp.partId]?.value
   const inner = inert(html ? new DOMParser().parseFromString(html, 'text/html').body.innerHTML : escapeHtml(text || '').replace(/\n/g, '<br>'))
@@ -357,7 +359,7 @@ function draftFor(mode, email, box, thread = [email]) {
 function resumeOf(d, box, thread) {
   const part = d.htmlBody?.[0]
   const tp = d.textBody?.[0]
-  const html = (part && d.bodyValues?.[part.partId]?.value) || escapeHtml((tp && d.bodyValues?.[tp.partId]?.value) || '').replace(/\n/g, '<br>')
+  const html = (part?.type === 'text/html' && d.bodyValues?.[part.partId]?.value) || escapeHtml((tp && d.bodyValues?.[tp.partId]?.value) || '').replace(/\n/g, '<br>')
   const answered = d.inReplyTo?.length && thread.find((e) => e.id !== d.id && e.messageId?.[0] === d.inReplyTo[0])
   // A draft whose save is still on its way is continued from that save.
   const local = isLocal(d.id)
