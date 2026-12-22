@@ -7,6 +7,7 @@ import { attachFile, pickFromFiles } from '../lib/files.js'
 import { demoOutside, toast, user } from '../lib/store.js'
 import { own, boxFor, myGroups, attachmentURL, splitAddrs, addrText } from '../lib/mail.js'
 import { cx, bytes } from '../lib/util.js'
+import { mailNodes } from '../lib/mail-html.js'
 import { Avatar, Button, IconButton } from '../ui.jsx'
 import { suggest } from '../lib/contacts.js'
 import { useBack } from '../lib/router.js'
@@ -147,7 +148,7 @@ export function Compose({ init, onClose, onFail, popped = false }) {
   const [files, setFiles] = useState(() => (init.box === from ? (init.attachments || []).map((a) => ({ ...a, source: { mail: a, box: init.box } })) : []))
   // d.id is the saved copy in d.box; d.shown the copy on screen (a local id
   // while its save is on the way, then the saved one's).
-  const draft = useRef({ id: init.draftId || null, box: init.draftId ? init.box : null, shown: init.draftId || init.shownId ? [init.box, init.draftId || init.shownId] : null, chain: Promise.resolve(), dirty: false, timer: 0, over: false, html: init.html || '', text: '' })
+  const draft = useRef({ id: init.draftId || null, box: init.draftId ? init.box : null, shown: init.draftId || init.shownId ? [init.box, init.draftId || init.shownId] : null, chain: Promise.resolve(), dirty: false, timer: 0, over: false, html: '', text: '' })
   const now = useRef()
   now.current = { f, files, from }
   // unshow takes this message's copy off the screen at once.
@@ -200,7 +201,11 @@ export function Compose({ init, onClose, onFail, popped = false }) {
       const d = draft.current
       d.chain = init.saving.then((id) => id && Object.assign(d, { id, box: init.box, shown: !d.shown || d.shown[1] === init.shownId ? [init.box, id] : d.shown })).catch(() => {})
     }
-    body.current.innerHTML = init.html || ''
+    // What it starts with may be a stranger's markup (a quote, a draft made
+    // elsewhere), so it comes in as nodes built from an allow-list and is
+    // never given to this page as HTML to parse.
+    body.current.replaceChildren(mailNodes(init.html || ''))
+    draft.current.html = body.current.innerHTML
     draft.current.text = body.current.innerText
     if (init.to) body.current.focus()
     if (init.box && init.box !== from) (init.attachments || []).forEach((a) => upload({ mail: a, box: init.box }, from))
