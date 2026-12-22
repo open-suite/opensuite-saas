@@ -683,7 +683,7 @@ func (s *Server) sendEmail(w http.ResponseWriter, r *http.Request, u *User, m *o
 		return "", "", false
 	}
 	if !acct.maySend() {
-		fail(w, 403, viewerRefused)
+		fail(w, 403, acct.viewerRefused())
 		return "", "", false
 	}
 	if !s.lim.allow("send:"+u.ID, mailSendsPerHour, time.Hour) {

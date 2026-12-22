@@ -1005,7 +1005,7 @@ func (s *Server) fileToMail(r *http.Request, u *User, id string) (*jmapPart, int
 		return nil, code, msg
 	}
 	if !acct.maySend() {
-		return nil, 403, viewerRefused
+		return nil, 403, acct.viewerRefused()
 	}
 	if n.Size > maxMailCopy {
 		return nil, 413, "That file is too large to attach (50 MB limit). Share a link to it instead."

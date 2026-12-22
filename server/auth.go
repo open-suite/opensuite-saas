@@ -450,6 +450,9 @@ func (s *Server) boot(u *User) map[string]any {
 		"mailDomains": s.mailDomainsFor(u.OrgID), "demo": s.demoOpen(u.OrgID)}
 	base["people"] = s.people(u.OrgID)
 	base["groups"] = s.orgGroups(u.OrgID, u)
+	// Mailboxes others opened to u, and who reads whose (delegates.go).
+	base["delegated"] = s.delegatedTo(u)
+	base["mailReaders"] = s.mailReaders(u)
 	base["docs"] = s.docList(u)
 	base["meetings"] = s.meetList(u)
 	base["chat"] = map[string]any{

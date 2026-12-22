@@ -4,7 +4,7 @@ import { computed, signal } from '@preact/signals'
 import {
   Inbox, Send, FileEdit, Archive, Trash2, ShieldAlert, Folder, PenSquare, Search, Reply, ReplyAll, Forward, Star,
   MailOpen, Paperclip, ArrowLeft, Image as ImageIcon, Mail as MailIcon,
-  Users, Settings2, Eye, CornerUpLeft, CircleCheck, Clock, MailX,
+  Users, UserRound, Settings2, Eye, CornerUpLeft, CircleCheck, Clock, MailX,
   SlidersHorizontal, PanelRight, PanelBottom, Square, Rows3, Rows4, ChevronDown, Download, FileCode,
 } from 'lucide-preact'
 import { pdfOpen } from '../lib/pdf.js'
@@ -596,7 +596,7 @@ export function Mail() {
   // clicking it again once someone has marked it unread.
   const markSeen = () => {
     const mark = readMark(user.value.id)
-    const unseen = said.filter((e) => !e.keywords?.$seen || (group && !e.keywords?.[mark])).map((e) => e.id)
+    const unseen = said.filter((e) => !e.keywords?.$seen || (group && !group.person && !e.keywords?.[mark])).map((e) => e.id)
     if (unseen.length) box.markRead(unseen).catch(() => {})
   }
   useLayoutEffect(markSeen, [box, openId, thread.length])
@@ -736,22 +736,25 @@ export function Mail() {
           <Star size={17} /><span class="label">Starred</span>
         </button>
         {folders(own, own.mailboxes.value.slice(1), false)}
-        {myGroups.value.length > 0 && <div class="gr-side">Groups</div>}
-        {myGroups.value.map((g) => {
-          const gb = boxFor(g)
-          const n = gb.byRole('inbox')?.unreadEmails || 0
-          return (
-            <div key={g.id}>
-              <div class="gr-box">
-                <button class={cx('folder', box === gb && !boxId && !words && 'on')} onClick={() => choose(g)} title={`${g.name} <${g.email}>`}>
-                  <Users size={17} /><span class="label">{shortName(g)}</span>{n > 0 && <span class="n">{n}</span>}
-                </button>
-                {mayManage(g) && <IconButton icon={Settings2} size={15} label={'Manage ' + g.name} onClick={() => setSettings(g.id)} />}
+        {/* Groups, then the mailboxes people have opened to this person (delegation). */}
+        {[['Groups', myGroups.value.filter((g) => !g.person)], ['Shared with you', myGroups.value.filter((g) => g.person)]].map(([heading, list]) => list.length > 0 && [
+          <div key={heading} class="gr-side">{heading}</div>,
+          ...list.map((g) => {
+            const gb = boxFor(g)
+            const n = gb.byRole('inbox')?.unreadEmails || 0
+            return (
+              <div key={g.id}>
+                <div class="gr-box">
+                  <button class={cx('folder', box === gb && !boxId && !words && 'on')} onClick={() => choose(g)} title={`${g.name} <${g.email}>`}>
+                    {g.person ? <UserRound size={17} /> : <Users size={17} />}<span class="label">{shortName(g)}</span>{n > 0 && <span class="n">{n}</span>}
+                  </button>
+                  {!g.person && mayManage(g) && <IconButton icon={Settings2} size={15} label={'Manage ' + g.name} onClick={() => setSettings(g.id)} />}
+                </div>
+                {box === gb && folders(gb, gb.mailboxes.value.filter((m) => m.role !== 'inbox'), true)}
               </div>
-              {box === gb && folders(gb, gb.mailboxes.value.filter((m) => m.role !== 'inbox'), true)}
-            </div>
-          )
-        })}
+            )
+          }),
+        ])}
       </aside>
 
       <section class="mail-list" aria-label="Messages">
@@ -817,7 +820,7 @@ export function Mail() {
 
       <section class="mail-read" aria-label="Conversation">
         {!openId || !last ? (
-          <Empty icon={MailOpen} title={openId ? '' : 'Select a conversation'} text={openId ? '' : group && !writer ? `You can read mail sent to ${group.name}. Only its members can reply.` : 'Press c to write, j and k to move through the list, ? for all shortcuts.'} />
+          <Empty icon={MailOpen} title={openId ? '' : 'Select a conversation'} text={openId ? '' : group?.person ? `${group.name} lets you read their mail. You can't send from it or change it.` : group && !writer ? `You can read mail sent to ${group.name}. Only its members can reply.` : 'Press c to write, j and k to move through the list, ? for all shortcuts.'} />
         ) : (
           <>
             <div class="read-bar">
@@ -838,7 +841,7 @@ export function Mail() {
             </div>
             <div class="read-scroll" key={openId} ref={readEl}>
               <h1>{topic(said[0].subject)}</h1>
-              {group && <Activity thread={said} />}
+              {group && !group.person && <Activity thread={said} />}
               {thread.map((e) => {
                 if (e.keywords?.$draft) {
                   return (

@@ -681,7 +681,7 @@ func (s *Server) blobType(ctx context.Context, u *User, acct *mailAccount, blobI
 func (s *Server) callsAllowed(ctx context.Context, u *User, acct *mailAccount, calls [][]json.RawMessage) (int, string) {
 	if !groupCallsOK(acct, u.ID, calls) {
 		if acct.Role == "viewer" {
-			return 403, viewerRefused
+			return 403, acct.viewerRefused()
 		}
 		return 403, "That is not available in a group's mailbox."
 	}
@@ -968,7 +968,7 @@ func (s *Server) handleMailUpload(w http.ResponseWriter, r *http.Request, u *Use
 		return
 	}
 	if !acct.maySend() {
-		fail(w, 403, viewerRefused)
+		fail(w, 403, acct.viewerRefused())
 		return
 	}
 	ctype := r.Header.Get("Content-Type")
@@ -1033,6 +1033,12 @@ func (s *Server) handleMailEvents(w http.ResponseWriter, r *http.Request, u *Use
 			defer viewerFeeds.watch(s, g.mailID, viewed)()
 		}
 	}
+	// Mailboxes delegated to u are viewed the same way; folders their owners
+	// made since are shared now.
+	for _, d := range s.delegatedTo(u) {
+		defer viewerFeeds.watch(s, d.AccountID, viewed)()
+	}
+	go s.delegateSync(u)
 	for {
 		var ev []byte
 		select {

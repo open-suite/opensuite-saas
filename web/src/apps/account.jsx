@@ -4,6 +4,7 @@ import { boot, user, org, patchBoot, toast, setOwnPhoto } from '../lib/store.js'
 import { api, post, del, refreshBoot } from '../lib/api.js'
 import { Avatar, Button, Field } from '../ui.jsx'
 import { signOut } from '../lib/session.js'
+import { MailReaders } from './mail-readers.jsx'
 
 // Tokens, agents' tokens, the connect-an-app screen (connect.jsx) and the
 // mail import card (mailimport.jsx) are their own chunks: fetched at idle
@@ -91,6 +92,22 @@ function Picture({ u }) {
   )
 }
 
+// MailAccess: who else can read this person's mail (delegation), and a way
+// to change it.
+function MailAccess({ u }) {
+  const [open, setOpen] = useState(false)
+  const ids = boot.value?.mailReaders?.[u.id] || []
+  const names = ids.map((id) => boot.value.people.find((p) => p.id === id)?.name).filter(Boolean)
+  return (
+    <div class="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 16 }}>
+      <h2>Mail access</h2>
+      <p class="muted" style={{ margin: 0 }}>{names.length ? 'Can read your mail: ' + names.join(', ') + '.' : 'Nobody else can read your mail.'}</p>
+      <div><Button onClick={() => setOpen(true)}>Choose who can read it</Button></div>
+      {open && <MailReaders person={u} onClose={() => setOpen(false)} />}
+    </div>
+  )
+}
+
 export function Account() {
   const u = user.value
   const [name, setName] = useState(u.name)
@@ -164,6 +181,7 @@ export function Account() {
           )}
         </form>
         <Notifications />
+        {!u.demo && <MailAccess u={u} />}
         <Connect view="MailImport" />
         <Connect view="Tokens" />
         <Button kind="danger" onClick={signOut}>Sign out</Button>
