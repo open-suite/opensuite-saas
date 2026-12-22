@@ -663,6 +663,17 @@ export function Mail() {
   // A new message is from the person's own address, whichever mailbox is on
   // screen; only a reply to a group's mail goes from the group (draftFor).
   const startCompose = (init) => setCompose({ ...(init || blank()), n: ++composeSeq })
+  // answer starts a reply or forward from the conversation as it is in the
+  // store once complete, not as the screen last drew it: a copy drawn from
+  // the list has no headers, and without messageId the answer would not name
+  // what it answers, so it would start a conversation of its own.
+  const answer = async (mode) => {
+    const tid = openId
+    await box.loadThread(tid).catch(() => {})
+    const now = (box.threads.value[tid] || []).map((id) => box.emails.value[id]).filter((e) => e && !e.keywords?.$draft)
+    const end = now[now.length - 1] || last
+    startCompose(draftFor(mode, end, box, mode === 'forward' ? (now.length ? now : said) : [end]))
+  }
 
   useEffect(() => {
     const onKey = (e) => {
@@ -677,7 +688,7 @@ export function Mail() {
         if (e.key === 's') return choose(null, STARRED)
         if (to && box.byRole(to)) return choose(group, box.byRole(to).id)
       }
-      const reply = (mode) => { e.preventDefault(); startCompose(draftFor(mode, last, box, said)) }
+      const reply = (mode) => { e.preventDefault(); answer(mode) }
       if (e.key === 'g') goAt = Date.now()
       else if (e.key === 'c') { e.preventDefault(); startCompose() }
       else if (e.key === '?') setHelp(true)
@@ -827,9 +838,9 @@ export function Mail() {
           <>
             <div class="read-bar">
               <IconButton icon={ArrowLeft} label="Back to list" class="read-back" onClick={() => read(null)} />
-              {writer && <IconButton icon={Reply} label="Reply (r)" onClick={() => startCompose(draftFor('reply', last, box))} />}
-              {writer && <IconButton icon={ReplyAll} label="Reply all" onClick={() => startCompose(draftFor('all', last, box))} />}
-              <IconButton icon={Forward} label="Forward" onClick={() => startCompose(draftFor('forward', last, box, said))} />
+              {writer && <IconButton icon={Reply} label="Reply (r)" onClick={() => answer('reply')} />}
+              {writer && <IconButton icon={ReplyAll} label="Reply all" onClick={() => answer('all')} />}
+              <IconButton icon={Forward} label="Forward" onClick={() => answer('forward')} />
               {writer && <span class="read-sep" />}
               {writer && <IconButton icon={Archive} label="Archive (e)" onClick={() => fileAway('archive', 'Archive')} />}
               {writer && <IconButton icon={Trash2} label={folder?.role === 'trash' ? 'Delete for ever' : 'Delete (#)'} onClick={remove} />}
@@ -862,8 +873,8 @@ export function Mail() {
                 return <Message key={e.id} email={e} group={group} delivery={deliveries[e.id]} open={isOpen} onToggle={toggle} />
               })}
               <div class="row" style={{ marginTop: 6 }}>
-                {writer && <Button icon={Reply} onClick={() => startCompose(draftFor('reply', last, box))}>{group ? 'Reply as ' + group.name : 'Reply'}</Button>}
-                <Button icon={Forward} onClick={() => startCompose(draftFor('forward', last, box, said))}>Forward</Button>
+                {writer && <Button icon={Reply} onClick={() => answer('reply')}>{group ? 'Reply as ' + group.name : 'Reply'}</Button>}
+                <Button icon={Forward} onClick={() => answer('forward')}>Forward</Button>
               </div>
             </div>
           </>
