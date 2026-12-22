@@ -157,6 +157,24 @@ resent with their original op ids when it is opened again, so closing a
 sheet or tab while offline or reconnecting loses nothing; panels register
 half-typed text in `Sheet.beforeClose`.
 
+A snapshot is a row of `doc_snaps` (`server/docsnaps.go`: `doc_id`, the
+sequence number it covers, the bytes), never a column of `docs`. Inside the
+`docs` row it made every read of a column stored behind it (`folder_id` in
+the document list) and every write to the row (the sequence number on each
+edit, a title) cost as much as the snapshot is large; `BenchmarkSnapLayout`
+measures both layouts. Keep anything large out of `docs`. Write a snapshot
+with `setSnap`; deleting a document deletes its snapshot through the foreign
+key. A database from before 2026-12-22 is brought over by `moveDocSnaps`
+when the server starts, before it listens: about 16 MB per transaction,
+carrying on where it stopped if the process dies, then `DROP COLUMN` for
+`snap` and `snap_seq`. It is called from `main`, not registered in
+`migrations`, because those also run in the subcommands and `install.sh`
+runs `mail-setup` from the new binary while the previous build still serves
+and reads the old columns. Any later change that takes something away from
+a running older build belongs beside it, not in `migrations`. A build from
+before the move cannot serve a database after it; going back means
+restoring a copy of the database taken before the upgrade.
+
 Sync message 10 is plain text from a client with edit rights, for the search
 index. The hello message is `peer, may write, index fresh, role` (role is
 one letter: o, e, c, v). A connection's right to write is fixed when it

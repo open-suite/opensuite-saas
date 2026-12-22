@@ -113,6 +113,16 @@ MX record to the server, SPF, the DKIM keys the mail engine generated (shown
 in Admin → Domains for customer domains), DMARC, and a PTR record for the
 server's address.
 
+Upgrading an installation from before 2026-12-22: on its first start the
+server moves every document's snapshot into a table of its own before it
+answers requests, and says so in its log (`journalctl -u opensuite`). Allow
+a few seconds per gigabyte of documents (3.5 s per GB on a laptop's SSD)
+and free disk space of twice the largest document, at least 32 MB; the
+database file stays about the size it was. It carries on where it stopped
+if interrupted. The previous build cannot serve the database afterwards, so
+keep a copy of the database from before the upgrade (`opensuite.db*`, taken
+while the server is stopped) until the new build is known to be good.
+
 Check a deployment:
 
 ```sh
