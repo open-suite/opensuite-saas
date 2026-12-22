@@ -268,8 +268,8 @@ func (s *Server) adminOps() []*apiOp {
 	}, "name")
 	return []*apiOp{
 		{Method: "GET", Path: "/api/v1/admin/overview", ID: "admin_overview", Tag: "Administration", Summary: "Organisation overview", Admin: true,
-			Desc:   "People, removals still completing, custom domains, storage used and the plan's limits.",
-			Result: object(js{"people": array(ref("Person"), ""), "removing": array(ref("Removal"), "People and agents whose removal is not finished."), "domains": array(ref("Domain"), ""), "usage": anyObject("Bytes used."), "limits": anyObject("The plan's limits."), "plan": str("")}),
+			Desc:   "People, removals still completing, members without a mailbox yet, custom domains, storage used and the plan's limits.",
+			Result: object(js{"people": array(ref("Person"), ""), "removing": array(ref("Removal"), "People and agents whose removal is not finished."), "noMailbox": array(str(""), "Ids of members the mail service has not made a mailbox for yet. It is tried again by itself."),"domains": array(ref("Domain"), ""), "usage": anyObject("Bytes used."), "limits": anyObject("The plan's limits."), "plan": str("")}),
 			H:      s.handleAdminOverview},
 		{Method: "POST", Path: "/api/v1/admin/people", ID: "admin_add_person", Tag: "Administration", Summary: "Add a person or an agent", Admin: true, Write: true,
 			Desc: "Adds a person (who gets a temporary password to change at first sign-in) or, with `agent`, an agent: a member without a password that acts only through API tokens. " +

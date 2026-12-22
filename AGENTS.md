@@ -774,6 +774,8 @@ Notifications); `tests/e2e-push.cjs`.
   refused if it holds mail, until an operator runs
   `opensuite drop-mailbox <address>`. `mailEnsureAccount` is engine first,
   then the row, and deletes the new account again if the row cannot take it.
+  Admin → People marks members who have none ("No mailbox yet", from the
+  overview's `noMailbox`); the server's log says why at every try.
 - `repairStranded` runs at every start: anything in those four tables whose
   owner is no member goes to the organisation's first owner (`orgHeir`), top
   level items in a folder "Recovered files". It finds nothing after the

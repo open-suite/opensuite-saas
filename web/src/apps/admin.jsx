@@ -138,6 +138,7 @@ function People() {
     }
   }
   const leaving = overview.value?.removing || []
+  const noMailbox = overview.value?.noMailbox || []
   const [trying, setTrying] = useState('')
   const retry = async (x) => {
     setTrying(x.id)
@@ -177,6 +178,7 @@ function People() {
                   <div class="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                     {p.status === 'suspended' ? <span class="badge badge-warn">Suspended</span> : <span class={cx('badge', p.role !== 'member' && 'badge-accent')}>{roleName[p.role]}</span>}
                     {p.agent && <span class="badge" title="No password. Works through the API with tokens.">Agent</span>}
+                    {noMailbox.includes(p.id) && <span class="badge badge-warn" title="The mail service has not made their mailbox yet. It is tried again by itself.">No mailbox yet</span>}
                     {p.email === shared && <span class="badge" title="Everyone trying the demo signs in as this person, so nobody can change, suspend or remove them.">Shared demo sign-in</span>}
                   </div>
                 </td>

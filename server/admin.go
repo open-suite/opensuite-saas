@@ -93,10 +93,12 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request, u *
 		"people": s.people(u.OrgID),
 		// Removals an engine has not confirmed yet (removal.go).
 		"removing": s.removals(u.OrgID),
-		"domains":  s.orgDomains(u.OrgID),
-		"usage":    map[string]any{"storage": s.orgUsage(u.OrgID), "files": s.orgFileBytes(u.OrgID)},
-		"limits":   s.limitsFor(u.OrgID, plan),
-		"plan":     plan,
+		// Members the mail engine has not made a mailbox for (enginesOwed).
+		"noMailbox": append([]string{}, s.userIDs(s.cfg.MailURL != "", `SELECT id FROM users WHERE org_id = ? AND status != 'removing' AND mail_ready = 0`, u.OrgID)...),
+		"domains":   s.orgDomains(u.OrgID),
+		"usage":     map[string]any{"storage": s.orgUsage(u.OrgID), "files": s.orgFileBytes(u.OrgID)},
+		"limits":    s.limitsFor(u.OrgID, plan),
+		"plan":      plan,
 	})
 }
 

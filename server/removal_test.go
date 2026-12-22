@@ -225,8 +225,9 @@ func withMailbox(t *testing.T, s *Server, email string) *member {
 }
 
 type overview struct {
-	People   []struct{ ID, Email string }
-	Removing []Removal
+	People    []struct{ ID, Email string }
+	Removing  []Removal
+	NoMailbox []string
 }
 
 func (c *client) overview() overview {
@@ -514,6 +515,10 @@ func TestMailboxIsNeverAdopted(t *testing.T) {
 	if id, a := engine.at("dana"); dana.MailReady || dana.MailID != "" || id != old || a.secret != "the-old-secret" || len(engine.rekeyed) != 0 || len(engine.destroyed) != 0 {
 		t.Fatalf("a mailbox with mail in the way: row %+v, engine %s %+v, re-keyed %v, destroyed %v", dana, id, a, engine.rekeyed, engine.destroyed)
 	}
+	// The administrator sees who has no mailbox.
+	if o := alice.overview(); !slices.Equal(o.NoMailbox, []string{dana.ID}) {
+		t.Errorf("members without a mailbox, as the overview has them: %v", o.NoMailbox)
+	}
 	// The operator has looked, and deletes it; the loop then makes a new one.
 	if err := s.dropMailbox(ctx, "alice@office.test"); err == nil {
 		t.Error("drop-mailbox deleted a member's mailbox")
@@ -531,6 +536,9 @@ func TestMailboxIsNeverAdopted(t *testing.T) {
 	dana = memberAt(s, "dana@office.test")
 	if id, a := engine.at("dana"); !dana.MailReady || dana.MailID == old || id != dana.MailID || a.secret != dana.MailSecret || a.mail != 0 {
 		t.Errorf("dana after the old mailbox was dropped: %+v, engine %s %+v", dana, id, a)
+	}
+	if o := alice.overview(); len(o.NoMailbox) != 0 {
+		t.Errorf("members without a mailbox afterwards: %v", o.NoMailbox)
 	}
 
 	// Left behind and empty (a creation whose answer was lost): replaced.
