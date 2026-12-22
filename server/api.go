@@ -268,8 +268,8 @@ func (s *Server) adminOps() []*apiOp {
 	}, "name")
 	return []*apiOp{
 		{Method: "GET", Path: "/api/v1/admin/overview", ID: "admin_overview", Tag: "Administration", Summary: "Organisation overview", Admin: true,
-			Desc:   "People, custom domains, storage used and the plan's limits.",
-			Result: object(js{"people": array(ref("Person"), ""), "domains": array(ref("Domain"), ""), "usage": anyObject("Bytes used."), "limits": anyObject("The plan's limits."), "plan": str("")}),
+			Desc:   "People, removals still completing, custom domains, storage used and the plan's limits.",
+			Result: object(js{"people": array(ref("Person"), ""), "removing": array(ref("Removal"), "People and agents whose removal is not finished."), "domains": array(ref("Domain"), ""), "usage": anyObject("Bytes used."), "limits": anyObject("The plan's limits."), "plan": str("")}),
 			H:      s.handleAdminOverview},
 		{Method: "POST", Path: "/api/v1/admin/people", ID: "admin_add_person", Tag: "Administration", Summary: "Add a person or an agent", Admin: true, Write: true,
 			Desc: "Adds a person (who gets a temporary password to change at first sign-in) or, with `agent`, an agent: a member without a password that acts only through API tokens. " +
@@ -295,8 +295,9 @@ func (s *Server) adminOps() []*apiOp {
 			Result: object(js{"ok": boolean(""), "password": str("The new temporary password, after a reset.")}),
 			H:      s.handleUserUpdate},
 		{Method: "DELETE", Path: "/api/v1/admin/people/{id}", ID: "admin_remove_person", Tag: "Administration", Summary: "Remove a person or agent", Admin: true, Write: true,
-			Desc:   "Their documents and meeting rooms pass to you; their mailbox and chat account are closed.",
-			Params: []apiParam{id}, Result: okResult, H: s.handleUserDelete},
+			Desc: "They are signed out and their tokens stop working at once. Their documents, files and meeting rooms pass to you (what was at the top of their files, in a folder named after them); their mailbox and chat account are deleted. " +
+				"If the mail or chat service does not confirm that, the answer carries `removing`: the removal finishes by itself, their address stays taken until it has, and calling this again tries at once.",
+			Params: []apiParam{id}, Result: with(okResult, js{"removing": ref("Removal")}), H: s.handleUserDelete},
 		{Method: "GET", Path: "/api/v1/admin/people/{id}/tokens", ID: "admin_list_agent_tokens", Tag: "Administration", Summary: "List an agent's tokens", Admin: true,
 			Params: []apiParam{id}, Result: list(ref("Token")), H: s.handleAgentTokenList},
 		{Method: "POST", Path: "/api/v1/admin/people/{id}/tokens", ID: "admin_create_agent_token", Tag: "Administration", Summary: "Create a token for an agent", Admin: true, Write: true,

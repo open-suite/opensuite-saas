@@ -137,15 +137,21 @@ func (s *Server) chatSetName(u *User) {
 		map[string]string{"displayname": u.Name}, nil)
 }
 
-// chatSignOut invalidates every chat session a person has.
+// chatSignOut invalidates every chat session a person has. The token is
+// forgotten only once the engine has taken it back (or no longer knows it):
+// a suspended member whose token is still on the row is signed out by the
+// next try (enginesOwed).
 func (s *Server) chatSignOut(u *User) {
 	if s.cfg.MatrixURL == "" || u.MxToken == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	s.matrix(ctx, "POST", "/_matrix/client/v3/logout/all", u.MxToken, map[string]any{}, nil)
-	s.w.Exec(`UPDATE users SET mx_token = '' WHERE id = ?`, u.ID)
+	if code, err := s.matrix(ctx, "POST", "/_matrix/client/v3/logout/all", u.MxToken, map[string]any{}, nil); err != nil && code != 401 {
+		log.Printf("chat: signing out %s: %v", u.Email, err)
+		return
+	}
+	s.w.Exec(`UPDATE users SET mx_token = '' WHERE id = ? AND mx_token = ?`, u.ID, u.MxToken)
 }
 
 var chatAdmin struct {
@@ -181,21 +187,24 @@ func (s *Server) chatAdminToken(ctx context.Context) (string, error) {
 	return tok, nil
 }
 
-// chatDeactivate permanently closes a removed person's chat account.
-func (s *Server) chatDeactivate(u *User) {
-	if s.cfg.MatrixURL == "" || u.MxLocal == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+// chatDeactivate permanently closes a removed person's chat account. An
+// account the engine does not know (they never opened chat) is closed too.
+func (s *Server) chatDeactivate(ctx context.Context, u *User) error {
 	tok, err := s.chatAdminToken(ctx)
 	if err != nil {
-		log.Printf("chat: admin token: %v", err)
-		return
+		return err
 	}
-	if _, err := s.matrix(ctx, "POST", "/_synapse/admin/v1/deactivate/"+url.PathEscape(s.mxid(u.MxLocal)), tok, map[string]any{"erase": false}, nil); err != nil {
-		log.Printf("chat: deactivating %s: %v", u.Email, err)
+	code, err := s.matrix(ctx, "POST", "/_synapse/admin/v1/deactivate/"+url.PathEscape(s.mxid(u.MxLocal)), tok, map[string]any{"erase": false}, nil)
+	if err != nil && code == 404 && strings.Contains(err.Error(), "M_NOT_FOUND") {
+		return nil
 	}
+	if code == 401 {
+		// Our service token was revoked; the next try signs in again.
+		chatAdmin.mu.Lock()
+		chatAdmin.token = ""
+		chatAdmin.mu.Unlock()
+	}
+	return err
 }
 
 // provision makes sure a person exists in the chat and mail engines. It is

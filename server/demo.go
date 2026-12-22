@@ -356,8 +356,15 @@ func (s *Server) demoPeople(seed *demoSeed) (map[string]*User, error) {
 	for _, p := range seed.People {
 		email := p.Login + "@" + s.cfg.MailDomain
 		hash := hashPassword(s.demo.passwords[p.Login])
-		var id, orgID string
-		err := s.r.QueryRow(`SELECT id, org_id FROM users WHERE email = ?`, email).Scan(&id, &orgID)
+		var id, orgID, status string
+		err := s.r.QueryRow(`SELECT id, org_id, status FROM users WHERE email = ?`, email).Scan(&id, &orgID, &status)
+		if err == nil && orgID == org && status == "removing" {
+			// A visitor removed them and an engine has not confirmed it yet:
+			// that is finished first, and they are then made anew.
+			if err = s.demoRemove(id); err == nil {
+				err = sql.ErrNoRows
+			}
+		}
 		switch {
 		case err == sql.ErrNoRows:
 			id = newID(12)
@@ -404,15 +411,30 @@ func (s *Server) demoPeople(seed *demoSeed) (map[string]*User, error) {
 	}
 	rows.Close()
 	for _, id := range others {
-		u := s.userByID(id)
-		if _, err := s.w.Exec(`DELETE FROM users WHERE id = ? AND org_id = ?`, id, org); err != nil {
+		if err := s.demoRemove(id); err != nil {
 			return nil, err
 		}
-		s.dropPhoto(id)
-		s.chatDeactivate(u)
-		s.mailDeleteAccount(u)
 	}
 	return people, nil
+}
+
+// demoRemove removes someone from the demo organisation for good, or fails
+// the reset, which is then tried again. What they made goes with the rest of
+// the day's content (demoContent); until then it needs an owner like
+// anything else.
+func (s *Server) demoRemove(id string) error {
+	u := s.userByID(id)
+	if u == nil {
+		return nil
+	}
+	pending, err := s.removeUser(u, s.orgHeir(u.OrgID))
+	if err != nil {
+		return err
+	}
+	if pending != nil {
+		return errf("%s is not removed yet: %s", u.Email, pending.Error)
+	}
+	return nil
 }
 
 func (s *Server) orgIDs(query, org string) []string {
