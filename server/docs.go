@@ -177,8 +177,18 @@ func (s *Server) createDoc(u *User, id, kind, title, folder string, snap []byte)
 		title = title[:200]
 	}
 	t := now()
-	_, err := s.w.Exec(`INSERT INTO docs(id, org_id, owner_id, kind, title, folder_id, created, updated, snap, snap_seq, seq) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		id, u.OrgID, u.ID, kind, title, folder, t, t, snap, seq, seq)
+	tx, err := s.w.Begin()
+	if err == nil {
+		defer tx.Rollback()
+		_, err = tx.Exec(`INSERT INTO docs(id, org_id, owner_id, kind, title, folder_id, created, updated, seq) VALUES(?,?,?,?,?,?,?,?,?)`,
+			id, u.OrgID, u.ID, kind, title, folder, t, t, seq)
+	}
+	if err == nil && seq > 0 {
+		_, err = tx.Exec(setSnap, id, seq, snap)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
 	if err != nil {
 		return nil, 409, "That document already exists."
 	}
@@ -443,7 +453,7 @@ func (s *Server) handleDocSync(w http.ResponseWriter, r *http.Request, u *User) 
 	var backlog [][]byte
 	var snap []byte
 	var snapSeq int64
-	s.r.QueryRow(`SELECT snap, snap_seq FROM docs WHERE id = ?`, id).Scan(&snap, &snapSeq)
+	s.r.QueryRow(`SELECT data, seq FROM doc_snaps WHERE doc_id = ?`, id).Scan(&snap, &snapSeq)
 	if since < snapSeq || since > rm.seq {
 		since = 0
 		if snapSeq > 0 {
@@ -566,7 +576,7 @@ func (s *Server) handleDocState(w http.ResponseWriter, r *http.Request, u *User)
 	defer tx.Rollback()
 	var snap []byte
 	var snapSeq, seq int64
-	if tx.QueryRow(`SELECT snap, snap_seq, seq FROM docs WHERE id = ?`, id).Scan(&snap, &snapSeq, &seq) != nil {
+	if tx.QueryRow(`SELECT s.data, coalesce(s.seq, 0), d.seq FROM docs d LEFT JOIN doc_snaps s ON s.doc_id = d.id WHERE d.id = ?`, id).Scan(&snap, &snapSeq, &seq) != nil {
 		fail(w, 404, "not found")
 		return
 	}
@@ -643,7 +653,7 @@ func (s *Server) applySnapshot(rm *room, seq int64, state []byte) {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	var snapSeq int64
-	s.r.QueryRow(`SELECT snap_seq FROM docs WHERE id = ?`, rm.id).Scan(&snapSeq)
+	s.r.QueryRow(`SELECT seq FROM doc_snaps WHERE doc_id = ?`, rm.id).Scan(&snapSeq)
 	if seq <= snapSeq || seq > rm.seq || len(state) == 0 {
 		return
 	}
@@ -651,7 +661,7 @@ func (s *Server) applySnapshot(rm *room, seq int64, state []byte) {
 	if err != nil {
 		return
 	}
-	tx.Exec(`UPDATE docs SET snap = ?, snap_seq = ? WHERE id = ?`, state, seq, rm.id)
+	tx.Exec(setSnap, rm.id, seq, state)
 	tx.Exec(`DELETE FROM doc_updates WHERE doc_id = ? AND seq <= ?`, rm.id, seq)
 	tx.Commit()
 }

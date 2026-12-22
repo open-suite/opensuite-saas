@@ -79,7 +79,7 @@ func (s *Server) autoVersion(rm *room, t int64) {
 func (s *Server) stateFrames(id string) (out []byte, last int64, ok bool) {
 	var snap []byte
 	var snapSeq int64
-	if s.r.QueryRow(`SELECT snap, snap_seq FROM docs WHERE id = ?`, id).Scan(&snap, &snapSeq) != nil {
+	if s.r.QueryRow(`SELECT s.data, coalesce(s.seq, 0) FROM docs d LEFT JOIN doc_snaps s ON s.doc_id = d.id WHERE d.id = ?`, id).Scan(&snap, &snapSeq) != nil {
 		return nil, 0, false
 	}
 	frame := func(msg []byte) { out = append(varint(out, uint64(len(msg))), msg...) }
@@ -369,7 +369,8 @@ func (s *Server) handleVersionRestore(w http.ResponseWriter, r *http.Request, u 
 	}
 	defer tx.Rollback()
 	tx.Exec(`DELETE FROM doc_updates WHERE doc_id = ?`, id)
-	tx.Exec(`UPDATE docs SET snap = ?, snap_seq = ?, seq = ?, updated = ? WHERE id = ?`, base, first, last, t, id)
+	tx.Exec(setSnap, id, first, base)
+	tx.Exec(`UPDATE docs SET seq = ?, updated = ? WHERE id = ?`, last, t, id)
 	for i, data := range updates {
 		tx.Exec(`INSERT INTO doc_updates(doc_id, seq, data) VALUES(?,?,?)`, id, first+1+int64(i), data)
 	}

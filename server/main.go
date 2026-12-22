@@ -213,6 +213,12 @@ func main() {
 		os.Exit(code)
 	}
 
+	// Here and not in openDB: the commands above also run beside a server
+	// that is still the previous build (see moveDocSnaps).
+	if err := moveDocSnaps(w, snapBatch, logSnapMove()); err != nil {
+		log.Fatal(err)
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           s.aliasRedirect(s.routes()),
