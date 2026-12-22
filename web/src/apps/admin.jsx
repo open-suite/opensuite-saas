@@ -9,7 +9,7 @@ import { Avatar, Button, Empty, Field, IconButton, Menu, Modal } from '../ui.jsx
 import { Connect } from './account.jsx'
 import { GroupsAdmin } from './groups-admin.jsx'
 import { groups, addressProblem } from '../lib/groups.js'
-import { overview, setDomains, loadAdmin } from '../lib/admin.js'
+import { overview, setDomains, setLeaving, loadAdmin } from '../lib/admin.js'
 import { MailImport } from './mailimport.jsx'
 
 const roleName = { owner: 'Owner', admin: 'Administrator', member: 'Member' }
@@ -119,18 +119,37 @@ function People() {
       toast(e.message, 'error')
     }
   }
+  // They leave the list at once: they are signed out and off every list as
+  // soon as the server has the request. If the mail or chat service has not
+  // confirmed its part, the answer says so and they show under "Still being
+  // removed" until it has.
   const remove = async (p) => {
     const at = people.value.findIndex((x) => x.id === p.id)
     setPerson(p.id, null)
     toast(`${p.name} was removed`)
     try {
-      await inOrder(() => del('/api/admin/users/' + p.id))
+      const res = await inOrder(() => del('/api/admin/users/' + p.id))
+      if (res.removing) setLeaving(p.id, res.removing)
       refreshBoot()
     } catch (e) {
       const rest = people.value.filter((x) => x.id !== p.id)
       patchBoot({ people: [...rest.slice(0, at), p, ...rest.slice(at)] })
       toast(e.message, 'error')
     }
+  }
+  const leaving = overview.value?.removing || []
+  const [trying, setTrying] = useState('')
+  const retry = async (x) => {
+    setTrying(x.id)
+    try {
+      const res = await inOrder(() => del('/api/admin/users/' + x.id))
+      setLeaving(x.id, res.removing)
+      toast(res.removing ? res.removing.error : `${x.name} is removed`, res.removing ? 'error' : undefined)
+    } catch (e) {
+      toast(e.message, 'error')
+      loadAdmin()
+    }
+    setTrying('')
   }
   return (
     <>
@@ -186,6 +205,33 @@ function People() {
           </tbody>
         </table>
       </div>
+      {leaving.length > 0 && (
+        <div class="card" style={{ marginTop: 14 }}>
+          <div class="card-head">
+            <h2>Still being removed</h2>
+          </div>
+          <p class="muted" style={{ padding: '10px 16px', maxWidth: 640 }}>
+            They can no longer sign in and what they owned is yours already. Their address stays taken until the removal has finished; it is tried again by itself.
+          </p>
+          <table class="table">
+            <tbody>
+              {leaving.map((x) => (
+                <tr key={x.id}>
+                  <td>
+                    <div style={{ fontWeight: 600 }}>{x.name}</div>
+                    <div class="muted ellipsis" style={{ fontSize: 12.5 }}>{x.email}</div>
+                  </td>
+                  <td>
+                    <div>{x.error}</div>
+                    <div class="muted" style={{ fontSize: 12.5 }}>Removed {when(x.started * 1000)}</div>
+                  </td>
+                  <td style={{ textAlign: 'right' }}><Button icon={RefreshCw} busy={trying === x.id} onClick={() => retry(x)}>Try now</Button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {dialog?.type === 'add' && <AddPerson domains={mailDomains} agent={dialog.agent} onClose={() => setDialog(null)} onCreated={(res) => {
         setDialog(dialog.agent ? { type: 'tokens', person: res, added: true } : { type: 'secret', title: 'Person added', ...res })
         patchBoot({ people: [...people.value, { id: res.id, name: res.name, email: res.email, role: res.role, status: 'active', seen: 0, ...(res.agent && { agent: true }) }].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })) })
@@ -197,8 +243,8 @@ function People() {
       {dialog?.type === 'remove' && (
         <Modal title={`Remove ${dialog.person.name}?`} onClose={() => setDialog(null)} footer={<><Button onClick={() => setDialog(null)}>Cancel</Button><Button kind="danger" onClick={() => { remove(dialog.person); setDialog(null) }}>Remove</Button></>}>
           <p>{dialog.person.agent
-            ? 'Its mailbox and chat account are deleted and its tokens stop working. Its documents and meeting rooms stay with the organisation and become yours.'
-            : 'Their mailbox and chat account are deleted. Their documents and meeting rooms stay with the organisation and become yours.'}</p>
+            ? `Its mailbox and chat account are deleted and its tokens stop working. Its documents, files and meeting rooms stay with the organisation and become yours: what was at the top of its files is in a folder named "${dialog.person.name}'s files".`
+            : `Their mailbox and chat account are deleted. Their documents, files and meeting rooms stay with the organisation and become yours: what was at the top of their files is in a folder named "${dialog.person.name}'s files".`}</p>
         </Modal>
       )}
     </>
