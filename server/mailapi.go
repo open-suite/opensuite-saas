@@ -902,6 +902,9 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request, u *User) 
 	qt, qh := quoted(e)
 	m.Text = in.Text + qt
 	m.HTML = asHTML(in.Text, "") + qh
+	// It names the forwarded message, so it stays in that conversation.
+	m.inReplyTo = e.MessageID
+	m.references = append(append([]string{}, e.References...), e.MessageID...)
 	for _, a := range e.Attachments {
 		m.Attachments = append(m.Attachments, struct{ BlobID, FileID, Name, Type string }{BlobID: a.BlobID, Name: a.Name, Type: a.Type})
 	}

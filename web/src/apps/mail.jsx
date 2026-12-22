@@ -347,7 +347,9 @@ function draftFor(mode, email, box, thread = [email]) {
   const refs = [...(email.references || []), ...(email.messageId || [])]
   if (mode === 'forward') {
     const files = [...new Map(thread.flatMap(shownFiles).map((a) => [a.name + '|' + a.size + '|' + a.type, a])).values()]
-    return { ...blank(from), subject: re('Fwd', email.subject), html: quote(email), attachments: files, box }
+    // Like a reply it names the message it forwards, so it joins the
+    // conversation (Inbox shows it there, not only Sent), as in Gmail.
+    return { ...blank(from), subject: re('Fwd', email.subject), html: quote(email), attachments: files, box, inReplyTo: email.messageId, references: refs, threadId: email.threadId }
   }
   const sentByMe = (email.from || []).some(mine)
   const to = (sentByMe ? email.to || [] : email.replyTo?.length ? email.replyTo : email.from || []).filter((a) => !mine(a))
