@@ -108,7 +108,7 @@ async function mailFile(a, box) {
 // in box (a forward, a draft) and draftId when it resumes a draft. A send
 // the server refused comes back with saving: the save of its draft, made
 // whether or not the window is still wanted. One whose answer never came
-// comes back unsent: tied to its old draft (saving) but not saved yet.
+// waits in the outbox (box.send) and the window stays closed.
 //
 // The window can be minimised to its title bar, made full screen, or popped
 // out into a browser window of its own (popOut): the message is saved and
@@ -147,7 +147,7 @@ export function Compose({ init, onClose, onFail, popped = false }) {
   const [files, setFiles] = useState(() => (init.box === from ? (init.attachments || []).map((a) => ({ ...a, source: { mail: a, box: init.box } })) : []))
   // d.id is the saved copy in d.box; d.shown the copy on screen (a local id
   // while its save is on the way, then the saved one's).
-  const draft = useRef({ id: init.draftId || null, box: init.draftId ? init.box : null, shown: init.draftId || init.shownId ? [init.box, init.draftId || init.shownId] : null, chain: Promise.resolve(), dirty: !!init.unsent, timer: 0, over: false, html: init.html || '', text: '' })
+  const draft = useRef({ id: init.draftId || null, box: init.draftId ? init.box : null, shown: init.draftId || init.shownId ? [init.box, init.draftId || init.shownId] : null, chain: Promise.resolve(), dirty: false, timer: 0, over: false, html: init.html || '', text: '' })
   const now = useRef()
   now.current = { f, files, from }
   // unshow takes this message's copy off the screen at once.
@@ -180,7 +180,8 @@ export function Compose({ init, onClose, onFail, popped = false }) {
       if (d.shown?.[1] === local) d.shown = [from, id]
       return id
     }).catch((e) => {
-      toast(e.message, 'error')
+      // Offline the text stays here and the offline bar says so already.
+      if (e.status !== 0) toast(e.message, 'error')
       return null
     })
     return d.chain
@@ -329,21 +330,14 @@ export function Compose({ init, onClose, onFail, popped = false }) {
     unshow()
     onClose()
     from.send({ to, cc, bcc, subject: f.subject, html: `<div>${html}</div>`, text, attachments: files, inReplyTo: f.inReplyTo, references: f.references, answers, threadId: f.threadId, replaces: old })
-      .then(() => {
+      .then(({ queued }) => {
         if (d.id && d.box !== from) d.box.dropDraft(d.id).catch(() => {})
-        toast('Sent')
-        if (popped) window.close()
+        // Offline, it waits in Sent and goes by itself once back online.
+        toast(queued ? "You're offline. It will send when you're back online." : 'Sent')
+        if (popped && !queued) window.close()
       })
       .catch((e) => {
         const kept = files.filter((a) => !a.uploading)
-        if (e.unknown) {
-          // No answer came back, so it may have gone: nothing is saved over
-          // it. The window comes back with the text, tied to the draft it
-          // was written in, and keeps it in Drafts only if it is closed.
-          toast("Couldn't confirm that your message was sent. Check Sent before sending it again.", 'error')
-          onFail({ ...f, html, box: from, attachments: kept, draftId: null, saving: old, unsent: true })
-          return
-        }
         toast(e.message, 'error')
         // Refused, so not sent. The text is kept in Drafts, should Mail have
         // been left meanwhile: the copy the server stored, else a new save

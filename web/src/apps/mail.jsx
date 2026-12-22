@@ -187,6 +187,7 @@ function Delivery({ email, delivery: d }) {
     return <div class="dl dl-ok" title={all.map((r) => r.email).join(', ')}><CircleCheck size={14} /><span>Delivered{all.length > 1 ? ` to all ${all.length} recipients` : ''}</span></div>
   }
   if (all.every((r) => r.state === 'sending')) return <div class="dl"><Clock size={14} /><span>Sending</span></div>
+  if (all.every((r) => r.state === 'waiting')) return <div class="dl"><Clock size={14} /><span>Waiting for a connection. It will send by itself.</span></div>
   return (
     <div class={cx('dl', 'dl-list', 'dl-' + d.state)} role="status">
       {all.map((r) => {
