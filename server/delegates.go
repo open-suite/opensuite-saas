@@ -148,6 +148,31 @@ func (s *Server) delegateSync(u *User) {
 	}
 }
 
+// delegateSyncAll shares every delegated mailbox's folders with its readers
+// when the server starts, so the engine matches mail_delegates even after a
+// failed call or a delegation written straight into the database.
+func (s *Server) delegateSyncAll() {
+	if s.cfg.MailURL == "" {
+		return
+	}
+	rows, err := s.r.Query(`SELECT DISTINCT d.reader_id FROM mail_delegates d JOIN users u ON u.id = d.reader_id WHERE u.mail_ready = 1`)
+	if err != nil {
+		return
+	}
+	var readers []string
+	for rows.Next() {
+		var id string
+		rows.Scan(&id)
+		readers = append(readers, id)
+	}
+	rows.Close()
+	for _, id := range readers {
+		if u := s.userByID(id); u != nil {
+			s.delegateSync(u)
+		}
+	}
+}
+
 // --- the operations -------------------------------------------------------------
 
 var readersResult = object(js{
