@@ -50,8 +50,10 @@ const toldKey = () => 'os:undelivered:' + (boot.value?.mail?.address || '')
 
 // The groups whose mail this person can open, with their role in each. A
 // role shown before the server has it (lib/groups.js) does not count yet:
-// the group's mailbox would refuse the person until then.
-export const myGroups = computed(() => (boot.value?.groups || []).filter((g) => g.role && !g.pending))
+// the group's mailbox would refuse the person until then. After them come
+// the mailboxes people opened to this person (server/delegates.go), shaped
+// like a group they view, with person: true.
+export const myGroups = computed(() => [...(boot.value?.groups || []).filter((g) => g.role && !g.pending), ...(boot.value?.delegated || [])])
 
 // groupQuery is what every mail request adds to work in a group's mailbox.
 export const groupQuery = (group, sep = '?') => (group ? sep + 'group=' + encodeURIComponent(group.id) : '')
@@ -354,7 +356,7 @@ function makeBox(group) {
   box.setKeyword = (ids, keyword, on) => box.setKeywords(ids, { [keyword]: on })
 
   // markRead marks messages read; in a group it also says who read them.
-  box.markRead = (ids) => box.setKeywords(ids, box.group ? { $seen: true, [readMark(user.value.id)]: true } : { $seen: true })
+  box.markRead = (ids) => box.setKeywords(ids, box.group && !box.group.person ? { $seen: true, [readMark(user.value.id)]: true } : { $seen: true })
   // markUnread is its opposite, for the people who may write here: in a
   // group the conversation stops saying that they read it.
   box.markUnread = (ids) => box.setKeywords(ids, box.group ? { $seen: false, [readMark(user.value.id)]: false } : { $seen: false })

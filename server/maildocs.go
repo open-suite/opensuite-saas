@@ -154,10 +154,15 @@ func (s *Server) handleMailDocCreate(w http.ResponseWriter, r *http.Request, u *
 		fail(w, code, msg)
 		return
 	}
-	if acct.Group != "" {
+	if acct.shared() {
+		// Everyone the mailbox belongs to gets the same document.
+		sh := Share{Group: acct.Group, Role: "edit"}
+		if acct.Owner != "" {
+			sh = Share{User: acct.Owner, Role: "edit"}
+		}
 		tx, err := s.w.Begin()
 		if err == nil {
-			writeShares(tx, docShareTables, d.ID, u.OrgID, []Share{{Group: acct.Group, Role: "edit"}}, "edit")
+			writeShares(tx, docShareTables, d.ID, u.OrgID, []Share{sh}, "edit")
 			tx.Commit()
 		}
 		d.Shares = s.itemShares(docShareTables, d.ID)

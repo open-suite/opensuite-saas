@@ -731,6 +731,22 @@ Notifications); `tests/e2e-push.cjs`.
   for home, calendar and search. `apps/groups.jsx` is Admin → Groups and the
   settings dialog Mail opens for group admins. `tests/e2e-groups.cjs`.
 
+## Mail delegation (added 2026-12-22)
+
+- A person or agent opens their mailbox to colleagues (`server/delegates.go`,
+  table `mail_delegates`). A reader is exactly a group viewer of that
+  mailbox: the owner's folders are shared with them in the engine
+  (`shareWith`, read + mark read), `mailAccount` resolves `?group=<owner id
+  or address>` to the owner's account with `Owner` set and role viewer, and
+  `groupCallsOK` applies (`acct.shared()`). Mail events watch the account
+  through `viewerFeeds` and re-share folders made since (`delegateSync`).
+- Boot carries `delegated` (shaped like a viewed group, `person: true`;
+  `myGroups` in `lib/mail.js` appends them, Mail lists them under "Shared
+  with you") and `mailReaders` (admins see everyone's, others their own).
+- Managed by the owner (Account → Mail access) or an organisation admin
+  (Admin → People → Who can read their mail), API
+  `/api/v1/people/{id}/mail-readers/{reader}`. Check: `TestMailDelegation`.
+
 ## Organisation domains and pictures (added 2026-11-26)
 
 - **Own domains** (`server/orgdomain.go`). With `OS_ORG_DOMAIN_SUFFIX` set,

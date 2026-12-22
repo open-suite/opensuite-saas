@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
-import { UserPlus, Bot, MoreHorizontal, KeyRound, Ban, Trash2, CircleCheck, Globe, Copy, RefreshCw, RotateCcw, ShieldCheck, Check, X as XIcon } from 'lucide-preact'
+import { UserPlus, Bot, MoreHorizontal, KeyRound, Ban, Trash2, CircleCheck, Globe, Copy, RefreshCw, RotateCcw, ShieldCheck, Check, X as XIcon, MailOpen } from 'lucide-preact'
+import { MailReaders } from './mail-readers.jsx'
 import { boot, user, org, people, patchBoot, toast, clearErrors } from '../lib/store.js'
 import { parts, navigate } from '../lib/router.js'
 import { get, post, patch, del, refreshBoot } from '../lib/api.js'
@@ -168,6 +169,7 @@ function People() {
                       p.role !== 'admin' && { label: 'Make administrator', icon: ShieldCheck, onSelect: () => act(p, { role: 'admin' }, 'Role changed') },
                       me.role === 'owner' && p.role !== 'owner' && !p.agent && { label: 'Make owner', icon: ShieldCheck, onSelect: () => act(p, { role: 'owner' }, 'Role changed') },
                       { divider: true },
+                      { label: 'Who can read their mail', icon: MailOpen, onSelect: () => setDialog({ type: 'readers', person: p }) },
                       p.agent
                         ? { label: 'Manage tokens', icon: KeyRound, onSelect: () => setDialog({ type: 'tokens', person: p }) }
                         : { label: 'Reset password', icon: KeyRound, onSelect: () => act(p, { resetPassword: true }) },
@@ -190,6 +192,7 @@ function People() {
         refreshBoot()
       }} />}
       {dialog?.type === 'secret' && <Secret {...dialog} onClose={() => setDialog(null)} />}
+      {dialog?.type === 'readers' && <MailReaders person={dialog.person} onClose={() => setDialog(null)} />}
       {dialog?.type === 'tokens' && <Connect view="AgentTokens" person={dialog.person} added={dialog.added} onClose={() => setDialog(null)} />}
       {dialog?.type === 'remove' && (
         <Modal title={`Remove ${dialog.person.name}?`} onClose={() => setDialog(null)} footer={<><Button onClick={() => setDialog(null)}>Cancel</Button><Button kind="danger" onClick={() => { remove(dialog.person); setDialog(null) }}>Remove</Button></>}>

@@ -227,6 +227,7 @@ func main() {
 	go s.mailGroupware(ctx)
 	go s.deliveryWatch(ctx)
 	go s.relayEnsureAll()
+	go s.delegateSyncAll()
 	go s.pushStart(ctx)
 	if s.demo != nil {
 		go s.demoSchedule(ctx)

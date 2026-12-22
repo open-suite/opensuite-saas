@@ -164,19 +164,29 @@ func mayManage(u *User, g *Group) bool { return u.isAdmin() || g.Role == "admin"
 type mailAccount struct {
 	ID, Email, Name string
 	Group, Role     string // for a group's mailbox: its id and the caller's role in it
+	Owner           string // for a mailbox delegated to the caller (delegates.go): its owner's id; Role is viewer
 }
 
 func ownMailbox(u *User) *mailAccount {
 	return &mailAccount{ID: u.MailID, Email: u.Email, Name: u.Name}
 }
 
-func (a *mailAccount) maySend() bool { return a.Group == "" || a.Role != "viewer" }
+// shared: someone else's mailbox, a group's or one delegated to the caller.
+func (a *mailAccount) shared() bool { return a.Group != "" || a.Owner != "" }
 
-const viewerRefused = "As a viewer of this group you can read its mail, but not send or change it."
+func (a *mailAccount) maySend() bool { return !a.shared() || a.Role != "viewer" }
+
+func (a *mailAccount) viewerRefused() string {
+	if a.Owner != "" {
+		return "You can read " + a.Name + "'s mail, but not send from it or change it."
+	}
+	return "As a viewer of this group you can read its mail, but not send or change it."
+}
 
 // mailAccount is the mailbox a mail request works in: the caller's own, or
-// with ?group= (an id or an address) a group's they belong to. Every mail
-// endpoint, the app's and the API's, goes through here.
+// with ?group= (an id or an address) a group's they belong to or a person's
+// who opened their mailbox to them. Every mail endpoint, the app's and the
+// API's, goes through here.
 func (s *Server) mailAccount(r *http.Request, u *User) (*mailAccount, int, string) {
 	key := r.URL.Query().Get("group")
 	if key == "" {
@@ -184,6 +194,9 @@ func (s *Server) mailAccount(r *http.Request, u *User) (*mailAccount, int, strin
 	}
 	g := s.groupIn(u.OrgID, key, u)
 	if g == nil || g.Role == "" {
+		if d := s.delegatedMailbox(u, key); d != nil {
+			return d, 0, ""
+		}
 		return nil, 404, "No such group, or you are not one of its members."
 	}
 	return &mailAccount{ID: g.mailID, Email: g.Email, Name: s.groupSender(g), Group: g.ID, Role: g.Role}, 0, ""
@@ -248,7 +261,7 @@ func groupCallOK(role, userID, name string, args map[string]json.RawMessage) boo
 
 // groupCallsOK vets a whole request for a group's mailbox.
 func groupCallsOK(acct *mailAccount, userID string, calls [][]json.RawMessage) bool {
-	if acct.Group == "" {
+	if !acct.shared() {
 		return true
 	}
 	for _, c := range calls {
