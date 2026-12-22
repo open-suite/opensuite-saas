@@ -274,7 +274,9 @@ function makeBox(group) {
   // the same fetch, still hears of it.
   box.loadThread = (threadId, quiet = false) => {
     const have = box.threads.value[threadId]
-    if (have && have.every((id) => box.emails.value[id]?.bodyValues)) {
+    // A copy kept on the device by an older build may lack headers a reply
+    // or forward needs (messageId names the message it answers): fetch again.
+    if (have && have.every((id) => box.emails.value[id]?.bodyValues && 'messageId' in box.emails.value[id])) {
       keepInvitations(have.map((id) => box.emails.value[id]))
       return Promise.resolve()
     }
