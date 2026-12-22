@@ -114,6 +114,27 @@ async function mailFile(a, box) {
 // out into a browser window of its own (popOut): the message is saved and
 // that window resumes it from Drafts. popped: this is that window, which
 // closes itself once the message is sent or saved.
+// useKeyboardFit keeps the window's --vv-top and --vv-h at the part of the
+// screen the keyboard leaves (the visual viewport). mail.css uses them on
+// phones only, so compose, Send included, always sits above the keyboard.
+function useKeyboardFit(root) {
+  useLayoutEffect(() => {
+    const vv = window.visualViewport
+    if (!vv) return
+    const fit = () => {
+      root.current?.style.setProperty('--vv-top', vv.offsetTop + 'px')
+      root.current?.style.setProperty('--vv-h', vv.height + 'px')
+    }
+    fit()
+    vv.addEventListener('resize', fit)
+    vv.addEventListener('scroll', fit)
+    return () => {
+      vv.removeEventListener('resize', fit)
+      vv.removeEventListener('scroll', fit)
+    }
+  }, [])
+}
+
 export function Compose({ init, onClose, onFail, popped = false }) {
   const [f, setF] = useState(init)
   const [size, setSize] = useState('normal') // normal | min | max
@@ -340,6 +361,7 @@ export function Compose({ init, onClose, onFail, popped = false }) {
   // makes a numbered or bulleted list. Bold, italic and underline (B, I, U)
   // are the browser's own in the message.
   const root = useRef()
+  useKeyboardFit(root)
   const [goTo, setGoTo] = useState(null)
   useLayoutEffect(() => {
     if (!goTo) return

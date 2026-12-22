@@ -169,10 +169,22 @@
   .compose > footer > .btn-primary { margin-right: 6px; }
   .mail.reading .mail-list { display: none; }
   .mail:not(.reading) .mail-read { display: none; }
-  /* Every action stays in the bar on a 320 px phone: Move as its icon, no
-     separator, less padding. */
-  .read-bar { padding: 0 4px; }
+  /* Finger-sized actions: 44 px where the bar has room, shrinking (not
+     wrapping) so every action stays in it on a 320 px phone. Move as its
+     icon, no separator, less padding. */
+  .read-bar { padding: 0 4px; height: 56px; gap: 0; }
+  .read-bar .icon-btn { flex: 0 1 44px; min-width: 32px; height: 44px; }
+  .read-bar .icon-btn svg { width: 20px; height: 20px; }
   .read-sep { display: none; }
-  .read-move { padding: 0 8px; }
+  .read-move { padding: 0 10px; height: 44px; }
   .read-move span { display: none; }
+  .read-scroll > .row .btn { flex: 1; height: 44px; }
+  /* Compose fills what the keyboard leaves (--vv-top and --vv-h follow the
+     visual viewport, Compose's useKeyboardFit): fixed to the bottom, Android
+     put the keyboard over Send whenever the cursor was higher up. */
+  .compose:not(.compose-min):not(.compose-popped) { top: var(--vv-top, 0); bottom: auto; height: var(--vv-h, 100dvh); max-height: none; border: 0; border-radius: 0; }
+  .compose > header .icon-btn { width: 40px; height: 40px; }
+  .compose .line { min-height: 48px; }
+  .compose > footer .icon-btn { flex: 0 1 40px; min-width: 30px; height: 40px; }
+  .compose > footer .btn-primary { height: 40px; }
 }
