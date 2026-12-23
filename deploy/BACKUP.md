@@ -35,7 +35,7 @@ so the engines are down only while their changed files are copied, and seven
 sets take the room of one plus the changes. The first run copies everything.
 The engines are started again side by side. On a small installation the stop
 and the copy take about a second; what people can notice is the mail engine's
-own start, about 25 seconds in the rehearsal; chat was back within a second.
+own start, 5 to 25 seconds in the rehearsals; chat was back within a second.
 While an engine is down, mail from outside waits at the sender and is retried,
 and chat reconnects by itself. The video engine and the app are not stopped.
 
