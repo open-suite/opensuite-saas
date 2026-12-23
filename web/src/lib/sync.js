@@ -11,9 +11,11 @@
 // stored again, and one made on a state too old to tell is refused (STALE).
 
 import { beforeUpdate } from './update.js'
+import { idle } from './util.js'
 
 const UPDATE = 1, AWARENESS = 2, SNAPSHOT = 3, SYNCED = 4, ACK = 5, BASE = 6, LEAVE = 7, HELLO = 8, TITLE = 9
 const TEXT = 10 // the document's plain text, for the server's search index
+const TEXT_EVERY = 120000 // ms: an open editor sends its text at most this often
 const EDIT = 11 // c->s: base seq, op id, data: an ordered update
 const STALE = 12 // s->c: op id: that update was refused
 // The hello's last byte: the role this connection was opened with.
@@ -125,6 +127,8 @@ export class DocSocket {
     addEventListener('offline', this.onOffline)
     this.onHide = () => this.sendText() // a tab closed mid-thought still gets indexed
     addEventListener('pagehide', this.onHide)
+    this.onHidden = () => document.hidden && this.sendText() // on a phone, the last moment there is
+    document.addEventListener('visibilitychange', this.onHidden)
     this.unhold = beforeUpdate(() => this.saved())
   }
 
@@ -264,27 +268,87 @@ export class DocSocket {
   }
 
   // Search. The server cannot read a document, so an editor sets `text` to a
-  // function returning the document as plain text; a few seconds after the
-  // last change (and when the server says its copy is out of date) that text
-  // is sent for the index. Only someone who may edit is listened to.
-  textSoon(ms = 4000) {
+  // function returning the document as plain text, or a generator that reads
+  // it a step at a time and returns it (a spreadsheet's). Reading costs as
+  // much as the document is long, so an edit only notes that the text is due
+  // (textSoon). It is read and sent when the editor closes, the page goes or
+  // the tab is hidden (sendText), and otherwise at most every TEXT_EVERY
+  // while there are edits, in idle time (textIdle). The server asking for it
+  // (its copy is out of date) brings that forward to ms from now, but never
+  // closer than TEXT_EVERY to the last send, so reconnecting often costs
+  // nothing. Only someone who may edit is listened to.
+  textSoon(ms = TEXT_EVERY) {
     if (!this.text || this.canEdit === false || this.closed) return
     this.textDirty = true
+    const due = Math.max(Date.now() + ms, (this.textAt || 0) + TEXT_EVERY)
+    if (this.textTimer && this.textDue <= due) return
     clearTimeout(this.textTimer)
-    this.textTimer = setTimeout(() => this.sendText(), ms)
+    this.textDue = due
+    this.textTimer = setTimeout(() => this.textIdle(), due - Date.now())
   }
 
+  // textIdle reads the text in the gaps between the person's own actions (a
+  // few milliseconds at a time, and never within 300 ms of a key or a click:
+  // idle in lib/util.js) and sends it.
+  textIdle() {
+    this.textTimer = null
+    if (!this.textDirty || this.closed) return
+    if (!this.online) return this.textSoon() // still due; reconnecting brings it forward
+    if (document.hidden) return this.sendText() // nobody is typing here, and a hidden tab gets no idle time
+    let steps
+    let tries = 0
+    const read = (deadline) => {
+      const until = performance.now() + Math.min(Math.max(deadline?.timeRemaining?.() || 0, 4), 8)
+      try {
+        steps ??= this.text()
+        while (typeof steps !== 'string') {
+          const step = steps.next()
+          if (step.done) steps = step.value
+          else if (performance.now() >= until) return (this.textJob = idle(read))
+        }
+      } catch {
+        // The document was replaced under the reading (a spreadsheet rebuilt
+        // in the server's order): start again, and after three goes wait
+        // for the next turn.
+        steps = undefined
+        if (++tries < 3) this.textJob = idle(read)
+        else this.textSoon()
+        return
+      }
+      this.textJob = null
+      if (this.online) this.putText(steps)
+      else this.textSoon()
+    }
+    this.textJob = idle(read)
+  }
+
+  // sendText reads the text in one go and sends it now: for the moments that
+  // may be the last this page has.
   sendText() {
     clearTimeout(this.textTimer)
+    this.textTimer = null
+    this.textJob?.()
+    this.textJob = null
     if (!this.textDirty || !this.online || !this.text) return
     let text
     try {
       text = this.text()
-    } catch {}
-    if (typeof text !== 'string') return
+      while (typeof text !== 'string') {
+        const step = text.next()
+        if (step.done) text = step.value
+      }
+    } catch {
+      return
+    }
+    this.putText(text)
+  }
+
+  putText(text) {
     text = text.slice(0, 400000)
     const same = text === this.textSent && !this.textStale
-    this.textDirty = this.textStale = false
+    this.textDirty = this.textTimer != null // an edit made while the text was being read
+    this.textStale = false
+    this.textAt = Date.now()
     if (same) return // formatting changed, the words did not
     this.textSent = text
     const bytes = new TextEncoder().encode(text)
@@ -320,6 +384,7 @@ export class DocSocket {
     removeEventListener('online', this.onOnline)
     removeEventListener('offline', this.onOffline)
     removeEventListener('pagehide', this.onHide)
+    document.removeEventListener('visibilitychange', this.onHidden)
     this.unhold()
     this.ws?.close()
   }

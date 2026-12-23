@@ -146,6 +146,8 @@ func (s *Server) blobForEngine(u *User, src string) any {
 // runs the engine again. Other documents merge whatever came in between.
 // text is the document's plain text afterwards, for the search index; a
 // change beside the text (a comment) passes nil and leaves the index be.
+// The index has the text when this returns, so a caller that writes and then
+// searches finds what it wrote.
 func (s *Server) writeUpdate(u *User, id, update string, text *string, at int64) bool {
 	rm := s.hub.room(id)
 	defer s.hub.release(rm)
@@ -162,6 +164,7 @@ func (s *Server) writeUpdate(u *User, id, update string, text *string, at int64)
 	}
 	if text != nil {
 		s.indexText(rm, []byte(*text))
+		s.indexed(id)
 	}
 	return true
 }
