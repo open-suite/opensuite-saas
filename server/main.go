@@ -204,6 +204,19 @@ func main() {
 		return
 	}
 
+	// "opensuite drop-mailbox <address>" deletes a mailbox in the mail engine
+	// that no member or group holds, mail included. A new person's mailbox is
+	// not made while one with mail in it is in the way (mailCreateAccount).
+	if len(os.Args) == 3 && os.Args[1] == "drop-mailbox" {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := s.dropMailbox(ctx, os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("the mailbox at %s is deleted", os.Args[2])
+		return
+	}
+
 	// "opensuite mail-import --to <address> --host <imap host> ..." copies a
 	// mailbox from another provider, in the foreground (mailimport.go).
 	if len(os.Args) >= 2 && os.Args[1] == "mail-import" {
@@ -227,6 +240,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	s.baseCtx = ctx
+	s.repairStranded()
+	go s.removalLoop(ctx)
 	go s.mailImportResume(ctx)
 	go s.tls.run(ctx)
 	go s.janitor(ctx)

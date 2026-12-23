@@ -199,7 +199,7 @@ func (s *Server) handleTokenRevoke(w http.ResponseWriter, r *http.Request, u *Us
 // their own tokens; nobody else, administrators included, ever holds one.
 func (s *Server) agentOf(w http.ResponseWriter, r *http.Request, u *User) *User {
 	t := s.userByID(r.PathValue("id"))
-	if t == nil || t.OrgID != u.OrgID {
+	if t == nil || t.OrgID != u.OrgID || t.Status == "removing" {
 		fail(w, 404, "No such person.")
 		return nil
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"net"
 	"net/http"
 	"regexp"
@@ -89,11 +90,15 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request, u *
 	var plan string
 	s.r.QueryRow(`SELECT plan FROM orgs WHERE id = ?`, u.OrgID).Scan(&plan)
 	ok(w, map[string]any{
-		"people":  s.people(u.OrgID),
-		"domains": s.orgDomains(u.OrgID),
-		"usage":   map[string]any{"storage": s.orgUsage(u.OrgID), "files": s.orgFileBytes(u.OrgID)},
-		"limits":  s.limitsFor(u.OrgID, plan),
-		"plan":    plan,
+		"people": s.people(u.OrgID),
+		// Removals an engine has not confirmed yet (removal.go).
+		"removing": s.removals(u.OrgID),
+		// Members the mail engine has not made a mailbox for (enginesOwed).
+		"noMailbox": append([]string{}, s.userIDs(s.cfg.MailURL != "", `SELECT id FROM users WHERE org_id = ? AND status != 'removing' AND mail_ready = 0`, u.OrgID)...),
+		"domains":   s.orgDomains(u.OrgID),
+		"usage":     map[string]any{"storage": s.orgUsage(u.OrgID), "files": s.orgFileBytes(u.OrgID)},
+		"limits":    s.limitsFor(u.OrgID, plan),
+		"plan":      plan,
 	})
 }
 
@@ -144,12 +149,19 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request, u *Use
 	var plan string
 	var count int
 	s.r.QueryRow(`SELECT plan FROM orgs WHERE id = ?`, u.OrgID).Scan(&plan)
-	s.r.QueryRow(`SELECT count(*) FROM users WHERE org_id = ?`, u.OrgID).Scan(&count)
+	s.r.QueryRow(`SELECT count(*) FROM users WHERE org_id = ? AND status != 'removing'`, u.OrgID).Scan(&count)
 	if lim := planFor(plan); count >= lim.MaxUsers {
 		fail(w, 402, "Your plan includes "+itoa(lim.MaxUsers)+" people. Upgrade to add more.")
 		return
 	}
 	email := in.Username + "@" + in.Domain
+	// Someone being removed keeps their address until their mailbox is
+	// confirmed deleted, so it can never pass to the next person.
+	var leaving int
+	if s.r.QueryRow(`SELECT count(*) FROM users WHERE email = ? AND status = 'removing'`, email).Scan(&leaving); leaving > 0 {
+		fail(w, 409, "That address belonged to someone whose removal is still completing. It is free once their mailbox is deleted.")
+		return
+	}
 	if s.addressTaken(email) {
 		fail(w, 409, "That address is taken.")
 		return
@@ -205,7 +217,7 @@ func (s *Server) ownerCount(orgID string) int {
 
 func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request, u *User) {
 	t := s.userByID(r.PathValue("id"))
-	if t == nil || t.OrgID != u.OrgID {
+	if t == nil || t.OrgID != u.OrgID || t.Status == "removing" {
 		fail(w, 404, "No such person.")
 		return
 	}
@@ -300,19 +312,24 @@ func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request, u *Use
 		demoRefused(w, t.Name+" is the demo's shared sign-in, so it can't be removed.")
 		return
 	}
-	if t.Role == "owner" && (u.Role != "owner" || s.ownerCount(u.OrgID) <= 1) {
+	// Removing someone whose removal is still completing tries it again now.
+	if t.Status != "removing" && t.Role == "owner" && (u.Role != "owner" || s.ownerCount(u.OrgID) <= 1) {
 		fail(w, 403, "This owner can't be removed.")
 		return
 	}
-	// Their documents stay with the organisation, owned by whoever removed them.
-	s.w.Exec(`UPDATE docs SET owner_id = ? WHERE owner_id = ?`, u.ID, t.ID)
-	s.w.Exec(`UPDATE meetings SET owner_id = ? WHERE owner_id = ?`, u.ID, t.ID)
-	s.w.Exec(`DELETE FROM users WHERE id = ?`, t.ID)
-	s.dropPhoto(t.ID)
-	go s.chatDeactivate(t)
-	go s.mailDeleteAccount(t)
-	go s.refreshPolicies(u.OrgID)
-	ok(w, map[string]bool{"ok": true})
+	// What they owned stays with the organisation, owned by whoever removed
+	// them (removal.go).
+	pending, err := s.removeUser(t, u.ID)
+	if err != nil {
+		log.Printf("removal: %s: %v", t.Email, err)
+		fail(w, 500, "The removal could not be recorded, so nothing was changed. Try again.")
+		return
+	}
+	out := map[string]any{"ok": true}
+	if pending != nil {
+		out["removing"] = pending
+	}
+	ok(w, out)
 }
 
 // --- custom domains ---

@@ -349,11 +349,71 @@ func (s *Server) mailSyncCert(ctx context.Context) {
 	s.jmapAdmin(ctx, s.cfg.MailURL, jmapCall{"x:Action/set", map[string]any{"create": map[string]any{"a": map[string]string{"@type": "ReloadTlsCertificates"}}}})
 }
 
-// mailEnsureAccount creates the person's mailbox, or re-keys it if it exists.
+// mailAccountMu lets one mailbox be made at a time. A sign-in, the boot
+// request and the retry loop can all find the same person without one, and
+// two of them at once would each see the other's account as one in the way.
+var mailAccountMu sync.Mutex
+
+// mailEnsureAccount creates the person's mailbox: in the engine first, then
+// in our row, and if the row cannot take it (the person was removed
+// meanwhile) the new mailbox is deleted again.
 func (s *Server) mailEnsureAccount(ctx context.Context, u *User) {
 	if s.cfg.MailURL == "" {
 		return
 	}
+	mailAccountMu.Lock()
+	defer mailAccountMu.Unlock()
+	cur := s.userByID(u.ID)
+	if cur == nil || cur.Status == "removing" {
+		return
+	}
+	if cur.MailReady { // made while this call waited
+		u.MailReady, u.MailID = true, cur.MailID
+		return
+	}
+	id, err := s.mailCreateAccount(ctx, cur)
+	if err != nil {
+		log.Printf("mail: creating %s: %v", u.Email, err)
+		return
+	}
+	res, err := s.w.Exec(`UPDATE users SET mail_ready = 1, mail_id = ? WHERE id = ? AND status != 'removing'`, id, u.ID)
+	if err == nil {
+		if n, _ := res.RowsAffected(); n == 0 {
+			err = errf("removed while their mailbox was being made")
+		}
+	}
+	if err != nil {
+		log.Printf("mail: keeping the mailbox of %s: %v", u.Email, err)
+		if id != cur.MailID {
+			if err := s.mailDestroyAccount(ctx, id); err != nil {
+				log.Printf("mail: deleting the mailbox %s made for %s: %v", id, u.Email, err)
+			}
+		}
+		return
+	}
+	u.MailReady, u.MailID = true, id
+	go s.relayEnsure(u.Email)
+}
+
+// mailCreateAccount makes the engine account for u's address and returns its
+// id. The engine answers a create for an address it already has with that
+// account's id. That account is never handed to u, whose row may be a day
+// old while the mailbox holds years of someone else's mail:
+//
+//   - u's row already carries the id: it is u's own, and is given u's
+//     credentials again.
+//   - another member or group carries it: refused.
+//   - nobody carries it and it holds no mail (a creation whose answer never
+//     arrived, or a failed step that could not be undone): deleted, and the
+//     account made anew.
+//   - nobody carries it and it holds mail: refused. Nothing is shown to
+//     anyone and nothing is deleted; u has no mailbox until an operator has
+//     looked and run `opensuite drop-mailbox <address>`. Removal keeps the
+//     address taken until the engine confirms the mailbox is gone, so this
+//     can only be a mailbox left by an earlier version, by a restore of one
+//     store without the other, or made by hand, and the mail in it may be
+//     wanted.
+func (s *Server) mailCreateAccount(ctx context.Context, u *User) (string, error) {
 	local, domain, _ := strings.Cut(u.Email, "@")
 	// An organisation's own subdomain is ours to add whenever it is missing
 	// (orgdomain.go); a custom domain is added only once verified.
@@ -361,32 +421,153 @@ func (s *Server) mailEnsureAccount(ctx context.Context, u *User) {
 	s.r.QueryRow(`SELECT count(*) FROM domains WHERE domain = ? AND kind = 'org'`, domain).Scan(&own)
 	domID, err := s.mailDomainID(ctx, s.cfg.MailURL, domain, own > 0)
 	if err != nil {
-		log.Printf("mail: %s: %v", u.Email, err)
-		return
+		return "", err
 	}
-	res, err := s.jmapAdmin(ctx, s.cfg.MailURL, jmapCall{"x:Account/set", map[string]any{"create": map[string]any{"u": map[string]any{
-		"@type": "User", "name": local, "domainId": domID, "description": u.Name,
-		"credentials": map[string]any{"0": map[string]string{"@type": "Password", "secret": u.MailSecret}}}}}})
-	if err != nil {
-		log.Printf("mail: creating %s: %v", u.Email, err)
-		return
-	}
-	var sr setResult
-	json.Unmarshal(res[0].Args, &sr)
-	id := sr.Created["u"].ID
-	if id == "" {
-		if nc := sr.NotCreated["u"]; nc.Type == "primaryKeyViolation" && nc.ObjectID.ID != "" {
-			id = nc.ObjectID.ID
-			s.jmapAdmin(ctx, s.cfg.MailURL, jmapCall{"x:Account/set", map[string]any{"update": map[string]any{id: map[string]any{
-				"credentials/0/secret": u.MailSecret, "description": u.Name}}}})
-		} else {
-			log.Printf("mail: creating %s: %s", u.Email, res[0].Args)
-			return
+	create := func() (id, taken string, err error) {
+		res, err := s.jmapAdmin(ctx, s.cfg.MailURL, jmapCall{"x:Account/set", map[string]any{"create": map[string]any{"u": map[string]any{
+			"@type": "User", "name": local, "domainId": domID, "description": u.Name,
+			"credentials": map[string]any{"0": map[string]string{"@type": "Password", "secret": u.MailSecret}}}}}})
+		if err != nil {
+			return "", "", err
 		}
+		var sr setResult
+		json.Unmarshal(res[0].Args, &sr)
+		if id = sr.Created["u"].ID; id != "" {
+			return id, "", nil
+		}
+		if nc := sr.NotCreated["u"]; nc.Type == "primaryKeyViolation" && nc.ObjectID.ID != "" {
+			return "", nc.ObjectID.ID, nil
+		}
+		return "", "", errf("mail engine refused: %s", res[0].Args)
 	}
-	u.MailReady, u.MailID = true, id
-	s.w.Exec(`UPDATE users SET mail_ready = 1, mail_id = ? WHERE id = ?`, id, u.ID)
-	go s.relayEnsure(u.Email)
+	id, taken, err := create()
+	if err != nil || id != "" {
+		return id, err
+	}
+	if taken == u.MailID {
+		res, err := s.jmapAdmin(ctx, s.cfg.MailURL, jmapCall{"x:Account/set", map[string]any{"update": map[string]any{taken: map[string]any{
+			"credentials/0/secret": u.MailSecret, "description": u.Name}}}})
+		if err != nil {
+			return "", err
+		}
+		var sr setResult
+		json.Unmarshal(res[0].Args, &sr)
+		if _, done := sr.Updated[taken]; !done {
+			return "", errf("mail engine refused the credentials: %s", res[0].Args)
+		}
+		return taken, nil
+	}
+	var held int
+	s.r.QueryRow(`SELECT (SELECT count(*) FROM users WHERE mail_id = ?1) + (SELECT count(*) FROM mail_groups WHERE mail_id = ?1)`, taken).Scan(&held)
+	if held > 0 {
+		return "", errf("the mail engine has the address as the mailbox %s, which belongs to another member or group", taken)
+	}
+	mail, err := s.mailboxSize(ctx, taken)
+	if err != nil {
+		return "", err
+	}
+	if mail > 0 {
+		return "", errf("a mailbox nobody here holds (%s, %d messages) is at this address; it was not given to them. "+
+			"To delete it and its mail: opensuite drop-mailbox %s", taken, mail, u.Email)
+	}
+	if err := s.mailDestroyAccount(ctx, taken); err != nil {
+		return "", errf("an empty mailbox nobody holds (%s) is at this address and could not be deleted: %v", taken, err)
+	}
+	log.Printf("mail: deleted the empty mailbox %s nobody held at %s", taken, u.Email)
+	if id, taken, err = create(); err == nil && id == "" {
+		err = errf("the address is still taken, by %s", taken)
+	}
+	return id, err
+}
+
+// mailboxSize counts the messages in an engine account.
+func (s *Server) mailboxSize(ctx context.Context, account string) (int, error) {
+	res, err := s.groupEngine(ctx, jmapCall{"Mailbox/get", map[string]any{"accountId": account, "properties": []string{"totalEmails"}}})
+	if err != nil {
+		return 0, err
+	}
+	var boxes struct {
+		List []struct {
+			Total int `json:"totalEmails"`
+		} `json:"list"`
+	}
+	if err := json.Unmarshal(res[0].Args, &boxes); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, b := range boxes.List {
+		n += b.Total
+	}
+	return n, nil
+}
+
+// mailDestroyAccount deletes an engine account and its mail. It reports
+// success only when the engine says the account is gone: deleted now, or not
+// found (deleted by an earlier try whose answer was lost). The engine leaves
+// an id it cannot read out of both lists, which is a failure too.
+func (s *Server) mailDestroyAccount(ctx context.Context, id string) error {
+	res, err := s.jmapAdmin(ctx, s.cfg.MailURL, jmapCall{"x:Account/set", map[string]any{"destroy": []string{id}}})
+	if err != nil {
+		return err
+	}
+	var sr struct {
+		Destroyed    []string `json:"destroyed"`
+		NotDestroyed map[string]struct {
+			Type string `json:"type"`
+		} `json:"notDestroyed"`
+	}
+	json.Unmarshal(res[0].Args, &sr)
+	if slices.Contains(sr.Destroyed, id) || sr.NotDestroyed[id].Type == "notFound" {
+		return nil
+	}
+	return errf("mail engine did not delete the account %s: %s", id, res[0].Args)
+}
+
+// dropMailbox deletes the engine account at an address that no member or
+// group holds (`opensuite drop-mailbox <address>`): the way out when
+// mailCreateAccount finds one with mail in it.
+func (s *Server) dropMailbox(ctx context.Context, address string) error {
+	address = strings.ToLower(strings.TrimSpace(address))
+	local, domain, found := strings.Cut(address, "@")
+	if !found || s.cfg.MailURL == "" {
+		return errf("give an address, with the mail engine configured")
+	}
+	var ready int
+	s.r.QueryRow(`SELECT (SELECT count(*) FROM users WHERE email = ?1 AND mail_id != '') + (SELECT count(*) FROM mail_groups WHERE email = ?1)`, address).Scan(&ready)
+	if ready > 0 {
+		return errf("%s is the mailbox of a member or group here; remove them in Admin instead", address)
+	}
+	domID, err := s.mailDomainID(ctx, s.cfg.MailURL, domain, false)
+	if err != nil {
+		return err
+	}
+	res, err := s.jmapAdmin(ctx, s.cfg.MailURL, jmapCall{"x:Account/query", map[string]any{"filter": map[string]string{"name": local, "domainId": domID}}})
+	if err != nil {
+		return err
+	}
+	var q queryResult
+	json.Unmarshal(res[0].Args, &q)
+	var got struct {
+		List []struct{ ID, Name string } `json:"list"`
+	}
+	if len(q.IDs) > 0 {
+		if res, err = s.jmapAdmin(ctx, s.cfg.MailURL, jmapCall{"x:Account/get", map[string]any{"ids": q.IDs, "properties": []string{"name"}}}); err != nil {
+			return err
+		}
+		json.Unmarshal(res[0].Args, &got)
+	}
+	for _, a := range got.List {
+		if a.Name != local {
+			continue
+		}
+		var held int
+		s.r.QueryRow(`SELECT (SELECT count(*) FROM users WHERE mail_id = ?1) + (SELECT count(*) FROM mail_groups WHERE mail_id = ?1)`, a.ID).Scan(&held)
+		if held > 0 {
+			return errf("the mailbox at %s (%s) belongs to a member or group here", address, a.ID)
+		}
+		return s.mailDestroyAccount(ctx, a.ID)
+	}
+	return errf("the mail engine has no mailbox at %s", address)
 }
 
 // moveAddress changes a person's address. The mailbox moves with them (the
@@ -395,7 +576,7 @@ func (s *Server) mailEnsureAccount(ctx context.Context, u *User) {
 func (s *Server) moveAddress(ctx context.Context, from, to string) error {
 	from, to = strings.ToLower(strings.TrimSpace(from)), strings.ToLower(strings.TrimSpace(to))
 	var id string
-	if s.r.QueryRow(`SELECT id FROM users WHERE email = ?`, from).Scan(&id) != nil {
+	if s.r.QueryRow(`SELECT id FROM users WHERE email = ? AND status != 'removing'`, from).Scan(&id) != nil {
 		return errf("no one has the address %s", from)
 	}
 	u := s.userByID(id)
@@ -409,23 +590,22 @@ func (s *Server) moveAddress(ctx context.Context, from, to string) error {
 	if !slices.Contains(s.mailDomainsFor(u.OrgID), domain) {
 		return errf("%s is not a mail domain of this organisation", domain)
 	}
-	if s.cfg.MailURL != "" && u.MailID != "" {
-		domID, err := s.mailDomainID(ctx, s.cfg.MailURL, domain, true)
-		if err != nil {
+	inEngine := s.cfg.MailURL != "" && u.MailID != ""
+	if inEngine {
+		if err := s.mailRename(ctx, u.MailID, local, domain); err != nil {
 			return err
-		}
-		res, err := s.jmapAdmin(ctx, s.cfg.MailURL, jmapCall{"x:Account/set", map[string]any{"update": map[string]any{
-			u.MailID: map[string]any{"name": local, "domainId": domID}}}})
-		if err != nil {
-			return err
-		}
-		var sr setResult
-		json.Unmarshal(res[0].Args, &sr)
-		if _, moved := sr.Updated[u.MailID]; !moved {
-			return errf("mail engine refused the move: %s", res[0].Args)
 		}
 	}
 	if _, err := s.w.Exec(`UPDATE users SET email = ? WHERE id = ?`, to, id); err != nil {
+		// The engine went first and our row refused: the mailbox goes back, or
+		// the person would sign in to the engine under an address it no
+		// longer knows.
+		if inEngine {
+			oldLocal, oldDomain, _ := strings.Cut(from, "@")
+			if back := s.mailRename(ctx, u.MailID, oldLocal, oldDomain); back != nil {
+				return errf("%v; and the mailbox, now %s, could not be renamed back: %v", err, to, back)
+			}
+		}
 		return err
 	}
 	s.refreshPolicies(u.OrgID) // restricted groups now hear from the new address
@@ -433,15 +613,23 @@ func (s *Server) moveAddress(ctx context.Context, from, to string) error {
 	return nil
 }
 
-func (s *Server) mailDeleteAccount(u *User) {
-	if s.cfg.MailURL == "" || u.MailID == "" {
-		return
+// mailRename gives an engine account another address.
+func (s *Server) mailRename(ctx context.Context, account, local, domain string) error {
+	domID, err := s.mailDomainID(ctx, s.cfg.MailURL, domain, true)
+	if err != nil {
+		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	if _, err := s.jmapAdmin(ctx, s.cfg.MailURL, jmapCall{"x:Account/set", map[string]any{"destroy": []string{u.MailID}}}); err != nil {
-		log.Printf("mail: deleting %s: %v", u.Email, err)
+	res, err := s.jmapAdmin(ctx, s.cfg.MailURL, jmapCall{"x:Account/set", map[string]any{"update": map[string]any{
+		account: map[string]any{"name": local, "domainId": domID}}}})
+	if err != nil {
+		return err
 	}
+	var sr setResult
+	json.Unmarshal(res[0].Args, &sr)
+	if _, moved := sr.Updated[account]; !moved {
+		return errf("mail engine refused the move: %s", res[0].Args)
+	}
+	return nil
 }
 
 // mailEnsureDomain adds a customer domain and returns its DKIM records as
