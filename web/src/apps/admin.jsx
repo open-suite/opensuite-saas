@@ -4,7 +4,7 @@ import { MailReaders } from './mail-readers.jsx'
 import { boot, user, org, people, patchBoot, toast, clearErrors } from '../lib/store.js'
 import { parts, navigate } from '../lib/router.js'
 import { get, post, patch, del, refreshBoot } from '../lib/api.js'
-import { cx, when, bytes, copyText } from '../lib/util.js'
+import { cx, when, whenFull, bytes, copyText } from '../lib/util.js'
 import { Avatar, Button, Empty, Field, IconButton, Menu, Modal } from '../ui.jsx'
 import { Connect } from './account.jsx'
 import { GroupsAdmin } from './groups-admin.jsx'
@@ -347,6 +347,29 @@ function Organisation() {
   )
 }
 
+// Backups shows the operator what the nightly backup last did
+// (server/backup.go writes it): when the newest set was made, whether a copy
+// left the server, and the step a failed run stopped at.
+function Backups() {
+  const [st, setSt] = useState(null)
+  useEffect(() => { get('/api/operator/backup').then(setSt).catch(() => {}) }, [])
+  if (!st) return null
+  const late = (t) => !t || Date.now() / 1000 - t > 36 * 3600
+  const good = st.ok && !late(st.local) && st.away && !late(st.remote)
+  return (
+    <div class="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 16, maxWidth: 620 }}>
+      <div class="row"><h2 class="grow">Backups</h2><span class={cx('badge', good ? 'badge-ok' : 'badge-warn')}>{good ? 'Up to date' : 'Needs attention'}</span></div>
+      <div class="row"><span class="grow">Last backup</span><b>{st.local ? `${whenFull(st.local * 1000)} · ${bytes(st.bytes)}` : 'None yet'}</b></div>
+      <div class="row"><span class="grow">Kept on this server</span><b>{st.sets || 0}</b></div>
+      <div class="row"><span class="grow">Last copy off the server</span><b>{!st.away ? 'Not set up' : st.remote ? whenFull(st.remote * 1000) : 'None yet'}</b></div>
+      {st.at > 0 && !st.ok && <div class="muted">The last run, {whenFull(st.at * 1000)}, failed at: {st.error}. The details are in the server's journal (<code>journalctl -u opensuite-backup</code>).</div>}
+      {st.at > 0 && st.ok && late(st.local) && <div class="muted">No backup has run for more than a day. Check the timer on the server (<code>systemctl status opensuite-backup.timer</code>).</div>}
+      {!st.at && <div class="muted">No backup has run on this server yet. It runs every night.</div>}
+      {!st.away && <div class="muted">Backups are kept on the same disk as the data they protect. Set an off-server destination in <code>/etc/opensuite/backup.env</code> on the server.</div>}
+    </div>
+  )
+}
+
 function Operator() {
   const [orgs, setOrgs] = useState(null)
   const [resetting, setResetting] = useState(null) // the demo organisation, while asking
@@ -414,7 +437,7 @@ export default function Admin() {
         {tab === 'domains' && <Domains />}
         {tab === 'import' && <MailImport admin />}
         {tab === 'organisation' && <Organisation />}
-        {tab === 'operator' && user.value.operator && <Operator />}
+        {tab === 'operator' && user.value.operator && <><Backups /><Operator /></>}
       </div>
     </div>
   )

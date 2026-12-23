@@ -96,7 +96,7 @@ export async function warmSheet(id) {
       await new Promise((go) => idle(go))
       if (onScreen.has(id)) return
       const m = loadModel(state)
-      copy = { seq: state.seq, bytes: m.toBytes() }
+      copy = { seq: state.seq, epoch: state.epoch, bytes: m.toBytes() }
       m.free()
       kvSet('sheet:' + id, copy)
     }
@@ -293,7 +293,7 @@ export class Sheet {
         this.model = Model.fromBytes(cached.bytes, 'en')
         this.base = cached.bytes
         since = cached.seq
-        this.confirmed = { seq: since, bytes: cached.bytes }
+        this.confirmed = { seq: since, epoch: cached.epoch, bytes: cached.bytes }
       } catch {}
     }
     if (this.frozen) {
@@ -350,7 +350,10 @@ export class Sheet {
         this.onChange()
       },
       base: (seq, bytes) => {
-        if (!bytes.length && !seq) return // a brand-new sheet: keep what is on screen
+        // A brand-new sheet: keep what is on screen. Not when the screen was
+        // built from a copy: an empty base then means "start from nothing"
+        // (the copy is from another timeline, or older than epochs).
+        if (!bytes.length && !seq && !this.base && !this.log.length) return
         // A base also arrives mid-session when a past version is restored.
         this.base = bytes.length ? bytes.slice() : null
         this.log = []
@@ -409,7 +412,15 @@ export class Sheet {
         this.offline = off
         this.onChange()
       },
+      // The server was restored from a backup since this copy was made
+      // (lib/sync.js): our unconfirmed edits belong to the lost timeline, and
+      // the base that follows replaces the workbook.
+      reset: () => {
+        this.mine = []
+        this.keepPending()
+      },
     }, since, whenCreated(this.id), pending)
+    this.sock.epoch = this.confirmed.epoch // the timeline `since` was counted on
     // Search: the socket sends these words to the server's index (lib/sync.js).
     this.sock.text = () => sheetText(this.model)
     // Closing the tab is closing the sheet: what was being typed is applied
@@ -528,7 +539,7 @@ export class Sheet {
   cacheNow() {
     if (!this.model || !this.sock) return
     if (this.mine.length) return this.keepPending()
-    const copy = { seq: this.sock.seq, bytes: this.model.toBytes() }
+    const copy = { seq: this.sock.seq, epoch: this.sock.epoch, bytes: this.model.toBytes() }
     this.confirmed = copy
     keepWarm(this.id, copy)
     kvSet('sheet:' + this.id, copy)

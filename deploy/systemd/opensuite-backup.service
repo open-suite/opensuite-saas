@@ -1,0 +1,19 @@
+[Unit]
+Description=Open Suite backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Root: it reads every store and the secrets, and stops and starts the mail
+# and chat engines while their stores are copied. Its settings are in
+# /etc/opensuite/backup.env, which the command reads itself so that a run by
+# hand behaves the same.
+User=root
+ExecStart=/opt/opensuite/bin/opensuite backup
+# The first run copies every store in full, and so does the first copy off
+# the server.
+TimeoutStartSec=12h
+CacheDirectory=opensuite-backup
+Environment=RESTIC_CACHE_DIR=/var/cache/opensuite-backup
+SyslogIdentifier=opensuite-backup
