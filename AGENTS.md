@@ -184,6 +184,8 @@ While a connection catches up, arriving diffs are queued and the workbook
 is brought up to date once at `synced`; replays recalculate once
 (`replay` in `sheet-data.js`). Undo survives everything except a rebuild
 (why a collision must rebuild: `web/scripts/probe-engine.mjs`).
+`server/sheetsync_test.go` covers the server rules and
+`tests/e2e-sheet-sync.cjs` the sheet with two devices.
 
 Sync message 10 is plain text from a client with edit rights, for the search
 index. The hello message is `peer, may write, index fresh, role` (role is
