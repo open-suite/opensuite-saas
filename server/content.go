@@ -130,7 +130,7 @@ func (s *Server) blobForEngine(u *User, src string) any {
 	if err != nil {
 		return nil
 	}
-	out := map[string]any{"data": base64.StdEncoding.EncodeToString(data), "mime": mime}
+	out := map[string]any{"data": base64.StdEncoding.EncodeToString(data), "mime": normType(mime)}
 	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
 		out["w"], out["h"] = cfg.Width, cfg.Height
 	}

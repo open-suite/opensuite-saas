@@ -53,7 +53,11 @@ func (s *Server) handleConvert(w http.ResponseWriter, r *http.Request, u *User) 
 		fail(w, 422, err.Error())
 		return
 	}
+	// The app reads the answer as data. Converted HTML carries whatever the
+	// file held, so a browser shown it as a page gets one that runs nothing.
 	w.Header().Set("Content-Type", c.mime)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(out)
 }

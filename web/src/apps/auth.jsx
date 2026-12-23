@@ -3,6 +3,7 @@ import { boot, setBoot, user } from '../lib/store.js'
 import { get, post } from '../lib/api.js'
 import { navigate } from '../lib/router.js'
 import { signOut } from '../lib/session.js'
+import { endingSessions } from '../lib/matrix.js'
 import { Button, Field, Logo } from '../ui.jsx'
 
 function Card({ title, children, foot }) {
@@ -173,7 +174,7 @@ export function SetPassword() {
     e.preventDefault()
     setBusy(true)
     try {
-      await post('/api/account/password', { password })
+      await endingSessions(() => post('/api/account/password', { password }))
       setBoot({ ...boot.value, user: { ...user.value, mustChange: false } })
     } catch (err) {
       setError(err.message)

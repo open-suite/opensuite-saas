@@ -142,13 +142,14 @@ func (s *Server) chatNotify(userID string, n mxNotification) {
 	if text == "" {
 		return
 	}
-	sender := s.chatName(u.OrgID, n.Sender, n.SenderDisplayName)
+	sender, colleague := s.chatName(u.OrgID, n.Sender, n.SenderDisplayName)
 	room := strings.TrimSpace(n.RoomName)
 	direct := room == "" || room == sender || room == n.SenderDisplayName
 	tag := "chat:" + n.RoomID
 	link := "/chat/" + url.PathEscape(n.RoomID)
 
-	if code := s.callCode(text); code != "" {
+	// Only a colleague's call rings; from anyone else it is a message.
+	if code := s.callCode(text); code != "" && colleague {
 		where := room
 		if direct {
 			where = "Call"
@@ -175,11 +176,18 @@ func (s *Server) chatNotify(userID string, n mxNotification) {
 // an invitation, and until the person is in the room the engine sends nothing
 // about it. What was said before the join (usually the first message, sent
 // with the invitation) is told here; everything after it comes from the
-// engine as usual.
+// engine as usual. An invitation from anyone but a colleague is turned down
+// and nothing is told.
 func (s *Server) chatAccept(u *User, inv mxNotification) {
 	ctx, cancel := context.WithTimeout(s.lifetime(), 15*time.Second)
 	defer cancel()
 	room := url.PathEscape(inv.RoomID)
+	if !s.isColleague(u.OrgID, inv.Sender) {
+		if _, err := s.matrix(ctx, "POST", "/_matrix/client/v3/rooms/"+room+"/leave", u.MxToken, map[string]any{}, nil); err != nil {
+			log.Printf("push: turning down an invitation for %s: %v", u.Email, err)
+		}
+		return
+	}
 	if _, err := s.matrix(ctx, "POST", "/_matrix/client/v3/join/"+room, u.MxToken, map[string]any{}, nil); err != nil {
 		log.Printf("push: accepting an invitation for %s: %v", u.Email, err)
 		return
@@ -217,19 +225,14 @@ func (s *Server) chatAccept(u *User, inv mxNotification) {
 	}
 }
 
-// chatName is how a colleague is called in the app: their name in the
-// organisation, else what the chat engine says.
-func (s *Server) chatName(orgID, mxid, display string) string {
-	local := strings.TrimPrefix(strings.SplitN(mxid, ":", 2)[0], "@")
-	var name string
-	s.r.QueryRow(`SELECT name FROM users WHERE org_id = ? AND mx_local = ?`, orgID, local).Scan(&name)
-	switch {
-	case name != "":
-		return name
-	case display != "":
-		return display
+// chatName is how the sender of a message is called, and whether they are a
+// colleague: a colleague by their name in the organisation, anyone else by
+// what the chat engine says, marked as external.
+func (s *Server) chatName(orgID, mxid, display string) (string, bool) {
+	if name, found := s.colleagueName(orgID, mxid); found {
+		return name, true
 	}
-	return local
+	return externalName(mxid, display), false
 }
 
 // callCode reads the meeting out of a Meet button's message, or "". The link
