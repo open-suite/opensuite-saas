@@ -144,6 +144,93 @@ func TestFileIdentity(t *testing.T) {
 	}
 }
 
+// jsTypes is the WHATWG list of JavaScript MIME types, written out again
+// here so a type dropped from scriptTypes fails a test.
+var jsTypes = []string{
+	"application/ecmascript", "application/javascript", "application/x-ecmascript", "application/x-javascript",
+	"text/ecmascript", "text/javascript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2",
+	"text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript",
+	"text/x-ecmascript", "text/x-javascript",
+}
+
+func TestNormType(t *testing.T) {
+	for declared, want := range map[string]string{
+		"image/png":                       "image/png",
+		"IMAGE/PNG":                       "image/png",
+		" Image/SVG+xml ":                 "image/svg+xml",
+		"text/x-javascript; charset=x":    "text/x-javascript",
+		"Text/JavaScript;;":               "text/javascript",
+		"text/javascript ; =broken":       "text/javascript",
+		"image/jpg":                       "image/jpeg",
+		"":                                "",
+		"attachment":                      "",
+		"/":                               "",
+		"image/":                          "",
+		"image/png/svg":                   "",
+		"a/b, text/javascript":            "",
+		"text/javascript, a/b":            "",
+		"text/java script":                "",
+		"text/javascript\"":               "",
+		"text/html\ntext/javascript":      "",
+		"image/png\x00":                   "",
+		"application/x-something":         "application/x-something",
+		"application/vnd.ms-excel; a=b":   "application/vnd.ms-excel",
+		"text/calendar; method=\"REQUEST": "text/calendar",
+	} {
+		if got := normType(declared); got != want {
+			t.Errorf("normType(%q) = %q, want %q", declared, got, want)
+		}
+	}
+}
+
+// A download says what it is unless a browser could run it as a script, a
+// stylesheet, a page or an SVG document of ours.
+func TestDownloadType(t *testing.T) {
+	const opaque = "application/octet-stream"
+	if len(scriptTypes) != len(jsTypes) {
+		t.Errorf("scriptTypes has %d types, the JavaScript MIME type list has %d", len(scriptTypes), len(jsTypes))
+	}
+	for _, js := range jsTypes {
+		for _, declared := range []string{js, strings.ToUpper(js), " " + strings.ToUpper(js[:1]) + js[1:] + " ; charset=utf-8", js + ";", js + ";;"} {
+			if got := downloadType(declared); got != opaque {
+				t.Errorf("downloadType(%q) = %q", declared, got)
+			}
+		}
+	}
+	for declared, want := range map[string]string{
+		// What a browser would take as a page, a stylesheet or code.
+		"text/html": opaque, "TEXT/HTML; charset=utf-8": opaque, "application/xhtml+xml": opaque,
+		"text/css": opaque, "Text/CSS": opaque, "text/xml": opaque, "application/xml": opaque, "text/xsl": opaque,
+		"image/svg+xml": opaque, "image/SVG+xml": opaque, "application/rss+xml": opaque, "application/xslt+xml": opaque,
+		"application/vnd.wap.xhtml+xml": opaque, "multipart/x-mixed-replace": opaque, "multipart/related": opaque,
+		"application/wasm": opaque,
+		// Text types nobody listed: opaque, whatever a browser makes of them.
+		"text/vbscript": opaque, "text/x-component": opaque, "text/vtt": opaque, "text/cache-manifest": opaque,
+		"text/x-python": opaque, "text/javascript2.0": opaque,
+		// Not a type at all.
+		"": opaque, "a/b, text/javascript": opaque, "text/javascript, text/plain": opaque, "nonsense": opaque,
+		// What people send each other keeps its type.
+		"text/plain": "text/plain", "Text/Plain; charset=utf-8": "text/plain", "text/csv": "text/csv",
+		"text/calendar": "text/calendar", "text/vcard": "text/vcard", "text/markdown": "text/markdown",
+		"application/pdf": "application/pdf", "image/png": "image/png", "IMAGE/JPG": "image/jpeg",
+		"application/json": "application/json", "application/zip": "application/zip", "message/rfc822": "message/rfc822",
+		"video/mp4": "video/mp4", "application/x-msdownload": "application/x-msdownload",
+		"application/vnd.google-earth.kml+xml":                                    "application/vnd.google-earth.kml+xml",
+		"application/vnd.openxmlformats-officedocument.wordprocessingml.document": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	} {
+		if got := downloadType(declared); got != want {
+			t.Errorf("downloadType(%q) = %q, want %q", declared, got, want)
+		}
+	}
+	// Whatever is asked, the answer is a bare type/subtype or the opaque one.
+	for _, declared := range []string{"x/y; a=\"b, text/javascript\"", "x/y\r\nContent-Type: text/html", "x/y,z/w", "x /y", "x/y z"} {
+		got := downloadType(declared)
+		if major, minor, found := strings.Cut(got, "/"); !found || !isToken(major) || !isToken(minor) {
+			t.Errorf("downloadType(%q) = %q, not a bare type", declared, got)
+		}
+	}
+}
+
 func TestPeekerKeepsEveryByte(t *testing.T) {
 	big := append(oleWith("WordDocument", 400), bytes.Repeat([]byte("x"), 100000)...)
 	p := newPeeker(bytes.NewReader(big))
@@ -272,6 +359,50 @@ func TestMailAttachmentsGetExtensions(t *testing.T) {
 			}
 		}
 		engine.Close()
+	}
+}
+
+// A mail attachment is data, whatever type the address asking for it names:
+// only a raster picture is shown in place, and nothing goes out under a type
+// a page of ours could load as a script, a stylesheet, a page or an SVG.
+func TestMailAttachmentsAreServedInert(t *testing.T) {
+	engine := fakeEngine(t, "text/x-javascript", []byte("top.document.title = 'ran'"))
+	defer engine.Close()
+	s, ts := newTestServer(t, nil)
+	a := newClient(t, ts)
+	a.signup("Alpha", "alice")
+	s.cfg.MailURL = engine.URL
+	s.w.Exec(`UPDATE users SET mail_ready = 1, mail_id = 'mine'`)
+	ask := func(name, typ, more string) http.Header {
+		t.Helper()
+		res := a.get("/api/mail/blob/b-report/" + url.PathEscape(name) + "?type=" + url.QueryEscape(typ) + more)
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatalf("%s as %q: status %d", name, typ, res.StatusCode)
+		}
+		if res.Header.Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(res.Header.Get("Content-Security-Policy"), "sandbox") {
+			t.Errorf("%s as %q: headers %v", name, typ, res.Header)
+		}
+		return res.Header
+	}
+	active := append([]string{"text/css", "text/html", "image/svg+xml", "image/SVG+xml", "application/xhtml+xml", "text/xml",
+		"Text/X-JavaScript; charset=utf-8", "TEXT/JAVASCRIPT;;"}, jsTypes...)
+	for _, typ := range active {
+		for _, more := range []string{"", "&dl=1"} {
+			h := ask("payload", typ, more)
+			if h.Get("Content-Type") != "application/octet-stream" || !strings.HasPrefix(h.Get("Content-Disposition"), "attachment") {
+				t.Errorf("%q%s: served as %q %q", typ, more, h.Get("Content-Type"), h.Get("Content-Disposition"))
+			}
+		}
+	}
+	// A list is no type: the bytes decide, and these are text.
+	if h := ask("payload", "a/b, text/javascript", "&dl=1"); h.Get("Content-Type") != "text/plain" || !strings.HasPrefix(h.Get("Content-Disposition"), "attachment") {
+		t.Errorf("a list of types: served as %q %q", h.Get("Content-Type"), h.Get("Content-Disposition"))
+	}
+	// A raster picture shows in place, under the exact type.
+	if h := ask("p.png", "IMAGE/PNG; x=y", ""); h.Get("Content-Type") != "image/png" || h.Get("Content-Disposition") != "" {
+		t.Errorf("picture: served as %q %q", h.Get("Content-Type"), h.Get("Content-Disposition"))
 	}
 }
 

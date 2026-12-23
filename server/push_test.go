@@ -198,9 +198,12 @@ func TestPushSubscribeAndChat(t *testing.T) {
 		t.Fatalf("devices: %+v", get.Devices)
 	}
 
+	// Ann and Bob as colleagues, with the chat names of accounts made before
+	// names came from ids.
 	var ann User
-	s.r.QueryRow(`SELECT id, mx_local FROM users WHERE email LIKE 'ann@%'`).Scan(&ann.ID, &ann.MxLocal)
+	s.r.QueryRow(`SELECT id, org_id, mx_local FROM users WHERE email LIKE 'ann@%'`).Scan(&ann.ID, &ann.OrgID, &ann.MxLocal)
 	s.w.Exec(`UPDATE users SET mx_local = 'ann' WHERE id = ?`, ann.ID)
+	s.w.Exec(`UPDATE users SET mx_local = 'bob', org_id = ? WHERE email LIKE 'bob@%'`, ann.OrgID)
 	gateway := func(key, sender, room, body string) (rejected []string) {
 		var out struct{ Rejected []string }
 		code := newClient(t, ts).do("POST", "/_matrix/push/v1/notify", map[string]any{"notification": map[string]any{
