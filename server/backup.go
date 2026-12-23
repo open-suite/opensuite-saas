@@ -57,6 +57,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -655,9 +656,20 @@ func (p *backupPlan) frozen(tmp string, tree func(part string) *treeCopy) (err e
 	var stopped []string
 	began := time.Now()
 	defer func() {
-		for _, unit := range stopped {
-			if e := p.units.Start(unit); e != nil {
-				log.Printf("backup: %s did not start again: %v", unit, e)
+		// Side by side: one engine's slow start must not keep the other down.
+		failed := make([]error, len(stopped))
+		var wg sync.WaitGroup
+		for i, unit := range stopped {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				failed[i] = p.units.Start(unit)
+			}()
+		}
+		wg.Wait()
+		for i, e := range failed {
+			if e != nil {
+				log.Printf("backup: %s did not start again: %v", stopped[i], e)
 				err = errors.Join(err, at("starting the engines again", e))
 			}
 		}
@@ -879,6 +891,7 @@ func (p *backupPlan) restore(set string) error {
 		}
 	}
 	stamp := p.now().UTC().Format(setStamp)
+	record := readBackupStatus(p.Data) // this server's, not the set's: it is put back below
 	for _, t := range targets {
 		if err := setAside(t.Path, t.Path+".before-restore-"+stamp); err != nil {
 			return fmt.Errorf("%s: %w (the services are stopped; nothing has been replaced after this point)", t.Name, err)
@@ -892,6 +905,9 @@ func (p *backupPlan) restore(set string) error {
 	// timeline that was lost must not be resumed against them (epoch.go).
 	if err := newTimeline(filepath.Join(p.Data, "opensuite.db")); err != nil {
 		return fmt.Errorf("the log epoch: %w (the services are stopped)", err)
+	}
+	if record.At != 0 {
+		p.writeStatus(record)
 	}
 	// The video engine's keys are among the settings that came back.
 	if err := p.units.Stop(videoUnit); err != nil {

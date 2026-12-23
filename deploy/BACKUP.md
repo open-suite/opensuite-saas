@@ -33,6 +33,9 @@ both projects document as safe for the versions installed (see "How sure this
 is"). A file that has not changed since the previous set is a hard link to it,
 so the engines are down only while their changed files are copied, and seven
 sets take the room of one plus the changes. The first run copies everything.
+The engines are started again side by side. On a small installation the stop
+and the copy take about a second; what people can notice is the mail engine's
+own start, about 25 seconds in the rehearsal; chat was back within a second.
 While an engine is down, mail from outside waits at the sender and is retried,
 and chat reconnects by itself. The video engine and the app are not stopped.
 
@@ -164,6 +167,9 @@ set, so sign-in sessions, API tokens and DKIM records stay valid.
   still holds back into the restored document when it is opened, so recent
   text may reappear. That is how those two kinds always sync, and nothing is
   damaged by it.
+- The mail and chat screens also keep copies on each device, and those are
+  not told about a restore. If one looks out of step afterwards, signing out
+  and in again clears every copy on that device.
 - A page still running a build from before this feature does not know about
   the epoch and resumes as before; it updates itself within minutes of the
   server coming back (the app-update prompt).
@@ -200,3 +206,12 @@ node tests/e2e-restore.cjs main 8610                   # with the instance stopp
 takes a backup while the server runs, keeps editing, restores into a fresh
 data directory, starts a second server on it and checks sign-in, both
 documents, the file and the log epoch.
+
+Both procedures above were rehearsed on 2026-12-23 with the real engines, on
+two Ubuntu 24.04 systems made by `install.sh`: the nightly unit with an SFTP
+destination, a restore on the same server, and a restore from the destination
+on a second server whose accounts had other numbers. After each, sign-in, an
+API token, a document, a spreadsheet, a file, a mail from before the backup
+and a chat message from before the backup were back, what was made after the
+backup was gone, and new mail and chat messages could be sent. Do the same
+with your own destination before you rely on it.

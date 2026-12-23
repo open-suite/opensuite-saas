@@ -136,9 +136,9 @@ function command(args) {
 
 ;(async () => {
   assert(fs.existsSync(BIN), `no instance at ${DATA}: build it with dev/run.sh ${NAME} ${PORT}, then stop it`)
-  await start()
   const b = await connect()
   try {
+    await start()
     await call('POST', '/api/signup', { org: 'Restore check ' + stamp, name: 'Rae Restore', username: 'rae', slug: 'rs' + stamp, password: PASSWORD })
     const me = (await (await call('GET', '/api/boot')).json()).user
 

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -21,6 +22,7 @@ import (
 // fakeUnits stands in for systemd: it records what was stopped and started
 // and what the set held at the moment an engine came back.
 type fakeUnits struct {
+	mu       sync.Mutex // the engines are started side by side
 	log      []string
 	fail     map[string]bool
 	onStart  func(unit string)
@@ -33,6 +35,8 @@ func (f *fakeUnits) Stop(unit string) error {
 	return nil
 }
 func (f *fakeUnits) Start(unit string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.log = append(f.log, "start "+unit)
 	if f.onStart != nil {
 		f.onStart(unit)
@@ -413,8 +417,13 @@ func TestRestore(t *testing.T) {
 		t.Error("a refused restore wrote data")
 	}
 
+	// The record of this server's backups is this server's, not the set's.
+	mustWrite(t, filepath.Join(there.Data, backupStatusName), `{"at":5,"ok":true,"set":"kept"}`)
 	if err := there.restore(set); err != nil {
 		t.Fatalf("restore: %v", err)
+	}
+	if st := readBackupStatus(there.Data); st.Set != "kept" || !st.OK {
+		t.Errorf("the record of the backups did not survive the restore: %+v", st)
 	}
 	if want := []string{"stop opensuite", "stop opensuite-mail", "stop opensuite-livekit", "start opensuite-mail", "start opensuite-livekit", "start opensuite"}; !slices.Equal(in.units.log, want) {
 		t.Errorf("services: %v\nwant %v", in.units.log, want)
