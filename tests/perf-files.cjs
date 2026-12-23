@@ -6,10 +6,13 @@
 //   OS_BASE=... OS_E2E_USER=... OS_E2E_PASS=... node tests/perf-files.cjs
 //
 // Makes a folder of 400 small files to work in and removes it afterwards.
+// OS_PERF_NODES=20000 puts that many more files beside it first, so the same
+// timings are taken with a large drive on the device.
 const { connect, login, BASE } = require('./browser.cjs')
 
 const BUDGET = 100
 const COUNT = 400
+const EXTRA = Number(process.env.OS_PERF_NODES || 0)
 const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]
 let over = false
 function report(label, samples, budget = BUDGET) {
@@ -34,7 +37,7 @@ function report(label, samples, budget = BUDGET) {
     })
     await login(page, process.env.OS_E2E_USER, process.env.OS_E2E_PASS)
 
-    folderId = await page.evaluate(async (count) => {
+    folderId = await page.evaluate(async ({ count, extra }) => {
       const post = (path, body, type) => fetch(path, { method: 'POST', headers: { 'Content-Type': type || 'application/json' }, body }).then((r) => r.json())
       const folder = await post('/api/files/folders', JSON.stringify({ name: 'Speed check ' + Date.now().toString(36) }))
       for (let i = 0; i < count; i += 20) {
@@ -43,22 +46,42 @@ function report(label, samples, budget = BUDGET) {
           return post(`/api/files/upload?parent=${folder.id}&name=${encodeURIComponent(`note-${String(n).padStart(3, '0')}.txt`)}`, `Note number ${n}\n`, 'text/plain')
         }))
       }
+      // The rest of a large drive: folders of 400 inside the working folder.
+      for (let made = 0; made < extra; ) {
+        const sub = await post('/api/files/folders', JSON.stringify({ name: 'Ballast ' + made, parent: folder.id }))
+        for (const end = Math.min(made + 400, extra); made < end; made += 40) {
+          await Promise.all(Array.from({ length: Math.min(40, end - made) }, (_, k) => post(`/api/files/upload?parent=${sub.id}&name=b-${made + k}.txt`, 'x', 'text/plain')))
+        }
+      }
       return folder.id
-    }, COUNT)
+    }, { count: COUNT, extra: EXTRA })
 
     // A fresh page load, as a returning visitor: the device copy is in place.
     await page.goto(BASE + '/files')
     await page.waitForSelector('.drive-row')
-    await page.waitForTimeout(1500)
+    await page.waitForTimeout(EXTRA ? 8000 : 1500)
     const loads = []
+    const rows = []
+    let asked = []
     for (let i = 0; i < 8; i++) {
       await page.goto(BASE + '/files')
       await page.waitForFunction(() => performance.getEntriesByName('os:painted').length > 0)
       loads.push(await page.evaluate(() => performance.getEntriesByName('os:painted')[0].startTime))
-      await page.waitForFunction(() => document.querySelector('.drive-row'))
-      await page.waitForTimeout(200)
+      rows.push(await page.evaluate(async () => {
+        await window.__until(() => document.querySelector('.drive-row'))
+        await window.__painted()
+        return performance.now()
+      }))
+      await page.waitForTimeout(400)
+      asked = await page.evaluate(() => performance.getEntriesByType('resource').filter((e) => /\/api\/(files|boot)(\?|$)/.test(e.name)).map((e) => ({ url: e.name.replace(location.origin, ''), bytes: e.transferSize })))
     }
     report('return visit straight to Files, page load to usable screen', loads)
+    console.log(`info  return visit straight to Files, the list read from the device (${EXTRA + COUNT} files) and on screen: median ${med(rows).toFixed(0)} ms`)
+    // An unchanged drive costs one small answer, not a listing.
+    const listing = asked.filter((r) => r.url.startsWith('/api/files'))
+    const bytes = listing.reduce((n, r) => n + r.bytes, 0)
+    if (!listing.length || listing.some((r) => !r.url.includes('since=')) || bytes > 2000) throw new Error(`a return visit asked for ${JSON.stringify(asked)}`)
+    console.log(` ok   a return visit asks only what changed: ${asked.map((r) => `${r.url} ${r.bytes} bytes`).join(', ')}`)
 
     const click = (selector, ready) => page.evaluate(async ({ selector, ready }) => {
       const t = performance.now()
@@ -89,7 +112,7 @@ function report(label, samples, budget = BUDGET) {
       previews.push(await click(`a[href="${firstFile}"]`, `!!document.querySelector('.preview-bar .name')`))
       await page.waitForSelector('.preview-text')
       await page.waitForTimeout(100)
-      closes.push(await click('.preview-bar a[aria-label="Close preview"]', `!document.querySelector('.preview') && document.querySelectorAll('.drive-row').length >= 100`))
+      closes.push(await click('.preview-bar [aria-label="Close (Esc)"]', `!document.querySelector('.preview') && document.querySelectorAll('.drive-row').length >= 100`))
       await page.waitForTimeout(100)
     }
     report('open a file preview', previews)

@@ -17,9 +17,7 @@ function initial() {
   const b = window.__BOOT__
   if (!b) return saved()
   // The server cannot know why this device was signed out; the device can.
-  const first = b.user ? b : signedOut(b, saved()?.ended)
-  persist(first)
-  return first
+  return b.user ? b : signedOut(b, saved()?.ended)
 }
 
 // A signed-out device keeps only what the sign-in screen needs, so after
@@ -28,21 +26,41 @@ function initial() {
 // password reset, a suspension), for the sign-in screen to explain and fill in.
 export const signedOut = (b, ended) => ({ domain: b?.domain, mailDomain: b?.mailDomain, signup: b?.signup, orgDomainSuffix: b?.orgDomainSuffix, demo: b?.demo, user: null, ...(ended && { ended }) })
 
-function persist(b) {
+// The boot object is kept with the most recent documents, which is what the
+// first screen shows; the whole list is in the drive's copy (lib/files.js).
+const recentDocs = 100
+function persist() {
+  const b = boot.value
   try {
-    if (b) localStorage.setItem(KEY, JSON.stringify(b.user ? b : signedOut(b, b.ended)))
+    if (b) localStorage.setItem(KEY, JSON.stringify(b.user ? { ...b, docs: docs.value.slice(0, recentDocs) } : signedOut(b, b.ended)))
     else localStorage.removeItem(KEY)
   } catch {}
 }
 
-export const boot = signal(initial())
+const start = initial()
+const { docs: firstDocs, ...first } = start || {}
+export const boot = signal(start && first)
 // True once the server has confirmed who we are in this page load.
 export const confirmed = signal(!!window.__BOOT__)
 
 export const user = computed(() => boot.value?.user || null)
 export const org = computed(() => boot.value?.org || null)
 export const people = computed(() => boot.value?.people || [])
-export const docs = computed(() => boot.value?.docs || [])
+// The documents this person can open, newest first: the most recent ones
+// from the boot object until the drive's copy is in, then all of them.
+export const docs = signal(firstDocs || [])
+let docsWhole = false
+// Documents that are newer here than in the drive's copy when it is read:
+// those the server sent with this page or a sign-in, and what changed on
+// this device before then. id -> the document, or null for one removed.
+const ahead = new Map((window.__BOOT__ && firstDocs ? firstDocs : []).map((d) => [d.id, d]))
+// True once the list has been checked with the server in this page load, or
+// the server could not be reached: a document missing then is not available.
+export const docsKnown = signal(false)
+// Raised when a change to a document did not reach the server, so what the
+// device shows may not be what the server holds: the drive lists again.
+export const docsDoubt = signal(0)
+if (window.__BOOT__) persist()
 export const meetings = computed(() => boot.value?.meetings || [])
 export const isAdmin = computed(() => ['owner', 'admin'].includes(user.value?.role))
 
@@ -129,25 +147,47 @@ export function stored(key) {
   return s
 }
 
+// setBoot takes the server's boot object. The documents in it (a sign-in
+// carries the most recent) stand until the drive's copy has them all.
 export function setBoot(b) {
-  boot.value = b
+  const { docs: recent, ...rest } = b || {}
+  boot.value = b && rest
+  if (!b?.user) docs.value = []
+  else if (recent && !docsWhole) {
+    docs.value = recent
+    for (const d of recent) ahead.set(d.id, d)
+  }
   confirmed.value = true
-  persist(b)
+  persist()
 }
 
 export function patchBoot(patch) {
   if (!boot.value) return
   boot.value = { ...boot.value, ...patch }
-  persist(boot.value)
+  persist()
+}
+
+// setDocs replaces the list with the whole of it, from the drive: the
+// server's answer, or (copy) what this device kept, which is older than
+// what is ahead of it here.
+export function setDocs(list, copy = false) {
+  if (copy) list = [...[...ahead.values()].filter(Boolean), ...list.filter((d) => !ahead.has(d.id))]
+  ahead.clear()
+  docsWhole = true
+  docs.value = [...list].sort((a, b) => b.updated - a.updated)
+  persist()
 }
 
 export function upsertDoc(doc) {
-  const rest = docs.value.filter((d) => d.id !== doc.id)
-  patchBoot({ docs: [doc, ...rest].sort((a, b) => b.updated - a.updated) })
+  if (!docsWhole) ahead.set(doc.id, doc)
+  docs.value = [doc, ...docs.value.filter((d) => d.id !== doc.id)].sort((a, b) => b.updated - a.updated)
+  persist()
 }
 
 export function removeDoc(id) {
-  patchBoot({ docs: docs.value.filter((d) => d.id !== id) })
+  if (!docsWhole) ahead.set(id, null)
+  docs.value = docs.value.filter((d) => d.id !== id)
+  persist()
 }
 
 // Badges on the navigation rail, fed by the mail and chat engines.

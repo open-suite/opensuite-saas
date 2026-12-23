@@ -5,9 +5,10 @@ import {
   AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
 } from 'lucide-preact'
 import './sheet.css'
-import { user, docs, upsertDoc, toast, confirmed } from '../lib/store.js'
+import { user, docs, upsertDoc, toast, docsKnown } from '../lib/store.js'
 import { navigate, back, backLabel } from '../lib/router.js'
-import { post, refreshBoot } from '../lib/api.js'
+import { post } from '../lib/api.js'
+import { syncFiles } from '../lib/files.js'
 import { renameDoc, trashDoc, createDoc, docPath } from '../lib/docs.js'
 import { toCsv } from '../lib/csv.js'
 import { cx, debounce, download } from '../lib/util.js'
@@ -166,7 +167,7 @@ export default function SheetView({ id }) {
   const [panel, setPanel] = useState(null) // 'validation' | 'cond' | 'pivot'
 
   useEffect(() => {
-    if (!doc) refreshBoot()
+    if (!doc) syncFiles()
   }, [id])
 
   useLayoutEffect(() => {
@@ -250,7 +251,7 @@ export default function SheetView({ id }) {
   if (!doc) {
     return (
       <div class="page">
-        {confirmed.value && <Empty icon={FileX2} title="This spreadsheet isn't available" text="It may have been deleted, or it hasn't been shared with you."><Button onClick={() => navigate('/docs')}>Back to Files</Button></Empty>}
+        {docsKnown.value && <Empty icon={FileX2} title="This spreadsheet isn't available" text="It may have been deleted, or it hasn't been shared with you."><Button onClick={() => navigate('/docs')}>Back to Files</Button></Empty>}
       </div>
     )
   }

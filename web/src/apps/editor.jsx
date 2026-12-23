@@ -18,9 +18,10 @@ import {
   IndentIncrease, IndentDecrease, Rows3, Superscript,
 } from 'lucide-preact'
 import './editor.css'
-import { user, docs, upsertDoc, toast, confirmed } from '../lib/store.js'
+import { user, docs, upsertDoc, toast, docsKnown } from '../lib/store.js'
 import { navigate, back, backLabel, escapeUnused } from '../lib/router.js'
-import { api, post, refreshBoot } from '../lib/api.js'
+import { api, post } from '../lib/api.js'
+import { syncFiles } from '../lib/files.js'
 import { DocSocket, fetchState } from '../lib/sync.js'
 import { findDoc, renameDoc, trashDoc, convert, whenCreated, isFresh } from '../lib/docs.js'
 import { colorFor, cx, debounce, download as saveFile, pickFile, newId, idle } from '../lib/util.js'
@@ -666,7 +667,7 @@ export default function EditorView({ id }) {
   const me = user.value
 
   useEffect(() => {
-    if (!doc) refreshBoot()
+    if (!doc) syncFiles()
   }, [id])
 
   // A layout effect: the editor and its content are in place before the
@@ -738,7 +739,7 @@ export default function EditorView({ id }) {
   if (!doc) {
     return (
       <div class="page">
-        {confirmed.value && <Empty icon={FileX2} title="This document isn't available" text="It may have been deleted, or it hasn't been shared with you."><Button onClick={() => navigate('/docs')}>Back to Files</Button></Empty>}
+        {docsKnown.value && <Empty icon={FileX2} title="This document isn't available" text="It may have been deleted, or it hasn't been shared with you."><Button onClick={() => navigate('/docs')}>Back to Files</Button></Empty>}
       </div>
     )
   }

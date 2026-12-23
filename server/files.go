@@ -20,7 +20,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,7 +58,10 @@ func init() {
 		if _, err := w.Exec(schemaFiles); err != nil {
 			return err
 		}
-		return ensureColumn(w, "docs", "folder_id", "TEXT NOT NULL DEFAULT ''")
+		if err := ensureColumn(w, "docs", "folder_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+		return migrateDrive(w)
 	})
 }
 
@@ -67,8 +69,7 @@ const (
 	maxFileSize  = 2 << 30  // one upload
 	maxMailCopy  = 50 << 20 // what the mail engine accepts as one attachment
 	maxNodeDepth = 32
-	maxNodes     = 20000 // sent to one device
-	zipMaxPublic = 2000  // files in one public "Download all"
+	zipMaxPublic = 2000 // files in one public "Download all"
 )
 
 type Node struct {
@@ -168,97 +169,13 @@ func (s *Server) nodeRole(u *User, id string) (role string, node *Node, trashed 
 	return role, node, trashed
 }
 
-// nodeTree is one organisation's folder structure as one person sees it.
-type nodeTree struct {
-	u     *User
-	nodes map[string]*Node
-	role  map[string]string
-	gone  map[string]bool // a folder above is in the trash
-}
-
-func (s *Server) nodeTree(u *User) *nodeTree {
-	t := &nodeTree{u: u, nodes: map[string]*Node{}, role: map[string]string{}, gone: map[string]bool{}}
-	rows, err := s.r.Query(`SELECT `+nodeCols+`, coalesce(sh.role, ''), `+nodeViaGroups+` FROM nodes n
-		LEFT JOIN node_shares sh ON sh.node_id = n.id AND sh.user_id = ?1 WHERE n.org_id = ?2`, u.ID, u.OrgID)
-	if err != nil {
-		return t
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var share, via string
-		if n, err := scanNode(rows, &share, &via); err == nil {
-			n.share = bestRole(share, via)
-			t.nodes[n.ID] = n
-		}
-	}
-	return t
-}
-
-// resolve fills in the inherited role of a node and whether a folder above it
-// is trashed.
-func (t *nodeTree) resolve(id string, depth int) (role string, gone bool) {
-	n := t.nodes[id]
-	if n == nil || depth > maxNodeDepth+1 {
-		return "", false
-	}
-	if r, done := t.role[id]; done {
-		return r, t.gone[id]
-	}
-	role = roleOf(t.u, n.Owner, n.Access, n.share)
-	if n.Parent != "" {
-		if p := t.nodes[n.Parent]; p != nil {
-			pr, pg := t.resolve(n.Parent, depth+1)
-			role = bestRole(role, pr)
-			gone = pg || p.Trashed > 0
-		}
-	}
-	t.role[id], t.gone[id] = role, gone
-	return role, gone
-}
-
-// folder reports the caller's role in a folder and whether it is usable (not
-// in the trash). Used to place documents.
-func (t *nodeTree) folder(id string) (role string, usable bool) {
-	n := t.nodes[id]
-	if n == nil {
-		return "", false
-	}
-	role, gone := t.resolve(id, 0)
-	return role, !gone && n.Trashed == 0
-}
-
-// fileList returns every folder and file the user can reach. Trashed items
-// are listed for their owner only, and only the item that was trashed, not
-// what is inside it.
-func (s *Server) fileList(u *User) []*Node {
-	t := s.nodeTree(u)
-	out := []*Node{}
-	idx := map[string]*Node{}
-	for id, n := range t.nodes {
-		role, gone := t.resolve(id, 0)
-		if role == "" || gone || (n.Trashed > 0 && role != "owner") {
-			continue
-		}
-		n.Role = role
-		if role != "owner" {
-			n.Link = ""
-		}
-		out = append(out, n)
-		idx[id] = n
-	}
-	for id, list := range s.orgShares(nodeShareTables, "nodes", u.OrgID) {
-		if n := idx[id]; n != nil {
-			n.Shares = list
-		}
-	}
-	return out
-}
-
 func (s *Server) nodeShares(n *Node) { n.Shares = s.itemShares(nodeShareTables, n.ID) }
 
+// orgFileBytes is the size of the organisation's files, from the counter the
+// triggers of drive.go keep.
 func (s *Server) orgFileBytes(orgID string) int64 {
 	var n int64
-	s.r.QueryRow(`SELECT coalesce(sum(size), 0) FROM nodes WHERE org_id = ?`, orgID).Scan(&n)
+	s.r.QueryRow(`SELECT file_bytes FROM orgs WHERE id = ?`, orgID).Scan(&n)
 	return n
 }
 
@@ -309,17 +226,6 @@ func (s *Server) routesFiles(m *http.ServeMux) {
 	m.HandleFunc("GET /api/public/{token}", s.handlePublicInfo)
 	m.HandleFunc("GET /api/public/{token}/content/{id}", s.handlePublicContent)
 	m.HandleFunc("GET /api/public/{token}/zip", s.handlePublicZip)
-}
-
-func (s *Server) handleFileList(w http.ResponseWriter, r *http.Request, u *User) {
-	nodes := s.fileList(u)
-	sort.Slice(nodes, func(i, j int) bool {
-		return nodes[i].Updated > nodes[j].Updated || (nodes[i].Updated == nodes[j].Updated && nodes[i].ID < nodes[j].ID)
-	})
-	if len(nodes) > maxNodes {
-		nodes = nodes[:maxNodes]
-	}
-	ok(w, map[string]any{"nodes": nodes, "usage": s.orgUsage(u.OrgID), "quota": s.orgQuota(u.OrgID), "maxFile": int64(maxFileSize)})
 }
 
 // placeIn checks that the user may add something to a folder ("" is their
@@ -405,7 +311,7 @@ func (s *Server) handleFolderCreate(w http.ResponseWriter, r *http.Request, u *U
 	if in.Parent != "" {
 		n.Role, _, _ = s.nodeRole(u, id)
 	}
-	s.drive.changed(u.OrgID)
+	s.driveChanged(u.OrgID, nodeChange(id))
 	ok(w, n)
 }
 
@@ -478,7 +384,7 @@ func (s *Server) storeFile(u *User, id, parent, name, ctype string, body io.Read
 	if parent != "" {
 		n.Role, _, _ = s.nodeRole(u, id)
 	}
-	s.drive.changed(u.OrgID)
+	s.driveChanged(u.OrgID, nodeChange(id))
 	return n, 0, ""
 }
 
@@ -536,6 +442,15 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request, u *Use
 		fail(w, 400, "bad request")
 		return
 	}
+	// inherited: the change reaches what is inside a folder (where it is, who
+	// may open it, whether it is in the trash), not only the folder's own row.
+	// Such a change may take the item from people who could open it: who
+	// they are is read before anything is written.
+	inherited := false
+	var was []string
+	if in.Parent != nil || in.Access != nil || in.Trashed != nil || in.Shares != nil {
+		was = s.seenBy("n", id)
+	}
 	if in.Parent != nil && *in.Parent != n.Parent {
 		dest := *in.Parent
 		if code, msg := s.mayMove(u, role, n.Owner, n.Parent, dest); code != 0 {
@@ -553,11 +468,13 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request, u *Use
 			}
 		}
 		s.w.Exec(`UPDATE nodes SET parent_id = ? WHERE id = ?`, dest, id)
+		inherited = true
 	}
 	if in.Name != nil {
 		s.w.Exec(`UPDATE nodes SET name = ?, updated = ? WHERE id = ?`, cleanName(*in.Name), now(), id)
 	}
 	if role == "owner" {
+		inherited = inherited || in.Access != nil || in.Trashed != nil || in.Shares != nil
 		if in.Access != nil && (*in.Access == "private" || *in.Access == "org") {
 			s.w.Exec(`UPDATE nodes SET access = ? WHERE id = ?`, *in.Access, id)
 		}
@@ -590,25 +507,50 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request, u *Use
 		return
 	}
 	s.nodeShares(fresh)
-	s.drive.changed(u.OrgID)
+	change := nodeChange(id)
+	if inherited {
+		change.deep, change.lost = n.Kind == "folder", was
+	}
+	s.driveChanged(u.OrgID, change)
 	ok(w, fresh)
 }
 
 // purgeNode removes a node, everything inside it and the documents filed
-// there, for good.
-func (s *Server) purgeNode(id string) {
-	ids := []string{id}
-	for i := 0; i < len(ids); i++ {
-		rows, err := s.r.Query(`SELECT id FROM nodes WHERE parent_id = ?`, ids[i])
+// there, for good, and records it as one change to the drive.
+func (s *Server) purgeNode(orgID, id string) {
+	// Deep: a device drops what it held inside a folder that is gone. What
+	// someone may hold without the folders above it (heldApart) is named too.
+	// Each is told to those who could open it, read before anything goes.
+	changes := []driveChange{folderChange(id).lostBy(s.seenBy("n", id))}
+	var owner string
+	s.r.QueryRow(`SELECT owner_id FROM nodes WHERE id = ?`, id).Scan(&owner)
+	apart := func(kind, query, parent string) (ids []string) {
+		var named []string
+		rows, err := s.r.Query(query, owner, orgID, parent)
 		if err != nil {
-			continue
+			return nil
 		}
 		for rows.Next() {
 			var c string
-			rows.Scan(&c)
+			var is bool
+			rows.Scan(&c, &is)
 			ids = append(ids, c)
+			if is {
+				named = append(named, c)
+			}
 		}
 		rows.Close()
+		for _, c := range named {
+			changes = append(changes, driveChange{kind: kind, id: c, lost: s.seenBy(kind, c)})
+		}
+		return ids
+	}
+	ids := []string{id}
+	for i := 0; i < len(ids); i++ {
+		ids = append(ids, apart("n", `SELECT n.id, `+heldApart("node")+` FROM nodes n WHERE n.org_id = ?2 AND n.parent_id = ?3`, ids[i])...)
+	}
+	for _, n := range ids {
+		apart("d", `SELECT n.id, `+heldApart("doc")+` FROM docs n WHERE n.org_id = ?2 AND n.folder_id = ?3`, n)
 	}
 	for _, n := range ids {
 		s.w.Exec(`DELETE FROM doc_updates WHERE doc_id IN (SELECT id FROM docs WHERE folder_id = ?)`, n)
@@ -616,6 +558,7 @@ func (s *Server) purgeNode(id string) {
 		s.w.Exec(`DELETE FROM nodes WHERE id = ?`, n)
 		os.Remove(s.filePath(n))
 	}
+	s.driveChanged(orgID, changes...)
 }
 
 func (s *Server) handleNodeDelete(w http.ResponseWriter, r *http.Request, u *User) {
@@ -629,27 +572,27 @@ func (s *Server) handleNodeDelete(w http.ResponseWriter, r *http.Request, u *Use
 		fail(w, 403, "Only the owner can delete this.")
 		return
 	}
-	s.purgeNode(id)
-	s.drive.changed(u.OrgID)
+	s.purgeNode(u.OrgID, id)
 	ok(w, map[string]bool{"ok": true})
 }
 
-// filesJanitor empties what has been in the trash for a month and clears
-// uploads that never finished.
+// filesJanitor empties what has been in the trash for a month, clears
+// uploads that never finished and trims the record of drive changes.
 func (s *Server) filesJanitor() {
-	rows, err := s.r.Query(`SELECT id FROM nodes WHERE trashed > 0 AND trashed < ?`, now()-30*86400)
+	rows, err := s.r.Query(`SELECT id, org_id FROM nodes WHERE trashed > 0 AND trashed < ?`, now()-30*86400)
 	if err == nil {
-		var ids []string
+		var ids [][2]string
 		for rows.Next() {
-			var id string
-			rows.Scan(&id)
-			ids = append(ids, id)
+			var id, org string
+			rows.Scan(&id, &org)
+			ids = append(ids, [2]string{org, id})
 		}
 		rows.Close()
-		for _, id := range ids {
-			s.purgeNode(id)
+		for _, n := range ids {
+			s.purgeNode(n[0], n[1])
 		}
 	}
+	s.drivePrune()
 	tmp := filepath.Join(s.cfg.DataDir, "files", "tmp")
 	if entries, err := os.ReadDir(tmp); err == nil {
 		for _, e := range entries {
@@ -1049,19 +992,9 @@ func (s *Server) fileToMail(r *http.Request, u *User, id string) (*jmapPart, int
 
 // ensureColumn adds a column to a table created by an earlier version.
 func ensureColumn(w *sql.DB, table, column, def string) error {
-	rows, err := w.Query(`SELECT name FROM pragma_table_info(?)`, table)
-	if err != nil {
+	if has, err := hasColumn(w, table, column); err != nil || has {
 		return err
 	}
-	for rows.Next() {
-		var name string
-		rows.Scan(&name)
-		if name == column {
-			rows.Close()
-			return nil
-		}
-	}
-	rows.Close()
-	_, err = w.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + def)
+	_, err := w.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + def)
 	return err
 }

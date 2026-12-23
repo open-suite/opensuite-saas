@@ -1,30 +1,61 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
 )
 
 // driveEvents tells every open Files screen in an organisation that its
-// drive changed (a colleague uploaded, renamed, moved, shared or deleted
-// something, or filed a document), so the screen asks for the list again at
-// once instead of when the window next gets focus. The event carries no
-// data: what each person may see is decided, as always, by GET /api/files.
-// The zero value is ready to use.
+// drive has a new version (a colleague uploaded, renamed, moved, shared or
+// deleted something, or filed a document), so the screen asks at once for
+// what changed since the version it holds (GET /api/files?since=) instead
+// of when the window next gets focus. The event carries only the version:
+// what each person may see of the change is decided, as always, by that
+// request. The zero value is ready to use.
 type driveEvents struct {
 	mu   sync.Mutex
-	subs map[string]map[chan struct{}]struct{} // org id -> listeners
+	subs map[string]map[chan int64]struct{} // org id -> listeners
+	owed map[string]bool                    // org id -> a reset of its devices could not be written (driveReset)
 }
 
-func (d *driveEvents) listen(org string) (chan struct{}, func()) {
-	c := make(chan struct{}, 1)
+func (d *driveEvents) owe(org string, owed bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.owed == nil {
+		d.owed = map[string]bool{}
+	}
+	if owed {
+		d.owed[org] = true
+	} else {
+		delete(d.owed, org)
+	}
+}
+
+func (d *driveEvents) owes(org string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.owed[org]
+}
+
+func (d *driveEvents) owing() (orgs []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for org := range d.owed {
+		orgs = append(orgs, org)
+	}
+	return orgs
+}
+
+func (d *driveEvents) listen(org string) (chan int64, func()) {
+	c := make(chan int64, 1)
 	d.mu.Lock()
 	if d.subs == nil {
-		d.subs = map[string]map[chan struct{}]struct{}{}
+		d.subs = map[string]map[chan int64]struct{}{}
 	}
 	if d.subs[org] == nil {
-		d.subs[org] = map[chan struct{}]struct{}{}
+		d.subs[org] = map[chan int64]struct{}{}
 	}
 	d.subs[org][c] = struct{}{}
 	d.mu.Unlock()
@@ -38,22 +69,24 @@ func (d *driveEvents) listen(org string) (chan struct{}, func()) {
 	}
 }
 
-// changed wakes the organisation's listeners. A listener that has not yet
-// passed on the last change gets nothing more: one look covers both.
-func (d *driveEvents) changed(org string) {
+// changed gives the organisation's listeners its new version. A version a
+// listener has not yet passed on is replaced: one look covers both.
+func (d *driveEvents) changed(org string, seq int64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for c := range d.subs[org] {
 		select {
-		case c <- struct{}{}:
+		case <-c:
 		default:
 		}
+		c <- seq
 	}
 }
 
 // handleDriveEvents is GET /api/files/events, an event stream with one
-// "files" event per change. The browser reconnects by itself and lists the
-// drive again on every (re)connection, so nothing missed in between is lost.
+// "files" event per new version, its data the version. The browser
+// reconnects by itself and asks what changed on every (re)connection, so
+// nothing missed in between is lost.
 func (s *Server) handleDriveEvents(w http.ResponseWriter, r *http.Request, u *User) {
 	fl, okFlush := w.(http.Flusher)
 	if !okFlush {
@@ -75,8 +108,8 @@ func (s *Server) handleDriveEvents(w http.ResponseWriter, r *http.Request, u *Us
 		select {
 		case <-r.Context().Done():
 			return
-		case <-c:
-			w.Write([]byte("event: files\ndata: \n\n"))
+		case seq := <-c:
+			fmt.Fprintf(w, "event: files\ndata: %d\n\n", seq)
 		case <-ping.C:
 			w.Write([]byte(": ping\n\n"))
 		}

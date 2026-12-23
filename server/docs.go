@@ -39,51 +39,6 @@ type Share struct {
 // docKinds are the editors a document can belong to.
 var docKinds = map[string]bool{"doc": true, "sheet": true, "slides": true}
 
-// docList returns every document the user can open, newest first. A document
-// filed in a folder is also open to whoever can open that folder.
-func (s *Server) docList(u *User) []Doc {
-	out := []Doc{}
-	rows, err := s.r.Query(`SELECT d.id, d.kind, d.title, d.folder_id, d.access, d.owner_id, d.created, d.updated, d.trashed, coalesce(sh.role, ''), `+docViaGroups+` AS via
-		FROM docs d LEFT JOIN doc_shares sh ON sh.doc_id = d.id AND sh.user_id = ?1
-		WHERE d.org_id = ?2 AND (d.owner_id = ?1 OR d.access = 'org' OR sh.user_id IS NOT NULL OR d.folder_id != '' OR via != '')
-		ORDER BY d.updated DESC LIMIT 2000`, u.ID, u.OrgID)
-	if err != nil {
-		return out
-	}
-	var tree *nodeTree
-	idx := map[string]int{}
-	for rows.Next() {
-		var d Doc
-		var share, via string
-		rows.Scan(&d.ID, &d.Kind, &d.Title, &d.Folder, &d.Access, &d.Owner, &d.Created, &d.Updated, &d.Trashed, &share, &via)
-		d.Role = roleOf(u, d.Owner, d.Access, bestRole(share, via))
-		d.Shares = []Share{}
-		if d.Folder != "" {
-			if tree == nil {
-				tree = s.nodeTree(u)
-			}
-			role, usable := tree.folder(d.Folder)
-			if usable {
-				d.Role = bestRole(d.Role, role)
-			} else if tree.nodes[d.Folder] != nil && (d.Owner != u.ID || role == "owner") {
-				continue // its folder is in the trash
-			}
-		}
-		if d.Role == "" || (d.Trashed > 0 && d.Role != "owner") {
-			continue
-		}
-		idx[d.ID] = len(out)
-		out = append(out, d)
-	}
-	rows.Close()
-	for id, list := range s.orgShares(docShareTables, "docs", u.OrgID) {
-		if i, found := idx[id]; found {
-			out[i].Shares = list
-		}
-	}
-	return out
-}
-
 func roleOf(u *User, owner, access, share string) string {
 	switch {
 	case owner == u.ID:
@@ -193,7 +148,7 @@ func (s *Server) createDoc(u *User, id, kind, title, folder string, snap []byte)
 	if err != nil {
 		return nil, 409, "That document already exists."
 	}
-	s.drive.changed(u.OrgID)
+	s.driveChanged(u.OrgID, docChange(id))
 	return &Doc{ID: id, Kind: kind, Title: title, Folder: folder, Access: "private", Owner: u.ID, Role: "owner", Created: t, Updated: t, Shares: []Share{}}, 0, ""
 }
 
@@ -214,6 +169,12 @@ func (s *Server) handleDocUpdate(w http.ResponseWriter, r *http.Request, u *User
 	if readJSON(r, &in) != nil {
 		fail(w, 400, "bad request")
 		return
+	}
+	// A change of place, access or trash may take the document from people
+	// who could open it: who they are is read before anything is written.
+	change := docChange(id)
+	if in.Folder != nil || in.Access != nil || in.Trashed != nil || in.Shares != nil {
+		change = change.lostBy(s.seenBy("d", id))
 	}
 	if in.Folder != nil {
 		// Filing a document somewhere else: into a folder the caller may add
@@ -258,7 +219,7 @@ func (s *Server) handleDocUpdate(w http.ResponseWriter, r *http.Request, u *User
 			s.hub.rejoin(id, u.ID)
 		}
 	}
-	s.drive.changed(u.OrgID)
+	s.driveChanged(u.OrgID, change)
 	ok(w, map[string]bool{"ok": true})
 }
 
@@ -268,11 +229,12 @@ func (s *Server) handleDocDelete(w http.ResponseWriter, r *http.Request, u *User
 		fail(w, 403, "Only the owner can delete this document.")
 		return
 	}
+	change := docChange(id).lostBy(s.seenBy("d", id)) // who could open it, before it goes
 	s.w.Exec(`DELETE FROM docs WHERE id = ?`, id)
 	s.w.Exec(`DELETE FROM doc_updates WHERE doc_id = ?`, id)
 	s.w.Exec(`DELETE FROM doc_versions WHERE doc_id = ?`, id)
 	s.w.Exec(`DELETE FROM doc_editors WHERE doc_id = ?`, id)
-	s.drive.changed(u.OrgID)
+	s.driveChanged(u.OrgID, change)
 	ok(w, map[string]bool{"ok": true})
 }
 

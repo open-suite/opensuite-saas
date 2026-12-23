@@ -84,12 +84,15 @@ func writeShares(tx *sql.Tx, t shareTables, id, orgID string, in []Share, roles 
 	}
 }
 
-// orgShares lists every share in the organisation, people's and groups', by
-// item id. Groups come after people.
-func (s *Server) orgShares(t shareTables, items, orgID string) map[string][]Share {
+// sharesFor lists the shares of these items, people's and groups', by item
+// id. Groups come after people.
+func (s *Server) sharesFor(t shareTables, ids []string) map[string][]Share {
 	out := map[string][]Share{}
-	rows, err := s.r.Query(`SELECT sh.`+t.col+`, sh.user_id, '', sh.role FROM `+t.people+` sh JOIN `+items+` x ON x.id = sh.`+t.col+` WHERE x.org_id = ?1
-		UNION ALL SELECT sh.`+t.col+`, '', sh.group_id, sh.role FROM `+t.groups+` sh JOIN `+items+` x ON x.id = sh.`+t.col+` WHERE x.org_id = ?1`, orgID)
+	if len(ids) == 0 {
+		return out
+	}
+	rows, err := s.r.Query(`SELECT `+t.col+`, user_id, '', role FROM `+t.people+` WHERE `+t.col+` IN (SELECT value FROM json_each(?1))
+		UNION ALL SELECT `+t.col+`, '', group_id, role FROM `+t.groups+` WHERE `+t.col+` IN (SELECT value FROM json_each(?1))`, jsonList(ids))
 	if err != nil {
 		return out
 	}
@@ -144,13 +147,36 @@ func (s *Server) groupDocs(groupID string) []string {
 	return ids
 }
 
+// groupShares names what is shared with a group itself, as changes to the
+// drive: read before a group is deleted, recorded once its shares are gone.
+func (s *Server) groupShares(groupID string) []driveChange {
+	var out []driveChange
+	rows, err := s.r.Query(`SELECT 'n', node_id FROM node_group_shares WHERE group_id = ?1
+		UNION ALL SELECT 'd', doc_id FROM doc_group_shares WHERE group_id = ?1`, groupID)
+	if err != nil {
+		return nil
+	}
+	for rows.Next() {
+		var c driveChange
+		if rows.Scan(&c.kind, &c.id) == nil {
+			c.deep = c.kind == "n"
+			out = append(out, c)
+		}
+	}
+	rows.Close()
+	// Its members may lose each: who could open it, while the group is there.
+	for i, c := range out {
+		out[i].lost = s.seenBy(c.kind, c.id)
+	}
+	return out
+}
+
 // groupAccessChanged is called once a group's membership has changed or the
 // group is gone: open editors of its documents (listed by groupDocs before
 // the change, for a group that is deleted) reconnect and learn their role
-// again, and open Files screens list again.
-func (s *Server) groupAccessChanged(docs []string, orgID string) {
+// again.
+func (s *Server) groupAccessChanged(docs []string) {
 	for _, id := range docs {
 		s.hub.rejoin(id, "")
 	}
-	s.drive.changed(orgID)
 }

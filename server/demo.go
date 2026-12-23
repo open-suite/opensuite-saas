@@ -304,6 +304,8 @@ func (s *Server) resetDemo(ctx context.Context) error {
 		return errf("the demo organisation %s does not exist", s.demo.org)
 	}
 	at := time.Now()
+	// Every device lists the drive again, however far the reset got.
+	defer s.driveReset(s.demo.org, "")
 	// The story's mail and messages are not news to anyone, and the devices
 	// visitors subscribed go with the rest of their day (push.go).
 	s.pushQuietOrg(s.demo.org, time.Hour)

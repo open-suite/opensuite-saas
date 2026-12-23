@@ -164,6 +164,7 @@ func (s *Server) handleMailDocCreate(w http.ResponseWriter, r *http.Request, u *
 		if err == nil {
 			writeShares(tx, docShareTables, d.ID, u.OrgID, []Share{sh}, "edit")
 			tx.Commit()
+			s.driveChanged(u.OrgID, docChange(d.ID))
 		}
 		d.Shares = s.itemShares(docShareTables, d.ID)
 	}
@@ -189,5 +190,6 @@ func (s *Server) fromMailFolder(u *User) (string, *Node) {
 		n.ID, u.OrgID, u.ID, "", "folder", n.Name, t, t); err != nil {
 		return "", nil
 	}
+	s.driveChanged(u.OrgID, nodeChange(n.ID))
 	return n.ID, n
 }
