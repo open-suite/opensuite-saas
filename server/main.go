@@ -392,8 +392,9 @@ func (s *Server) routes() http.Handler {
 	return s.guard(m)
 }
 
-// janitor drops expired sessions and compacts document logs nobody is
-// editing any more.
+// janitor drops expired sessions, documents a month in the bin and what
+// deleted documents left behind. It does not compact document logs: only an
+// editor can, since the server cannot read a document (applySnapshot).
 func (s *Server) janitor(ctx context.Context) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()

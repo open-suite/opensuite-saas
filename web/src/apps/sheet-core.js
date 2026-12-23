@@ -6,15 +6,31 @@
 // unconfirmed edits. Edits apply locally at once. If someone else's edit
 // lands while ours are unconfirmed, the model is rebuilt in server order, so
 // every participant converges on the same sheet.
+//
+// What keeps a rebuild short and rare:
+//   - the log is folded into the base whenever nothing is unconfirmed and it
+//     has reached FOLD diffs (fold), so a rebuild replays at most about that
+//     many, recalculating once (replay in sheet-data.js);
+//   - while a connection is catching up, what arrives is only queued, and
+//     the workbook is brought up to date once, at `synced` (settle);
+//   - nothing is rebuilt when what arrived simply follows what the workbook
+//     already has.
+// A rebuild loses Undo, because the engine's history lives in the workbook
+// object and cannot be carried to a new one. Rolling our edits back with the
+// engine's own undo, applying the colleague's edit and redoing ours keeps
+// the history, but leaves the workbook's internal tables in another order
+// than everyone else's, and a later Undo then reaches colleagues wrong
+// (web/scripts/probe-engine.mjs shows it). So Undo survives everything
+// except a rebuild.
 import init, { Model } from '@ironcalc/wasm-xlsx'
 import wasmUrl from '@ironcalc/wasm-xlsx/wasm_bg.wasm?url'
-import { DocSocket, fetchState } from '../lib/sync.js'
+import { DocSocket, fetchState, readFrame, rebased } from '../lib/sync.js'
 import { whenCreated } from '../lib/docs.js'
 import { beforeUpdate } from '../lib/update.js'
 import { kvGet, kvSet, kvDel } from '../lib/idb.js'
 import { csvSnapshot } from '../lib/csv.js'
 import { colorFor, debounce, idle } from '../lib/util.js'
-import { blank, applyDiff, loadModel, colName, sheetText, timezone } from './sheet-data.js'
+import { blank, applyDiff, replay, loadModel, colName, sheetText, timezone } from './sheet-data.js'
 import { typedCurrency } from './sheet-format.js'
 import { readMeta, refreshPivots, hiddenRows, filterOf, validationAt, listItems, valid, describeRule, clipped, setWrapping as wrapMode, cfFor, cfLook, cellValue } from './sheet-meta.js'
 
@@ -39,10 +55,17 @@ engine()
 // are separate keys: `sheet:` is rewritten only when nothing is unconfirmed,
 // `sheet-pending:` on every edit, so an edit is on the device before the
 // server has it and survives closing the sheet or the tab. Opening resends the
-// pending frames with their ids, and the server's replay from seq recognises
-// the ones that did arrive.
+// pending frames as they are. Each says which sequence it was made on, and
+// the server remembers the id of every edit it stored, so one that did
+// arrive is acknowledged instead of stored again, whether it comes back in
+// the replay from seq or lies inside a newer base.
 const warm = new Map() // doc id -> { seq, bytes, pending }
 const PENDING = 'sheet-pending:'
+// Edits the server refused (made on a state too old to add them to), as the
+// workbook the person had with them in it: [{ bytes, count, at }]. Kept
+// until a copy of it is safely in their files (Sheet.lose).
+const REFUSED = 'sheet-refused:'
+const FOLD = 150 // confirmed diffs after which the log is folded into the base
 
 function keepWarm(id, copy) {
   warm.delete(id)
@@ -238,7 +261,11 @@ export class Sheet {
     this.tabFrom = null // the column a run of Tabs started in (moveOn)
     this.base = null // snapshot bytes the log builds on
     this.log = [] // confirmed diffs, server order
-    this.mine = [] // our diffs not yet confirmed, send order
+    this.mine = [] // our edits not yet confirmed, send order: { op, diff }
+    this.late = [] // diffs at the end of the log that the workbook has not been given yet
+    this.behind = false // the workbook is no longer base + log + mine in that order: rebuild
+    this.seen = null // the workbook as it looked with our unconfirmed edits, before a reconnect rebuilt it
+    this.lost = null // edits the server has just refused: { bytes, count, at }
     this.cells = new Map() // cell looks on the open sheet (cell())
     this.kept = new Map() // sheet -> { rev, cells } of the sheets left (useSheet)
     this.peers = new Map()
@@ -307,17 +334,21 @@ export class Sheet {
     let pending = []
     if (!this.frozen && cached?.pending?.length) {
       try {
-        for (const frame of cached.pending) {
-          const diff = frame.slice(9)
+        // A frame kept by an app from before frames named their base was
+        // made on this copy, or on something newer.
+        pending = cached.pending.map((frame) => rebased(frame, since))
+        for (const frame of pending) {
+          const { op, bytes, base } = readFrame(frame)
+          const diff = bytes.slice()
           this.apply(diff)
-          this.mine.push(diff)
+          this.mine.push({ op, diff, base })
         }
-        pending = cached.pending
       } catch {
         // Unreadable: start again from the server's copy.
         this.model.free()
         this.model = this.base ? Model.fromBytes(this.base, 'en') : blank(this.title)
         this.mine = []
+        pending = []
       }
     }
     const t1 = performance.now()
@@ -352,37 +383,64 @@ export class Sheet {
       base: (seq, bytes) => {
         if (!bytes.length && !seq) return // a brand-new sheet: keep what is on screen
         // A base also arrives mid-session when a past version is restored.
+        // The workbook as this person has it is kept while edits of theirs
+        // are unconfirmed, in case the server refuses them (stale).
+        if (this.mine.length) this.seen ??= this.model.toBytes()
         this.base = bytes.length ? bytes.slice() : null
         this.log = []
-        this.rebuild()
+        this.late = []
+        this.behind = true
+        if (this.sock.synced) this.settle()
       },
-      update: (seq, bytes, mine) => {
-        const diff = bytes.slice()
-        if (mine) {
-          // One of ours, confirmed during a replay after reconnecting.
-          this.mine.shift()
-          this.log.push(diff)
-          this.keepPending()
-        } else if (this.mine.length === 0) {
-          this.log.push(diff)
-          this.apply(diff)
-          this.changed(false)
-        } else {
-          this.log.push(diff)
-          this.rebuild()
+      update: (seq, bytes, mine, op) => {
+        // One of ours met again in the replay after reconnecting was stored
+        // at this point, on a connection that did not live to hear of it.
+        if (!mine || !this.confirm(op)) this.arrived(bytes.slice())
+        // While the connection is catching up, the workbook waits (synced).
+        if (this.sock.synced) {
+          this.settle()
+          this.fold(false)
         }
+        if (mine) this.keepPending()
         this.saveLocal()
       },
-      ack: () => {
-        const diff = this.mine.shift()
-        if (diff) this.log.push(diff)
+      ack: (seq, op, had) => {
         this.keepPending()
+        if (had) {
+          // It was stored on an earlier connection and is inside the base
+          // this workbook was built from: the workbook has it twice.
+          this.drop(op)
+          return this.answered()
+        }
+        this.confirm(op)
+        if (!this.mine.length) this.seen = null
+        this.settle()
         this.saveLocal()
         this.onChange()
+        this.fold(true)
+      },
+      stale: (op) => {
+        const i = this.mine.findIndex((e) => e.op === op)
+        if (i < 0) return
+        // The server will not add this edit: it was made on a state so old
+        // that the server cannot tell whether it stored it already, or on
+        // one a restored version has replaced. It leaves the shared
+        // workbook; the workbook as this person had it is kept.
+        this.lost ??= { bytes: this.seen || this.model.toBytes(), count: 0, at: Date.now() }
+        this.lost.count++
+        this.mine.splice(i, 1)
+        this.behind = true
+        this.keepPending()
+        this.answered()
       },
       synced: () => {
+        // Catching up is over: one rebuild for everything that came, and
+        // none if it all simply follows what the workbook has. Before a
+        // rebuild under unconfirmed edits the workbook is kept, as for base.
+        if (this.mine.length && this.late.length) this.seen ??= this.model.toBytes()
+        this.settle()
         this.sendPresence()
-        this.compact()
+        this.fold(true)
       },
       awareness: (peer, bytes) => {
         const known = this.peers.has(peer)
@@ -409,9 +467,11 @@ export class Sheet {
         this.offline = off
         this.onChange()
       },
-    }, since, whenCreated(this.id), pending)
+    }, since, whenCreated(this.id), pending, { ordered: true })
     // Search: the socket sends these words to the server's index (lib/sync.js).
     this.sock.text = () => sheetText(this.model)
+    // Edits refused in an earlier session that ended before a copy was made.
+    this.handOver()
     // Closing the tab is closing the sheet: what was being typed is applied
     // and the device copy written while the page can still do it.
     this.onHide = () => this.flush()
@@ -431,6 +491,7 @@ export class Sheet {
   }
 
   close() {
+    if (this.settling) this.settled()
     this.flush()
     this.closed = true
     if (!this.frozen) onScreen.delete(this.id)
@@ -463,6 +524,48 @@ export class Sheet {
     applyDiff(this.model, diff)
   }
 
+  // arrived takes a confirmed diff that is not in the workbook yet.
+  arrived(diff) {
+    this.log.push(diff)
+    this.late.push(diff)
+  }
+
+  // confirm moves one of our edits to the log: the server has stored it
+  // there. The workbook already has it, and in the right place unless
+  // something was stored ahead of it that the workbook has after it, or not
+  // at all.
+  confirm(op) {
+    const i = this.mine.findIndex((e) => e.op === op)
+    if (i < 0) return false
+    if (i > 0 || this.late.length) this.behind = true
+    this.log.push(this.mine.splice(i, 1)[0].diff)
+    return true
+  }
+
+  // drop forgets one of our edits that the base already contains, so the
+  // workbook, built from that base, has it twice.
+  drop(op) {
+    const i = this.mine.findIndex((e) => e.op === op)
+    if (i < 0) return
+    this.mine.splice(i, 1)
+    this.behind = true
+  }
+
+  // settle brings the workbook up to date with what has arrived. What
+  // simply follows everything in it is applied to it, and Undo is kept; a
+  // diff the server put before an edit of ours the workbook already has
+  // means building it again in the server's order.
+  settle() {
+    if (!this.model) return
+    if (this.late.length && this.mine.length) this.behind = true
+    if (this.behind) this.rebuild()
+    else if (this.late.length) {
+      replay(this.model, this.late)
+      this.late = []
+      this.changed(false)
+    }
+  }
+
   // rebuild replays everything in the order the server settled on.
   rebuild() {
     let m
@@ -476,21 +579,65 @@ export class Sheet {
     // A rebuilt workbook has no undo history.
     this.undos = []
     this.redos = []
-    for (const d of this.log) this.apply(d)
-    for (const d of this.mine) this.apply(d)
+    replay(m, [...this.log, ...this.mine.map((e) => e.diff)])
+    this.late = []
+    this.behind = false
     this.afterLoad()
     this.pushSelection()
   }
 
   // push sends whatever the last action changed and refreshes the screen.
+  // An edit made on top of unconfirmed ones is no newer than they are: it
+  // names the sequence the first of them was made on, so the server takes
+  // or refuses them together.
   push() {
     const diff = this.model.flushSendQueue()
     if (diff.length > 1) {
-      this.mine.push(diff)
-      this.sock.sendUpdate(diff)
+      const base = this.mine.length ? this.mine[0].base : this.sock.seq
+      this.mine.push({ op: this.sock.sendUpdate(diff, base), diff, base })
       this.keepPending()
     }
     this.changed(true)
+  }
+
+  // answered: the server has said that an edit from an earlier connection
+  // is already in the base, or that it will not take it. Such answers come
+  // one per edit and together, so the workbook is rebuilt once, a moment
+  // after the last (settled).
+  answered() {
+    clearTimeout(this.settling)
+    this.settling = setTimeout(() => this.settled(), 30)
+  }
+
+  settled() {
+    clearTimeout(this.settling)
+    this.settling = null
+    if (!this.model) return
+    if (!this.mine.length) this.seen = null
+    this.settle()
+    this.saveLocal()
+    this.onChange()
+    this.fold(true)
+    if (this.lost) this.handOver(this.lost)
+    this.lost = null
+  }
+
+  // handOver has the page (onRefused) save a workbook holding refused edits
+  // as a spreadsheet of its own. Each is written to the device first and
+  // forgotten once the page says its copy is safe: the page may be closed,
+  // or offline again, before that, and the next time the sheet is opened
+  // the ones left are handed over again.
+  handOver(lost) {
+    this.handing = (this.handing || Promise.resolve()).then(async () => {
+      const all = (await kvGet(REFUSED + this.id)) || []
+      if (lost) {
+        all.push(lost)
+        await kvSet(REFUSED + this.id, all)
+      }
+      const left = []
+      for (const one of all) if (!(await Promise.resolve(this.onRefused?.(one)).catch(() => false))) left.push(one)
+      if (left.length !== all.length) await (left.length ? kvSet(REFUSED + this.id, left) : kvDel(REFUSED + this.id))
+    })
   }
 
   // keepSheet finds the open sheet again after the workbook changed: by its
@@ -528,6 +675,7 @@ export class Sheet {
   cacheNow() {
     if (!this.model || !this.sock) return
     if (this.mine.length) return this.keepPending()
+    this.settle() // the copy is the workbook at the socket's sequence
     const copy = { seq: this.sock.seq, bytes: this.model.toBytes() }
     this.confirmed = copy
     keepWarm(this.id, copy)
@@ -547,11 +695,18 @@ export class Sheet {
     else kvDel(PENDING + this.id)
   }
 
-  compact() {
-    if (this.log.length < 150 || this.mine.length || !this.sock.online || !this.canEdit) return
+  // fold makes the workbook the base and empties the log, whenever nothing
+  // is unconfirmed and the log has grown long: what a rebuild replays, and
+  // what someone opening the sheet downloads, stays short. upload sends the
+  // result to the server as its snapshot too. That is for whoever has just
+  // had an edit confirmed or has just caught up; if everyone watching did it
+  // on receiving a colleague's edit, each would upload the same workbook at
+  // the same moment.
+  fold(upload) {
+    if (this.log.length < FOLD || this.mine.length || this.behind || this.late.length) return
     this.base = this.model.toBytes()
     this.log = []
-    this.sock.sendSnapshot(this.sock.seq, this.base)
+    if (upload && this.sock.online && this.canEdit) this.sock.sendSnapshot(this.sock.seq, this.base)
   }
 
   sendPresence() {

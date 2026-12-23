@@ -8,13 +8,13 @@ import './sheet.css'
 import { user, docs, upsertDoc, toast, confirmed } from '../lib/store.js'
 import { navigate, back, backLabel } from '../lib/router.js'
 import { post, refreshBoot } from '../lib/api.js'
-import { renameDoc, trashDoc } from '../lib/docs.js'
+import { renameDoc, trashDoc, createDoc, docPath } from '../lib/docs.js'
 import { toCsv } from '../lib/csv.js'
 import { cx, debounce, download } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu, Popover, Swatches, inkColors, markColors, keepFocus } from '../ui.jsx'
 import { MenuBar } from '../menubar.jsx'
-import { ShareDialog } from './docs.jsx'
-import { Sheet, colName, prewarmSheets } from './sheet-core.js'
+import { ShareDialog, toBase64 } from './docs.jsx'
+import { Sheet, colName, prewarmSheets, keepImported } from './sheet-core.js'
 import { addSheet as appendSheet, extent, values, sheetNameProblem } from './sheet-data.js'
 import { formats, fonts, sizes } from './sheet-format.js'
 import { sheetMenus } from './sheet-menus.jsx'
@@ -188,6 +188,20 @@ export default function SheetView({ id }) {
     // Clicking a cell lets go of a selected chart.
     s.onGridDown = () => setChartSel(null)
     s.onToast = (text, kind) => toast(text, kind)
+    // Changes the server would not add to this spreadsheet (they were made
+    // offline on a state it can no longer place them on, or one a restored
+    // version has replaced) are never put into it. The workbook as this
+    // person had it, with them in it, becomes a spreadsheet of their own, so
+    // nothing they typed is lost and they can copy across what still
+    // matters. Resolves true once that copy is safe on the server.
+    s.onRefused = async ({ bytes, count }) => {
+      const title = `${docs.value.find((x) => x.id === id)?.title || 'Untitled'} (my unsaved changes)`
+      const { doc: copy, saved } = createDoc('sheet', { title, snapshot: await toBase64(new Blob([bytes])) })
+      keepImported(copy.id, bytes)
+      await saved
+      toast(`${count === 1 ? 'A change' : count + ' changes'} you made offline could not be added: this spreadsheet has changed too much since. Your version is saved as “${title}”.`, 'info', { label: 'Open it', run: () => navigate(docPath(copy)) })
+      return true
+    }
     s.onWidget = (w) => setFloating(w)
     // A link to a filter view (?fv=) opens it on this screen.
     s.view = new URLSearchParams(location.search).get('fv')

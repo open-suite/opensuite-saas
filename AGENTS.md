@@ -164,9 +164,39 @@ server order when someone else's edit lands in between (`apps/sheet-core.js`).
 A client offers a compacting snapshot only when its state equals a known
 sequence number. A spreadsheet's unconfirmed edits are kept on the device
 at once (`sheet-pending:<id>`, beside the confirmed copy `sheet:<id>`) and
-resent with their original op ids when it is opened again, so closing a
-sheet or tab while offline or reconnecting loses nothing; panels register
-half-typed text in `Sheet.beforeClose`.
+resent as they are when it is opened again, so closing a sheet or tab while
+offline or reconnecting loses nothing; panels register half-typed text in
+`Sheet.beforeClose`.
+
+Update ids are durable (`server/docops.go`): table `doc_ops` holds the id of
+every stored update, compaction leaves them, and only ids more than `opKeep`
+(16384) updates under the snapshot are forgotten; `docs.op_floor` is the
+sequence below which that has happened. So a resend is recognised after the
+room emptied, after compaction and after a restart. A spreadsheet sends
+message 11 (`base seq, op, data`), naming the sequence the edit was made on;
+an edit on top of unconfirmed ones names theirs. The server acknowledges a
+known id with its stored sequence, appends an unknown one made at or above
+the floor, and refuses the rest with message 12 (`op`): below the floor it
+cannot tell a new edit from one it stored and forgot, and a version restore
+raises the floor so edits made on the replaced state stay out. A refusal is
+remembered (negative sequence in `doc_ops`). A refused edit never reaches
+the shared sheet: the workbook as the person had it becomes a spreadsheet
+of their own ("… (my unsaved changes)") and a message says so
+(`Sheet.handOver`, `onRefused` in `sheet.jsx`). A tab on a bundle from
+before message 11 still sends message 1; its base is where its connection
+resumed from. Yjs documents have no base check. API and MCP writes to a
+spreadsheet are stored only if the sequence is still the one the engine
+read (`writeUpdate`), and run again otherwise.
+
+The sheet folds its log into the base whenever nothing is unconfirmed and
+the log has 150 diffs (`Sheet.fold`); only the author of the edit just
+confirmed, or a device that has just caught up, uploads the snapshot.
+While a connection catches up, arriving diffs are queued and the workbook
+is brought up to date once at `synced`; replays recalculate once
+(`replay` in `sheet-data.js`). Undo survives everything except a rebuild
+(why a collision must rebuild: `web/scripts/probe-engine.mjs`).
+`server/sheetsync_test.go` covers the server rules and
+`tests/e2e-sheet-sync.cjs` the sheet with two devices.
 
 A snapshot is a row of `doc_snaps` (`server/docsnaps.go`: `doc_id`, the
 sequence number it covers, the bytes), never a column of `docs`. Inside the
@@ -190,7 +220,7 @@ Sync message 10 is plain text from a client with edit rights, for the search
 index. The hello message is `peer, may write, index fresh, role` (role is
 one letter: o, e, c, v). A connection's right to write is fixed when it
 opens, so changing a document's sharing closes everyone else's connection
-(`Hub.rejoin`); they reconnect and the editor follows the new role. 11 to 15
+(`Hub.rejoin`); they reconnect and the editor follows the new role. 13 to 15
 are free.
 
 The editors say "Offline" only when `DocSocket` has had no connection for

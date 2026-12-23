@@ -77,6 +77,8 @@ async function selectRange(page, a, b) {
     await A.click('.grid-scroll', { position: cell(1, 1) })
     await A.keyboard.press('Alt+/')
     await A.waitForSelector('input[aria-label="Search the menus"]', { timeout: 5000 })
+    // The box takes the focus after the paint, which a background tab does late.
+    await until(A, () => document.activeElement?.getAttribute('aria-label') === 'Search the menus')
     await A.keyboard.type('bold')
     await A.keyboard.press('Enter')
     await until(A, () => window.__sheet.style().font.b)
