@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"log"
@@ -212,6 +213,26 @@ func (s *Server) handleSignupCheck(w http.ResponseWriter, r *http.Request) {
 	answer(map[bool]string{true: "That address is taken.", false: ""}[s.addressTaken(name+"@"+s.cfg.MailDomain)])
 }
 
+// signupRule is the sign-up mode in force and the code it takes. Sign-up is
+// closed unless the installation says otherwise, and a closed installation
+// with nobody in it yet would have no owner and no way to get one. So until
+// its first organisation exists it takes the setup code, which only someone
+// on the server can know: it is derived from the installation's secret, and
+// "opensuite setup-code" prints it (install.sh shows it after a fresh
+// install). The first organisation spends it.
+func (s *Server) signupRule() (mode, code string) {
+	if s.cfg.Signup != "closed" || s.claimed.Load() {
+		return s.cfg.Signup, s.cfg.SignupCode
+	}
+	var n int
+	if s.r.QueryRow(`SELECT count(*) FROM (SELECT 1 FROM orgs LIMIT 1)`).Scan(&n) != nil || n > 0 {
+		// Asked on every page until then, never again after.
+		s.claimed.Store(n > 0)
+		return "closed", ""
+	}
+	return "code", s.deriveHex("setup-code")[:20]
+}
+
 func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Org, Name, Username, Password, Code string
@@ -223,15 +244,18 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "bad request")
 		return
 	}
-	switch s.cfg.Signup {
-	case "closed":
-		fail(w, 403, "Sign-up is closed on this server.")
-		return
+	// Closed is the rule; open and code are the two ways out of it.
+	switch mode, code := s.signupRule(); mode {
+	case "open":
 	case "code":
-		if in.Code == "" || in.Code != s.cfg.SignupCode {
+		given := strings.TrimSpace(in.Code)
+		if given == "" || code == "" || subtle.ConstantTimeCompare([]byte(given), []byte(code)) != 1 {
 			fail(w, 403, "That invitation code is not valid.")
 			return
 		}
+	default:
+		fail(w, 403, "Sign-up is closed on this server.")
+		return
 	}
 	if !s.lim.allow("signup:"+clientIP(r), 5, time.Hour) {
 		fail(w, 429, "Too many sign-ups from this network. Try again later.")
@@ -331,7 +355,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id, hash, status string
-	err := s.r.QueryRow(`SELECT id, pw_hash, status FROM users WHERE email = ?`, email).Scan(&id, &hash, &status)
+	err := s.r.QueryRow(`SELECT id, pw_hash, status FROM users WHERE email = ? AND status != 'removing'`, email).Scan(&id, &hash, &status)
 	if err == sql.ErrNoRows {
 		hashPassword(in.Password) // keep timing uniform
 	}
@@ -440,10 +464,11 @@ func (s *Server) handleSetProfile(w http.ResponseWriter, r *http.Request, u *Use
 // inlined into the first HTML response and cached by the client, so no view
 // starts with a request.
 func (s *Server) boot(u *User) map[string]any {
+	signup, _ := s.signupRule()
 	base := map[string]any{
 		"domain":     s.cfg.Domain,
 		"mailDomain": s.cfg.MailDomain,
-		"signup":     s.cfg.Signup,
+		"signup":     signup,
 		// Set when organisations get <slug>.<suffix> (orgdomain.go).
 		"orgDomainSuffix": s.cfg.OrgDomainSuffix,
 	}
@@ -499,7 +524,8 @@ type Person struct {
 
 func (s *Server) people(orgID string) []Person {
 	out := []Person{}
-	rows, err := s.r.Query(`SELECT id, name, email, role, status, mx_local, last_seen, kind, photo FROM users WHERE org_id = ? ORDER BY name COLLATE NOCASE`, orgID)
+	// Someone being removed (removal.go) is on no list any more.
+	rows, err := s.r.Query(`SELECT id, name, email, role, status, mx_local, last_seen, kind, photo FROM users WHERE org_id = ? AND status != 'removing' ORDER BY name COLLATE NOCASE`, orgID)
 	if err != nil {
 		return out
 	}

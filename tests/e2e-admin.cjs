@@ -84,6 +84,26 @@ async function slow(page, pattern, fn) {
     if (role !== 'member') throw new Error('two quick role changes reached the server out of order: ' + role)
     ok('role changes show at once and reach the server in order')
 
+    // Removal asks first, the row leaves before the server answers, and the
+    // server ends with the person gone and nothing left completing.
+    await slow(page, '**/api/admin/users/*', async () => {
+      await page.click(`button[aria-label="Manage E2E ${stamp}"]`)
+      await page.click('text="Remove"')
+      await page.waitForSelector(`.modal h2:text-is("Remove E2E ${stamp}?")`, { timeout: 1000 })
+      const says = await page.textContent('.modal p')
+      if (!says.includes(`"E2E ${stamp}'s files"`)) throw new Error('the dialog does not say where their files go: ' + says)
+      await page.click('.modal button:text-is("Remove")')
+      await page.waitForSelector(`tr:has-text("E2E ${stamp}")`, { state: 'detached', timeout: 1000 })
+    })
+    await page.waitForTimeout(2500)
+    const after = await page.evaluate(() => fetch('/api/admin/overview').then((r) => r.json()))
+    const pending = after.removing.find((x) => x.id === made.person)
+    if (pending) throw new Error('the removal is still completing: ' + pending.error)
+    if (after.people.some((p) => p.id === made.person)) throw new Error('the removed person is still listed')
+    if (await page.$('h2:text-is("Still being removed")')) throw new Error('a finished removal is shown as still completing')
+    made.person = ''
+    ok('removal asks first, shows at once and completes')
+
     // Groups: Enter creates; members change at once, with nothing disabled.
     await page.click('a.tab[href="/admin/groups"]')
     await page.click('button:has-text("New group")')
