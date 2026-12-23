@@ -444,7 +444,13 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request, u *Use
 	}
 	// inherited: the change reaches what is inside a folder (where it is, who
 	// may open it, whether it is in the trash), not only the folder's own row.
+	// Such a change may take the item from people who could open it: who
+	// they are is read before anything is written.
 	inherited := false
+	var was []string
+	if in.Parent != nil || in.Access != nil || in.Trashed != nil || in.Shares != nil {
+		was = s.seenBy("n", id)
+	}
 	if in.Parent != nil && *in.Parent != n.Parent {
 		dest := *in.Parent
 		if code, msg := s.mayMove(u, role, n.Owner, n.Parent, dest); code != 0 {
@@ -501,7 +507,11 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request, u *Use
 		return
 	}
 	s.nodeShares(fresh)
-	s.driveChanged(u.OrgID, driveChange{"n", id, inherited && n.Kind == "folder"})
+	change := nodeChange(id)
+	if inherited {
+		change.deep, change.lost = n.Kind == "folder", was
+	}
+	s.driveChanged(u.OrgID, change)
 	ok(w, fresh)
 }
 
@@ -510,23 +520,28 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request, u *Use
 func (s *Server) purgeNode(orgID, id string) {
 	// Deep: a device drops what it held inside a folder that is gone. What
 	// someone may hold without the folders above it (heldApart) is named too.
-	changes := []driveChange{folderChange(id)}
+	// Each is told to those who could open it, read before anything goes.
+	changes := []driveChange{folderChange(id).lostBy(s.seenBy("n", id))}
 	var owner string
 	s.r.QueryRow(`SELECT owner_id FROM nodes WHERE id = ?`, id).Scan(&owner)
 	apart := func(kind, query, parent string) (ids []string) {
+		var named []string
 		rows, err := s.r.Query(query, owner, orgID, parent)
 		if err != nil {
 			return nil
 		}
-		defer rows.Close()
 		for rows.Next() {
 			var c string
-			var named bool
-			rows.Scan(&c, &named)
+			var is bool
+			rows.Scan(&c, &is)
 			ids = append(ids, c)
-			if named {
-				changes = append(changes, driveChange{kind, c, false})
+			if is {
+				named = append(named, c)
 			}
+		}
+		rows.Close()
+		for _, c := range named {
+			changes = append(changes, driveChange{kind: kind, id: c, lost: s.seenBy(kind, c)})
 		}
 		return ids
 	}
@@ -536,6 +551,8 @@ func (s *Server) purgeNode(orgID, id string) {
 	}
 	for _, n := range ids {
 		apart("d", `SELECT n.id, `+heldApart("doc")+` FROM docs n WHERE n.org_id = ?2 AND n.folder_id = ?3`, n)
+	}
+	for _, n := range ids {
 		s.w.Exec(`DELETE FROM doc_updates WHERE doc_id IN (SELECT id FROM docs WHERE folder_id = ?)`, n)
 		s.w.Exec(`DELETE FROM docs WHERE folder_id = ?`, n)
 		s.w.Exec(`DELETE FROM nodes WHERE id = ?`, n)

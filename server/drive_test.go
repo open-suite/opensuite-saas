@@ -843,13 +843,14 @@ func TestDriveQueryPlans(t *testing.T) {
 		args []any
 	}{
 		"version":            {`SELECT o.drive_seq, max(o.drive_floor, p.drive_floor), o.usage, o.plan FROM orgs o JOIN users p ON p.org_id = o.id WHERE p.id = ?`, []any{"u"}},
-		"changes":            {`SELECT kind, id, max(deep) FROM drive_changes WHERE org_id = ? AND seq > ? AND seq <= ? GROUP BY kind, id LIMIT ?`, []any{"o", 1, 9, 10}},
+		"changes": {`SELECT kind, id, max(deep), max(CASE lost WHEN '' THEN 0 WHEN '*' THEN 1 ELSE EXISTS(SELECT 1 FROM json_each(lost) WHERE value = ?1) END)
+			FROM drive_changes WHERE org_id = ?2 AND seq > ?3 AND seq <= ?4 GROUP BY kind, id LIMIT ?5`, []any{"u", "o", 1, 9, 10}},
 		"page of nodes":      {nodeSelect + `n.id > ?3 ORDER BY n.id LIMIT ?4`, []any{"u", "o", "", 10}},
 		"nodes by id":        {nodeSelect + `n.id IN (SELECT value FROM json_each(?3))`, []any{"u", "o", list}},
 		"nodes in folders":   {nodeSelect + `n.parent_id IN (SELECT value FROM json_each(?3))`, []any{"u", "o", list}},
 		"page of documents":  {docSelect + `d.id > ?3 ORDER BY d.id LIMIT ?4`, []any{"u", "o", "", 10}},
 		"documents by id":    {docSelect + `d.id IN (SELECT value FROM json_each(?3))`, []any{"u", "o", list}},
-		"recent documents":   {docSelect + `1 ORDER BY d.updated DESC LIMIT ?3 OFFSET ?4`, []any{"u", "o", 10, 0}},
+		"recent documents":   {docSelect + docsWithin + ` ORDER BY +d.updated DESC LIMIT ?3`, []any{"u", "o", 10}},
 		"documents filed in": {`SELECT id FROM docs WHERE folder_id IN (SELECT value FROM json_each(?))`, []any{list}},
 		"folder's nodes":     {`SELECT id FROM nodes WHERE org_id = ? AND parent_id = ?`, []any{"o", "f"}},
 		"meetings":           {`SELECT code FROM meetings WHERE org_id = ? AND owner_id = ? ORDER BY max(created, last_used) DESC LIMIT 50`, []any{"o", "u"}},
@@ -870,12 +871,18 @@ func TestDriveQueryPlans(t *testing.T) {
 		}
 		rows.Close()
 		t.Logf("%s:\n  %s", name, strings.Join(plan, "\n  "))
+		if name == "recent documents" && !strings.Contains(strings.Join(plan, "\n"), "nodes_folders (org_id=? AND parent_id=?)") {
+			t.Errorf("%s does not walk down the folders by their parent:\n  %s", name, strings.Join(plan, "\n  "))
+		}
 		for _, step := range plan {
-			// json_each is the list of ids itself; anything else scanned is a table read whole.
-			if strings.HasPrefix(step, "SCAN") && !strings.Contains(step, "json_each") {
+			// json_each is the list of ids itself, and the recent documents'
+			// subqueries are the person's own few (the folders they reach, the
+			// newest of theirs); anything else scanned is a table read whole.
+			own := strings.Contains(step, "json_each") || (name == "recent documents" && (step == "SCAN r" || step == "SCAN reach" || strings.HasPrefix(step, "SCAN (subquery-")))
+			if strings.HasPrefix(step, "SCAN") && !own {
 				t.Errorf("%s reads a whole table:\n  %s", name, strings.Join(plan, "\n  "))
 			}
-			if strings.Contains(step, "TEMP B-TREE FOR ORDER BY") && name != "meetings" {
+			if strings.Contains(step, "TEMP B-TREE FOR ORDER BY") && name != "meetings" && name != "recent documents" {
 				t.Errorf("%s sorts instead of reading in order:\n  %s", name, strings.Join(plan, "\n  "))
 			}
 		}

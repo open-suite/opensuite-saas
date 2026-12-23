@@ -17,6 +17,35 @@ import (
 type driveEvents struct {
 	mu   sync.Mutex
 	subs map[string]map[chan int64]struct{} // org id -> listeners
+	owed map[string]bool                    // org id -> a reset of its devices could not be written (driveReset)
+}
+
+func (d *driveEvents) owe(org string, owed bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.owed == nil {
+		d.owed = map[string]bool{}
+	}
+	if owed {
+		d.owed[org] = true
+	} else {
+		delete(d.owed, org)
+	}
+}
+
+func (d *driveEvents) owes(org string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.owed[org]
+}
+
+func (d *driveEvents) owing() (orgs []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for org := range d.owed {
+		orgs = append(orgs, org)
+	}
+	return orgs
 }
 
 func (d *driveEvents) listen(org string) (chan int64, func()) {

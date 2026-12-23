@@ -170,6 +170,12 @@ func (s *Server) handleDocUpdate(w http.ResponseWriter, r *http.Request, u *User
 		fail(w, 400, "bad request")
 		return
 	}
+	// A change of place, access or trash may take the document from people
+	// who could open it: who they are is read before anything is written.
+	change := docChange(id)
+	if in.Folder != nil || in.Access != nil || in.Trashed != nil || in.Shares != nil {
+		change = change.lostBy(s.seenBy("d", id))
+	}
 	if in.Folder != nil {
 		// Filing a document somewhere else: into a folder the caller may add
 		// to, or back to the top level of whoever owns it.
@@ -213,7 +219,7 @@ func (s *Server) handleDocUpdate(w http.ResponseWriter, r *http.Request, u *User
 			s.hub.rejoin(id, u.ID)
 		}
 	}
-	s.driveChanged(u.OrgID, docChange(id))
+	s.driveChanged(u.OrgID, change)
 	ok(w, map[string]bool{"ok": true})
 }
 
@@ -223,11 +229,12 @@ func (s *Server) handleDocDelete(w http.ResponseWriter, r *http.Request, u *User
 		fail(w, 403, "Only the owner can delete this document.")
 		return
 	}
+	change := docChange(id).lostBy(s.seenBy("d", id)) // who could open it, before it goes
 	s.w.Exec(`DELETE FROM docs WHERE id = ?`, id)
 	s.w.Exec(`DELETE FROM doc_updates WHERE doc_id = ?`, id)
 	s.w.Exec(`DELETE FROM doc_versions WHERE doc_id = ?`, id)
 	s.w.Exec(`DELETE FROM doc_editors WHERE doc_id = ?`, id)
-	s.driveChanged(u.OrgID, docChange(id))
+	s.driveChanged(u.OrgID, change)
 	ok(w, map[string]bool{"ok": true})
 }
 

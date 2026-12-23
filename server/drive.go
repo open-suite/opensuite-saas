@@ -24,6 +24,8 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 	"sort"
 	"strconv"
@@ -36,11 +38,19 @@ CREATE TABLE IF NOT EXISTS drive_changes(
   kind TEXT NOT NULL,
   id TEXT NOT NULL,
   deep INTEGER NOT NULL DEFAULT 0,
+  -- Who could open the item before a change that may have taken it from
+  -- them: '' nobody lost it, '*' anyone in the organisation, or a JSON list
+  -- of user ids. Only they are told it is gone.
+  lost TEXT NOT NULL DEFAULT '',
   PRIMARY KEY(org_id, seq, kind, id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS nodes_org_id ON nodes(org_id, id);
+CREATE INDEX IF NOT EXISTS nodes_folders ON nodes(org_id, parent_id) WHERE kind = 'folder';
 CREATE INDEX IF NOT EXISTS docs_org_id ON docs(org_id, id);
 CREATE INDEX IF NOT EXISTS docs_folder ON docs(folder_id);
+CREATE INDEX IF NOT EXISTS docs_owner ON docs(owner_id, updated DESC);
+CREATE INDEX IF NOT EXISTS docs_open ON docs(org_id, updated DESC) WHERE access = 'org';
+CREATE INDEX IF NOT EXISTS doc_shares_user ON doc_shares(user_id);
 CREATE INDEX IF NOT EXISTS blobs_org ON blobs(org_id);
 CREATE INDEX IF NOT EXISTS meetings_owner ON meetings(org_id, owner_id);
 `
@@ -121,6 +131,9 @@ func migrateDrive(w *sql.DB) error {
 			return err
 		}
 	}
+	if err := ensureColumn(w, "drive_changes", "lost", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	counted, err := hasColumn(w, "orgs", "usage")
 	if err != nil {
 		return err
@@ -159,60 +172,193 @@ type driveChange struct {
 	kind string // "n": a folder or file, "d": a document
 	id   string
 	deep bool
+	// Who could open the item before the change, when the change may have
+	// taken it from them (seenBy, asked before the rows are written): they,
+	// and nobody else, are told it is gone.
+	lost []string
 }
 
-func nodeChange(id string) driveChange   { return driveChange{"n", id, false} }
-func folderChange(id string) driveChange { return driveChange{"n", id, true} }
-func docChange(id string) driveChange    { return driveChange{"d", id, false} }
+func nodeChange(id string) driveChange   { return driveChange{kind: "n", id: id} }
+func folderChange(id string) driveChange { return driveChange{kind: "n", id: id, deep: true} }
+func docChange(id string) driveChange    { return driveChange{kind: "d", id: id} }
+
+// lostBy marks a change that may take the item out of someone's sight (a
+// share removed, a move, the trash, a delete) with who could open it before.
+func (c driveChange) lostBy(was []string) driveChange {
+	c.lost = was
+	return c
+}
+
+// everyone, alone in a list of people, stands for the whole organisation.
+const everyone = "*"
+
+// seenBy lists who can open a folder, file ("n") or document ("d") as it is
+// now: its owner, the people and groups it is shared with, and the same for
+// every folder above it; everyone when any of them is open to the
+// organisation. The trash is not looked at: these are the people who may
+// know the item exists.
+func (s *Server) seenBy(kind, id string) []string {
+	users := map[string]bool{}
+	add := func(query, of string) {
+		rows, err := s.r.Query(query, of)
+		if err != nil {
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var user string
+			if rows.Scan(&user) == nil {
+				users[user] = true
+			}
+		}
+	}
+	at := id
+	if kind == "d" {
+		var owner, access string
+		if s.r.QueryRow(`SELECT owner_id, access, folder_id FROM docs WHERE id = ?`, id).Scan(&owner, &access, &at) != nil {
+			return nil
+		}
+		if access == "org" {
+			return []string{everyone}
+		}
+		users[owner] = true
+		add(`SELECT user_id FROM doc_shares WHERE doc_id = ?1 UNION
+			SELECT m.user_id FROM doc_group_shares g JOIN mail_group_members m ON m.group_id = g.group_id WHERE g.doc_id = ?1`, id)
+	}
+	for depth := 0; at != "" && depth <= maxNodeDepth+2; depth++ {
+		var owner, access, parent string
+		if s.r.QueryRow(`SELECT owner_id, access, parent_id FROM nodes WHERE id = ?`, at).Scan(&owner, &access, &parent) != nil {
+			break
+		}
+		if access == "org" {
+			return []string{everyone}
+		}
+		users[owner] = true
+		add(`SELECT user_id FROM node_shares WHERE node_id = ?1 UNION
+			SELECT m.user_id FROM node_group_shares g JOIN mail_group_members m ON m.group_id = g.group_id WHERE g.node_id = ?1`, at)
+		at = parent
+	}
+	out := make([]string, 0, len(users))
+	for user := range users {
+		out = append(out, user)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// lostText is how drive_changes keeps a change's lost.
+func lostText(lost []string) string {
+	if len(lost) == 0 {
+		return ""
+	}
+	for _, user := range lost {
+		if user == everyone {
+			return everyone
+		}
+	}
+	return jsonList(lost)
+}
 
 // driveChanged raises the organisation's drive version, records what the new
 // version changed and tells its open Files screens. Call it once the rows
-// are written: a device then never holds a version without its changes.
+// are written: a device then never holds a version without its changes. A
+// change that could not be recorded is not left out silently: every device
+// of the organisation lists the drive again instead.
 func (s *Server) driveChanged(org string, changes ...driveChange) {
+	if err := s.driveRecord(org, changes); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		log.Printf("drive: a change in %s was not recorded (%v): its devices list the drive again", org, err)
+		s.driveReset(org, "")
+	}
+}
+
+func (s *Server) driveRecord(org string, changes []driveChange) error {
+	if s.drive.owes(org) {
+		return errors.New("an earlier change was not recorded either")
+	}
+	// The same item twice in one version keeps the wider change.
+	var order [][2]string
+	merged := map[[2]string]driveChange{}
+	for _, c := range changes {
+		key := [2]string{c.kind, c.id}
+		have, twice := merged[key]
+		if !twice {
+			order = append(order, key)
+		}
+		c.deep = c.deep || have.deep
+		c.lost = append(append([]string{}, have.lost...), c.lost...)
+		merged[key] = c
+	}
 	tx, err := s.w.Begin()
 	if err != nil {
-		return
+		return err
 	}
 	defer tx.Rollback()
 	var seq int64
-	if tx.QueryRow(`UPDATE orgs SET drive_seq = drive_seq + 1 WHERE id = ? RETURNING drive_seq`, org).Scan(&seq) != nil {
-		return
+	if err := tx.QueryRow(`UPDATE orgs SET drive_seq = drive_seq + 1 WHERE id = ? RETURNING drive_seq`, org).Scan(&seq); err != nil {
+		return err
 	}
-	for _, c := range changes {
-		// The same item twice in one version keeps the wider change.
-		tx.Exec(`INSERT INTO drive_changes(org_id, seq, kind, id, deep) VALUES(?,?,?,?,?)
-			ON CONFLICT(org_id, seq, kind, id) DO UPDATE SET deep = max(deep, excluded.deep)`, org, seq, c.kind, c.id, c.deep)
+	for _, key := range order {
+		c := merged[key]
+		if _, err := tx.Exec(`INSERT INTO drive_changes(org_id, seq, kind, id, deep, lost) VALUES(?,?,?,?,?,?)`, org, seq, c.kind, c.id, c.deep, lostText(c.lost)); err != nil {
+			return err
+		}
 	}
-	if tx.Commit() == nil {
-		s.drive.changed(org, seq)
+	if err := tx.Commit(); err != nil {
+		return err
 	}
+	s.drive.changed(org, seq)
+	return nil
 }
 
 // driveReset makes devices list the drive again: one person's (their view
-// changed through a group), or with user empty the whole organisation's.
+// changed through a group), or with user empty the whole organisation's. A
+// reset that cannot be written is owed: it is tried again before the next
+// change is recorded, and every hour.
 func (s *Server) driveReset(org, user string) {
-	tx, err := s.w.Begin()
+	whole := user == "" || s.drive.owes(org)
+	seq, err := func() (seq int64, err error) {
+		tx, err := s.w.Begin()
+		if err != nil {
+			return 0, err
+		}
+		defer tx.Rollback()
+		if err := tx.QueryRow(`UPDATE orgs SET drive_seq = drive_seq + 1 WHERE id = ? RETURNING drive_seq`, org).Scan(&seq); err != nil {
+			return 0, err
+		}
+		if whole {
+			if _, err = tx.Exec(`UPDATE orgs SET drive_floor = ? WHERE id = ?`, seq, org); err == nil {
+				_, err = tx.Exec(`DELETE FROM drive_changes WHERE org_id = ?`, org)
+			}
+		} else {
+			_, err = tx.Exec(`UPDATE users SET drive_floor = ? WHERE id = ? AND org_id = ?`, seq, user, org)
+		}
+		if err != nil {
+			return 0, err
+		}
+		return seq, tx.Commit()
+	}()
+	if errors.Is(err, sql.ErrNoRows) { // the organisation is gone, and its devices with it
+		s.drive.owe(org, false)
+		return
+	}
 	if err != nil {
+		log.Printf("drive: the devices of %s could not be told to list the drive again: %v", org, err)
+		s.drive.owe(org, true)
 		return
 	}
-	defer tx.Rollback()
-	var seq int64
-	if tx.QueryRow(`UPDATE orgs SET drive_seq = drive_seq + 1 WHERE id = ? RETURNING drive_seq`, org).Scan(&seq) != nil {
-		return
+	if whole {
+		s.drive.owe(org, false)
 	}
-	if user != "" {
-		tx.Exec(`UPDATE users SET drive_floor = ? WHERE id = ? AND org_id = ?`, seq, user, org)
-	} else {
-		tx.Exec(`UPDATE orgs SET drive_floor = ? WHERE id = ?`, seq, org)
-		tx.Exec(`DELETE FROM drive_changes WHERE org_id = ?`, org)
-	}
-	if tx.Commit() == nil {
-		s.drive.changed(org, seq)
-	}
+	s.drive.changed(org, seq)
 }
 
-// drivePrune forgets changes no device is answered from any more.
+// drivePrune forgets changes no device is answered from any more, and makes
+// good the resets that are owed. The floor is raised before the rows go: a
+// delta read around this is checked against the floor again (handleFileList).
 func (s *Server) drivePrune() {
+	for _, org := range s.drive.owing() {
+		s.driveReset(org, "")
+	}
 	s.w.Exec(`UPDATE orgs SET drive_floor = drive_seq - ?1 WHERE drive_floor < drive_seq - ?1`, driveLogKeep)
 	s.w.Exec(`DELETE FROM drive_changes WHERE seq <= (SELECT drive_floor FROM orgs WHERE id = drive_changes.org_id)`)
 }
@@ -232,7 +378,8 @@ func (s *Server) purgeTrashedDocs() {
 	}
 	rows.Close()
 	for org, list := range gone {
-		for _, c := range list {
+		for i, c := range list {
+			list[i] = c.lostBy(s.seenBy("d", c.id))
 			s.w.Exec(`DELETE FROM docs WHERE id = ?`, c.id)
 		}
 		s.driveChanged(org, list...)
@@ -535,23 +682,40 @@ func (s *Server) docSeen(u *User, id string) *Doc {
 	return nil
 }
 
-// recentDocs returns the user's n most recently changed documents: the
-// organisation's are read newest first until that many of theirs are found.
+// docsWithin is a condition on d: a document the person (?1, in organisation
+// ?2) may be able to open, found from their side and never by reading the
+// organisation's documents: their own and those open to the organisation
+// (the ?3 newest of each), those shared with them or with a group of theirs,
+// and those filed in a folder that is theirs, open, shared with them, or
+// inside one that is. docsSeen has the last word (the trash).
+const docsWithin = `d.id IN (
+	SELECT id FROM (SELECT id FROM docs WHERE owner_id = ?1 ORDER BY updated DESC LIMIT ?3)
+	UNION SELECT id FROM (SELECT id FROM docs WHERE org_id = ?2 AND access = 'org' ORDER BY updated DESC LIMIT ?3)
+	UNION SELECT doc_id FROM doc_shares WHERE user_id = ?1
+	UNION SELECT g.doc_id FROM doc_group_shares g JOIN mail_group_members m ON m.group_id = g.group_id WHERE m.user_id = ?1
+	UNION SELECT id FROM docs WHERE folder_id IN (
+		WITH RECURSIVE reach(id) AS (
+			SELECT n.id FROM nodes n WHERE n.org_id = ?2 AND n.kind = 'folder' AND (n.owner_id = ?1 OR n.access = 'org'
+				OR EXISTS(SELECT 1 FROM node_shares s WHERE s.node_id = n.id AND s.user_id = ?1)
+				OR EXISTS(SELECT 1 FROM node_group_shares g JOIN mail_group_members m ON m.group_id = g.group_id AND m.user_id = ?1 WHERE g.node_id = n.id))
+			UNION SELECT c.id FROM reach r CROSS JOIN nodes c WHERE c.org_id = ?2 AND c.parent_id = r.id AND c.kind = 'folder'
+		) SELECT id FROM reach))`
+
+// recentDocs returns the user's n most recently changed documents.
 func (s *Server) recentDocs(u *User, n int) []Doc {
-	const step = 400
 	t := s.nodeTree(u)
-	out := []Doc{}
-	for skip := 0; len(out) < n; skip += step {
-		list := t.readDocs(`1 ORDER BY d.updated DESC LIMIT ?3 OFFSET ?4`, step, skip)
-		out = append(out, t.docsSeen(list)...)
-		if len(list) < step {
-			break
+	for limit := n; ; limit *= 4 {
+		// +: sorted after the documents are found, not found by reading the
+		// organisation's in order.
+		list := t.readDocs(docsWithin+` ORDER BY +d.updated DESC LIMIT ?3`, limit)
+		out := t.docsSeen(list)
+		if len(out) >= n || len(list) < limit {
+			if len(out) > n {
+				out = out[:n]
+			}
+			return out
 		}
 	}
-	if len(out) > n {
-		out = out[:n]
-	}
-	return out
 }
 
 // --- the listing a device follows -------------------------------------------
@@ -571,25 +735,33 @@ type driveDelta struct {
 // driveDelta works out what changed for u after version since, up to seq.
 // It returns nil when that is more than one answer should carry.
 func (s *Server) driveDelta(u *User, since, seq int64) *driveDelta {
-	rows, err := s.r.Query(`SELECT kind, id, max(deep) FROM drive_changes WHERE org_id = ? AND seq > ? AND seq <= ? GROUP BY kind, id LIMIT ?`,
-		u.OrgID, since, seq, driveDeltaMax+1)
+	// lost: the change may have taken the item from this person, who could
+	// open it before.
+	rows, err := s.r.Query(`SELECT kind, id, max(deep), max(CASE lost WHEN '' THEN 0 WHEN '*' THEN 1
+			ELSE EXISTS(SELECT 1 FROM json_each(lost) WHERE value = ?1) END)
+		FROM drive_changes WHERE org_id = ?2 AND seq > ?3 AND seq <= ?4 GROUP BY kind, id LIMIT ?5`,
+		u.ID, u.OrgID, since, seq, driveDeltaMax+1)
 	if err != nil {
 		return nil
 	}
 	d := &driveDelta{Gone: []string{}, GoneDocs: []string{}, Deep: []string{}}
-	var nodeIDs, docIDs []string
+	var nodeIDs, docIDs, deepIDs []string
+	lost := map[string]bool{}
 	for count := 0; rows.Next(); count++ {
 		var kind, id string
-		var deep bool
-		if rows.Scan(&kind, &id, &deep) != nil || count == driveDeltaMax {
+		var deep, mine bool
+		if rows.Scan(&kind, &id, &deep, &mine) != nil || count == driveDeltaMax {
 			rows.Close()
 			return nil
+		}
+		if mine {
+			lost[id] = true
 		}
 		switch {
 		case kind == "d":
 			docIDs = append(docIDs, id)
 		case deep:
-			d.Deep = append(d.Deep, id)
+			deepIDs = append(deepIDs, id)
 			fallthrough
 		default:
 			nodeIDs = append(nodeIDs, id)
@@ -600,9 +772,13 @@ func (s *Server) driveDelta(u *User, since, seq int64) *driveDelta {
 	// Everything inside the folders changed deeply, a level at a time.
 	t := s.nodeTree(u)
 	found := t.read(`n.id IN (SELECT value FROM json_each(?3))`, jsonList(nodeIDs))
+	reached := map[string]bool{} // by a deep change: the folder itself or anything inside it
+	for _, id := range deepIDs {
+		reached[id] = true
+	}
 	walked := map[string]bool{}
-	filedIn := append([]string{}, d.Deep...)
-	for level := d.Deep; len(level) > 0; {
+	filedIn := append([]string{}, deepIDs...)
+	for level := deepIDs; len(level) > 0; {
 		for _, id := range level {
 			walked[id] = true
 		}
@@ -613,6 +789,7 @@ func (s *Server) driveDelta(u *User, since, seq int64) *driveDelta {
 		found = append(found, inside...)
 		level = nil
 		for _, n := range inside {
+			reached[n.ID] = true
 			if n.Kind == "folder" && !walked[n.ID] {
 				level = append(level, n.ID)
 				filedIn = append(filedIn, n.ID)
@@ -636,9 +813,12 @@ func (s *Server) driveDelta(u *User, since, seq int64) *driveDelta {
 		return nil
 	}
 
-	// Gone: what changed and is not seen (any more, or ever), and what is out
-	// of sight inside those folders that the person may hold without the
-	// folders above it, being theirs, shared with them or open to all.
+	// A person is told an item is gone only when they could open it before:
+	// the change took it from them (lost), or it is theirs, shared with them
+	// or open to all, and a deep change above it put it out of sight (they
+	// may hold it without the folders above it). Nobody learns the id of an
+	// item they never had; and a folder named gone is one whose contents,
+	// as far as the person still sees them, are in this answer.
 	d.Nodes = t.nodesSeen(found, true)
 	listed := map[string]bool{}
 	for _, n := range d.Nodes {
@@ -650,11 +830,18 @@ func (s *Server) driveDelta(u *User, since, seq int64) *driveDelta {
 			*list = append(*list, id)
 		}
 	}
+	for _, id := range deepIDs {
+		if listed[id] || lost[id] {
+			d.Deep = append(d.Deep, id)
+		}
+	}
 	for _, id := range nodeIDs {
-		gone(&d.Gone, id)
+		if lost[id] {
+			gone(&d.Gone, id)
+		}
 	}
 	for _, n := range found {
-		if roleOf(u, n.Owner, n.Access, n.share) != "" {
+		if reached[n.ID] && roleOf(u, n.Owner, n.Access, n.share) != "" {
 			gone(&d.Gone, n.ID)
 		}
 	}
@@ -664,7 +851,9 @@ func (s *Server) driveDelta(u *User, since, seq int64) *driveDelta {
 		listed[doc.ID] = true
 	}
 	for _, id := range docIDs[:changedDocs] {
-		gone(&d.GoneDocs, id)
+		if lost[id] {
+			gone(&d.GoneDocs, id)
+		}
 	}
 	for _, doc := range read {
 		if doc.Role != "" {
@@ -697,7 +886,12 @@ func (s *Server) handleFileList(w http.ResponseWriter, r *http.Request, u *User)
 			ok(w, out)
 			return
 		default:
-			d = s.driveDelta(u, since, st.seq)
+			// The record of changes may have been trimmed, or the drive reset,
+			// between the floor being read and the changes: the floor is
+			// raised before any row goes, so a second look at it tells.
+			if d = s.driveDelta(u, since, st.seq); since < s.driveState(u).floor {
+				d = nil
+			}
 		}
 		if d == nil {
 			out["resync"] = true

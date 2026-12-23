@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS mail_group_members(
   role TEXT NOT NULL,
   PRIMARY KEY(group_id, user_id)
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS mail_group_members_user ON mail_group_members(user_id);
 `
 
 func init() {

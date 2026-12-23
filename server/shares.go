@@ -156,13 +156,17 @@ func (s *Server) groupShares(groupID string) []driveChange {
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var c driveChange
 		if rows.Scan(&c.kind, &c.id) == nil {
 			c.deep = c.kind == "n"
 			out = append(out, c)
 		}
+	}
+	rows.Close()
+	// Its members may lose each: who could open it, while the group is there.
+	for i, c := range out {
+		out[i].lost = s.seenBy(c.kind, c.id)
 	}
 	return out
 }

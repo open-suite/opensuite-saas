@@ -51,8 +51,14 @@ however useful it is; find a way that keeps the speed or leave it out.
   flight. A new write path that changes what someone sees in the drive must
   call `driveChanged` (a folder change that reaches its contents:
   `folderChange`), or `driveReset` when it cannot say what changed (group
-  membership: that person; removing a person: the organisation). The delta
-  cases are in `TestDriveDeltas`: add the new case there.
+  membership: that person; removing a person: the organisation). A change
+  that may take an item out of someone's sight (a share or the organisation's
+  access removed, a move, the trash, a delete) reads who could open it
+  before anything is written and records them with the change:
+  `change.lostBy(s.seenBy(kind, id))`. Only they are told the item is gone;
+  nobody is sent the id of an item they never could open
+  (`TestDriveUnseenChanges`). The delta cases are in `TestDriveDeltas`: add
+  the new case there.
 - New documents, sheets and meetings mint their id on the client and open at
   once; the server call happens behind (`lib/docs.js`).
 - The three heavy chunks (editor, sheet, call) load at idle and then
