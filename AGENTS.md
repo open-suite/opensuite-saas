@@ -122,10 +122,21 @@ leaves the site only when the app has nothing behind.
   assets found through the any-cache fallback). So any load or reload after
   the download starts on the new build: never "two reloads". A page started
   on the waiting build ignores the older worker's answers (`e.source`).
-- **Old pages keep working.** A deploy's `rsync --delete` removes the old
-  build's files, so the worker keeps the previous build's cache
+- **Old pages keep working.** The worker keeps the previous build's cache
   (`opensuite-meta` remembers which) and falls back to any cache for
-  `/assets/`; the build before that is deleted.
+  `/assets/`; the build before that is deleted. On the server each release
+  has its own web build, and the files under `/assets/` of the release before
+  it are linked into it for 14 days after the last build that had them
+  (`release_link_assets` in `deploy/release.sh`), so a page with no worker
+  yet still finds the chunks of the build it started on.
+- **A rolled-back deploy is one more update.** The version is a hash of the
+  build, not a counter, so when the server goes back to the earlier release
+  its `sw.js` is simply different again: the browser installs it, pages on
+  the build that was taken back are offered it, and a page still on the
+  earlier build withdraws its prompt (`verdict` in `lib/update.js`: the
+  newest worker has the page's own build). The failed release's `/assets/`
+  files are linked into the release that is restored, for a page that
+  started on it meanwhile.
 - **Nothing lost.** Update calls every `beforeUpdate` function and reloads
   only when all have settled (10 s at most; otherwise the toast says changes
   are not saved yet and stays): each `DocSocket` waits for the server to
@@ -839,7 +850,7 @@ Admin → Import mail), CLI `opensuite mail-import`.
     restart like a queued job.
   - Kenton Asian uses it: kentonasian@gmail.com → shared@kentonasian.com,
     since 2026-06-07, following.
-- **On the box:** `(set -a; . /etc/opensuite/opensuite.env; . /etc/opensuite/secrets.env; set +a; /opt/opensuite/bin/opensuite mail-import --to <address> --host <imap host> --user <login> --password-file <file> [--folders INBOX,Sent] [--since YYYY-MM-DD] [--dry-run])`.
+- **On the box:** `(set -a; . /etc/opensuite/opensuite.env; . /etc/opensuite/secrets.env; set +a; /opt/opensuite/current/bin/opensuite mail-import --to <address> --host <imap host> --user <login> --password-file <file> [--folders INBOX,Sent] [--since YYYY-MM-DD] [--dry-run])`.
   It never stores the password, prints progress every 5 s and a summary at
   the end, and shows up in the UI's list like any other import.
 
@@ -905,6 +916,84 @@ go-imap gotchas:
   restores that. nginx on Ubuntu 24.04 is 1.24: `listen ... http2`, not
   `http2 on`.
 
+## Deploys: settings, releases, rollback (added 2026-12-22)
+
+`deploy/deploy.sh`, `deploy/install.sh`, `deploy/release.sh`,
+`server/settings.go`, `server/health.go`, `tests/deploy-release.sh`.
+
+- **Settings live on the server**, in `/etc/opensuite/opensuite.env`, and a
+  deploy merges into them (`opensuite settings merge`, run by `install.sh`
+  from the build it is installing). A setting changes only when its
+  variable is set, and not empty, in the shell that runs `deploy.sh`; one
+  that is not passed keeps its value, the optional mail-domain argument
+  included. Nothing is blanked by leaving it out. To take a value away,
+  name it: `OS_CLEAR=OS_DEMO,OS_DEMO_PUBLIC deploy/deploy.sh ...` (it goes
+  back to its default if it has one). The merge prints each setting it
+  changes (`settings: OS_SIGNUP: open -> closed`; secrets as "not shown"),
+  refuses a value the shell and systemd would read differently (spaces,
+  quotes, `$`; put those in a `file:` setting) and an unknown sign-up mode,
+  and leaves every other line of the file alone. A value the file already
+  holds is never judged again. So: a routine release passes no settings,
+  and a deploy line names only what it changes. Read the output's
+  `settings:` lines before walking away from a deploy.
+- **Fresh install defaults**: sign-up closed, mail domain and mail host the
+  web domain. The installer's own settings (`OS_WEB`, `OS_LISTEN`, the
+  engines' addresses, the server's public addresses) are passed on every
+  run, so they follow the script.
+- **Sign-up is closed unless the installation says `open` or `code`**, in
+  `install.sh` and in the server, which does not start on any other value.
+  Until 2026-12-22 the default was open, and that default was the only way
+  an installation got its first owner (the public sign-up page; there is no
+  command or seed). Now a closed installation with no organisation takes
+  one sign-up with a setup code: 20 characters derived from `OS_SECRET`
+  (`signupRule` in `server/auth.go`), printed by `opensuite setup-code` and
+  shown by `install.sh` at the end of a fresh install. The sign-up page
+  shows its invitation-code field for it. The first organisation spends it.
+- **Health**: `GET /api/health`, no sign-in, no data. 200 when the process
+  serves and reads its database, 503 when it cannot. `engines` reports
+  mail, chat and video separately (asked on loopback, remembered 5 s) and
+  never changes the status: an engine being down must not take back a
+  release of the app. `install.sh` warns when one is down.
+- **Releases**: the binary, the web build and the content engine are one
+  release, `/opt/opensuite/releases/<UTC time>-<hash of the build>/`, and
+  `/opt/opensuite/current` points at the one in use (systemd's `ExecStart`,
+  nginx's `root`, `OS_WEB`). A deploy stages the release, runs `mail-setup`
+  with it, configures nginx, then switches the link in one rename, restarts
+  the app and asks the health route for up to 45 s; healthy means it
+  answers and, 3 s later, still does as the same process. Otherwise the
+  link and the settings file go back to what they were, the app is
+  restarted and checked again, the failed release is removed and the
+  deploy exits non-zero. The same build deployed again makes no release
+  and restarts nothing. Five releases are kept. An installation from
+  before releases is adopted as `00000000-000000-adopted` on its first
+  deploy and its old `bin/`, `web/`, `dist-headless/` are removed once that
+  deploy is accepted.
+- **Going back by hand**: `ls /opt/opensuite/releases`, then
+  `ln -sfn releases/<id> /opt/opensuite/current.new && mv -T /opt/opensuite/current.new /opt/opensuite/current && systemctl restart opensuite`.
+- **What a rollback does not undo.** Database migrations: `mail-setup` and
+  the new binary run them before the probe, and the earlier release then
+  runs on the migrated database, so a migration must leave the previous
+  release working (add, do not rename or drop, in the release that first
+  needs it). Engine upgrades, the Node runtime, the systemd unit and the
+  nginx file are not versioned either. The mail engine's default domain
+  and relay are applied again from the restored settings.
+- **Downloads are pinned.** pandoc, the three engines and Node are checked
+  against a SHA-256 in `install.sh` before anything is installed or
+  unpacked (`fetch`), and a mismatch stops the deploy. Changing a version
+  means changing its two sums (x86_64 and arm64) in the same commit: take
+  them from the project's checksum file where it has one (LiveKit
+  `checksums.txt`, Node `SHASUMS256.txt`, Stalwart `<asset>.sigstore.json`),
+  otherwise from the asset itself and GitHub's recorded digest
+  (`gh api repos/<owner>/<repo>/releases/tags/<tag> --jq '.assets[] | [.name, .digest]'`).
+  `dev/mail.sh` pins the mail engine the same way.
+- **Checks.** `tests/deploy-release.sh` runs the merge, staging, switch,
+  probe, rollback, pruning and the adoption of an old installation against
+  a scratch directory with the real binary (no root, no systemd; on macOS
+  it needs GNU coreutils first in `PATH`). CI (`.github/workflows/ci.yml`)
+  runs it with `go vet`, `go test ./...`, the web build, `tests/*-unit.mjs`
+  and shellcheck on every push and pull request; it has no secrets and
+  deploys nothing.
+
 ## Test deployment
 
 - `https://office.demo.opensuite.online` on `95.217.109.206`, now a
@@ -915,7 +1004,10 @@ go-imap gotchas:
 - An unused organisation "Kenton Asian" (`4568p3mjep`) is left there from
   a mix-up; Kenton Asian has its own installation (below).
 - Deploy: `OS_OPERATORS=ops@ops.opensuite.online OS_DEMO_PUBLIC=ada OS_SIGNUP=open OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_DEMO=file:/etc/opensuite/demo OS_ORG_DOMAIN_SUFFIX=opensuite.online OS_MAIL_HOST=mail.opensuite.online OS_WEB_ALIASES=demo.opensuite.online deploy/deploy.sh root@95.217.109.206 office.demo.opensuite.online file:/etc/opensuite/acme-email demo.opensuite.online`
-  The settings are rewritten on every deploy, so pass all of them each time.
+  That line is the record of the settings it runs with. They live on the
+  box and a deploy keeps them, so a release is the same line with no
+  variables in front, and the last argument (the mail domain) may be left
+  off; see "Deploys" below.
   `/etc/opensuite/demo` names "Analytical Engines" (`j7axt4urdx`) and the
   two demo passwords. ada's password is public (`OS_DEMO_PUBLIC`), so ada is
   no longer an operator and the server refuses to start if she is.
@@ -1005,7 +1097,8 @@ go-imap gotchas:
   `install.sh` now sets `NEEDRESTART_SUSPEND=1`; keep it.
 - Let's Encrypt allows 5 failed validations per host per hour. Make sure
   `/.well-known/acme-challenge/` reaches the app before restarting it on a new
-  host.
+  host. `install.sh` configures nginx before it starts or restarts the app
+  for that reason; keep that order.
 - nginx `include` globs: `opensuite-plain-*.conf` and `opensuite-tls-*.conf`
   must not match each other.
 - Background test tabs never get focus; the checks use a synthetic camera and
