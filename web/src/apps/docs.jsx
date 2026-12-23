@@ -93,7 +93,7 @@ export function openImport(made, folder = '', create = createDoc) {
   return out
 }
 
-function toBase64(file) {
+export function toBase64(file) {
   return new Promise((resolve) => {
     const r = new FileReader()
     r.onload = () => resolve(r.result.split(',')[1])
