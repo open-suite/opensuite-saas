@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -42,6 +44,7 @@ type Config struct {
 
 	LiveKitKey    string
 	LiveKitSecret string
+	LiveKitURL    string // internal, e.g. http://127.0.0.1:7880; only asked whether it is up (health.go)
 
 	MatrixURL    string // internal, e.g. http://127.0.0.1:8008
 	MatrixName   string // server_name
@@ -77,6 +80,9 @@ type Server struct {
 	ops    []*apiOp       // the public API (api.go), also served as MCP tools
 	engine *contentEngine // reads and writes document content (engine.go)
 	demo   *demoConfig    // nil when there is no demo organisation
+
+	health  engineHealth // which engines answered a moment ago (health.go)
+	claimed atomic.Bool  // an organisation exists, so the setup code is spent (auth.go)
 
 	baseCtx context.Context // the server's lifetime; background mail imports run under it
 	// Tests only: import from any address (the fake source is on loopback)
@@ -132,13 +138,18 @@ func (s *Server) deriveHex(purpose string) string { return hex.EncodeToString(s.
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
+	// "opensuite settings merge <file> ..." is run by the installer before
+	// anything is configured (settings.go).
+	if len(os.Args) >= 2 && os.Args[1] == "settings" {
+		os.Exit(settingsCLI(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	cfg := Config{
 		Domain:        strings.ToLower(env("OS_DOMAIN", "localhost")),
 		Listen:        env("OS_LISTEN", "127.0.0.1:8600"),
 		DataDir:       env("OS_DATA", "./data"),
 		WebDir:        env("OS_WEB", "../web/dist"),
 		Secret:        []byte(env("OS_SECRET", "")),
-		Signup:        env("OS_SIGNUP", "open"),
+		Signup:        env("OS_SIGNUP", "closed"),
 		SignupCode:    env("OS_SIGNUP_CODE", ""),
 		Aliases:       splitList(env("OS_WEB_ALIASES", "")),
 		PublicIPs:     splitList(env("OS_PUBLIC_IPS", "")),
@@ -147,7 +158,8 @@ func main() {
 		DemoPublic:    env("OS_DEMO_PUBLIC", ""),
 		LiveKitKey:    env("OS_LIVEKIT_KEY", ""),
 		LiveKitSecret: env("OS_LIVEKIT_SECRET", ""),
-		MatrixURL:     strings.TrimRight(env("OS_MATRIX_URL", ""), "/"),
+		LiveKitURL:    strings.TrimRight(env("OS_LIVEKIT_URL", ""), "/"),
+		MatrixURL:    strings.TrimRight(env("OS_MATRIX_URL", ""), "/"),
 		MatrixSecret:  env("OS_MATRIX_SECRET", ""),
 		MailURL:       strings.TrimRight(env("OS_MAIL_URL", ""), "/"),
 		MailAdmin:     env("OS_MAIL_ADMIN", ""),
@@ -163,6 +175,10 @@ func main() {
 	cfg.PushTestService = strings.TrimRight(env("OS_PUSH_TEST_SERVICE", ""), "/")
 	if len(cfg.Secret) < 32 {
 		log.Fatal("OS_SECRET must be set to at least 32 characters")
+	}
+	// A mistyped mode must not be read as any of the three.
+	if !slices.Contains(signupModes, cfg.Signup) {
+		log.Fatalf("OS_SIGNUP must be open, code or closed, not %q", cfg.Signup)
 	}
 	for _, d := range []string{cfg.DataDir, cfg.DataDir + "/blobs", cfg.CertDir} {
 		if err := os.MkdirAll(d, 0o750); err != nil {
@@ -189,6 +205,16 @@ func main() {
 			log.Fatal(err)
 		}
 		log.Print("mail engine configured")
+		return
+	}
+
+	// "opensuite setup-code" prints the code that makes this installation's
+	// first organisation, and nothing once it has one or when sign-up is not
+	// closed (auth.go). The installer shows it after a fresh install.
+	if len(os.Args) == 2 && os.Args[1] == "setup-code" {
+		if mode, code := s.signupRule(); mode == "code" && cfg.Signup == "closed" {
+			fmt.Println(code)
+		}
 		return
 	}
 
@@ -277,6 +303,9 @@ func main() {
 
 func (s *Server) routes() http.Handler {
 	m := http.NewServeMux()
+
+	// is this process serving? (health.go)
+	m.HandleFunc("GET /api/health", s.handleHealth)
 
 	// identity
 	m.HandleFunc("GET /api/boot", s.handleBoot)

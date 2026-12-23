@@ -41,11 +41,24 @@ function ask() {
   newest()?.postMessage('os-version')
 }
 
+// What a worker's os-version answer means to a page running the build
+// `mine`. Only the newest worker speaks for what is on the device: a page
+// that was started on a waiting build hears the older one in charge too.
+// The newest build being the page's own is an answer as well: there is
+// nothing to switch to. That happens when a deploy is rolled back
+// (deploy/release.sh): the server offers the earlier build again, the browser
+// takes it like any update, and a page still on that build must stop
+// offering the one that was taken back.
+export function verdict(mine, version, fromNewest) {
+  if (!mine || !version || !fromNewest) return 'ignore'
+  return version === mine ? 'current' : 'newer'
+}
+
 function heard(e) {
   const { version, required } = e.data
-  // Only the newest worker speaks for what is on the device: a page that was
-  // started on a waiting build hears the older one in charge too.
-  if (!mine || !version || version === mine || e.source !== newest()) return
+  const what = verdict(mine, version, e.source === newest())
+  if (what === 'current' && update.value && !applying) update.value = null
+  if (what !== 'newer') return
   update.value = { required: !!required, saving: update.value?.saving || false }
   // An update the operator marked as required is applied as soon as nobody
   // is looking (the tab hidden, the app in the background).
