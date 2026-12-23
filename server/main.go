@@ -405,7 +405,7 @@ func (s *Server) janitor(ctx context.Context) {
 			return
 		case <-t.C:
 			s.sessionsExpire()
-			s.w.Exec(`DELETE FROM docs WHERE trashed > 0 AND trashed < ?`, now()-30*86400)
+			s.purgeTrashedDocs()
 			s.w.Exec(`DELETE FROM doc_updates WHERE doc_id NOT IN (SELECT id FROM docs)`)
 			s.filesJanitor()
 			s.w.Exec(`DELETE FROM doc_versions WHERE doc_id NOT IN (SELECT id FROM docs)`)

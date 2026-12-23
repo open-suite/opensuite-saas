@@ -22,7 +22,7 @@ import { Home } from './apps/home.jsx'
 import { Drive, FilePicker, AttachmentPreview } from './apps/files.jsx'
 import { warmPdf } from './lib/pdf.js'
 import { PublicLink } from './apps/public.jsx'
-import { startFiles } from './lib/files.js'
+import { startFiles, syncFiles } from './lib/files.js'
 import { Mail, ComposeWindow, prewarm as prewarmMail } from './apps/mail.jsx'
 import { Chat, lastChat } from './apps/chat.jsx'
 import { MeetHome } from './apps/meet.jsx'
@@ -238,6 +238,7 @@ function refreshBootSoon() {
   if (Date.now() - lastRefresh < 60000) return
   lastRefresh = Date.now()
   refreshBoot()
+  syncFiles() // documents and files changed elsewhere meanwhile
 }
 
 // The service worker, and offering a newer build when one is deployed.

@@ -144,20 +144,32 @@ export function holdPdf(file) {
   const local = 'local:' + ++held
   let key = local
   let bytes = null
+  let reading = null
   if (file.size <= PREFETCH_MAX) {
-    file.arrayBuffer().then((b) => {
+    reading = file.arrayBuffer().then((b) => {
       bytes = new Uint8Array(b)
-      if (!key) return
+      if (!key) return bytes
       keep(key, bytes)
       if (key !== local) store(key, bytes)
       loadViewer().then((m) => key && mem.get(key) === bytes && m.preopen(key, bytes))
-    }, () => {})
+      return bytes
+    })
+    reading.catch(() => {})
   }
   return {
     as(to) {
       const from = key
       key = to
-      if (!bytes) return // still being read: filed under `to` when it is
+      if (!bytes) {
+        // Still being read: filed under `to` when it is. A small upload can
+        // end first; a click then waits for the read, not for the server.
+        if (to && reading) {
+          const read = reading.finally(() => inflight.delete(to))
+          read.catch(() => {})
+          inflight.set(to, read)
+        }
+        return
+      }
       if (mem.get(from) === bytes) {
         mem.delete(from)
         memSize -= bytes.byteLength

@@ -176,7 +176,7 @@ func (s *Server) removalBegin(t *User, heir string) error {
 	for _, id := range docs {
 		s.hub.rejoin(id, "")
 	}
-	s.drive.changed(t.OrgID)
+	s.driveReset(t.OrgID, "") // owners and shares changed across the drive: every device lists it again
 	go s.refreshPolicies(t.OrgID) // restricted groups no longer hear from the address
 	return nil
 }
@@ -438,6 +438,6 @@ func (s *Server) repairStranded() {
 		changed[org] = true
 	}
 	for org := range changed {
-		s.drive.changed(org)
+		s.driveReset(org, "")
 	}
 }
