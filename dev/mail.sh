@@ -16,15 +16,25 @@ SETUP_PORT=8447
 mkdir -p "$DEV/bin" "$DIR/data"
 
 if [ ! -x "$BIN" ]; then
+  # Each asset with its SHA-256 for exactly $VERSION, from the release's
+  # signature bundles (<asset>.tar.gz.sigstore.json), as in deploy/install.sh:
+  # a different file is not unpacked.
   case "$(uname -s)-$(uname -m)" in
-    Darwin-arm64) asset=stalwart-aarch64-apple-darwin ;;
-    Darwin-x86_64) asset=stalwart-x86_64-apple-darwin ;;
-    Linux-x86_64) asset=stalwart-x86_64-unknown-linux-gnu ;;
-    Linux-aarch64) asset=stalwart-aarch64-unknown-linux-gnu ;;
+    Darwin-arm64) asset=stalwart-aarch64-apple-darwin sha256=c5183bcd29f635cd7bbdf03714dd1974fec8e6557c1c0636be9d8c8e39ae7fd2 ;;
+    Darwin-x86_64) asset=stalwart-x86_64-apple-darwin sha256=37cf083326fed8e931ffdc641a93a288398ac5b143cf69b62d0705f81e318361 ;;
+    Linux-x86_64) asset=stalwart-x86_64-unknown-linux-gnu sha256=e15ac79fbc9a80828bc6563bd1576245fcef66497ed5636d466a7f0c79912a19 ;;
+    Linux-aarch64) asset=stalwart-aarch64-unknown-linux-gnu sha256=a278a105537f22a316b0f0653e4f263a0ebf0b8eddbac2e390cb2b87e8dba57b ;;
     *) echo "no mail engine build for this platform" >&2; exit 1 ;;
   esac
   mkdir -p "$DIR/download"
-  curl -fsSL "https://github.com/stalwartlabs/stalwart/releases/download/$VERSION/$asset.tar.gz" | tar -xz -C "$DIR/download" stalwart
+  curl -fsSL -o "$DIR/download/$asset.tar.gz" "https://github.com/stalwartlabs/stalwart/releases/download/$VERSION/$asset.tar.gz"
+  if ! echo "$sha256  $DIR/download/$asset.tar.gz" | shasum -a 256 -c - >/dev/null; then
+    rm -f "$DIR/download/$asset.tar.gz"
+    echo "the mail engine download is not the file this script pins (expected sha256 $sha256)" >&2
+    exit 1
+  fi
+  tar -xzf "$DIR/download/$asset.tar.gz" -C "$DIR/download" stalwart
+  rm -f "$DIR/download/$asset.tar.gz"
   install -m 755 "$DIR/download/stalwart" "$BIN"
 fi
 

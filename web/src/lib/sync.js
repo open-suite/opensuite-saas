@@ -1,12 +1,21 @@
 // Client side of the document sync protocol (see server/docs.go). One class
-// serves both editors: it delivers the server's ordered log, tags each local
+// serves every editor: it delivers the server's ordered log, tags each local
 // update with an id, resends anything unacknowledged after a reconnect and
 // recognises its own updates when they come back.
+//
+// Text documents and slides send UPDATE frames: Yjs updates, which merge in
+// any order. A spreadsheet's updates only mean something in the server's
+// order, so it is opened `ordered` and sends EDIT frames, which also say
+// which sequence the edit was made on. The server stores each id for good
+// (server/docops.go), so a frame resent days later is acknowledged, not
+// stored again, and one made on a state too old to tell is refused (STALE).
 
 import { beforeUpdate } from './update.js'
 
 const UPDATE = 1, AWARENESS = 2, SNAPSHOT = 3, SYNCED = 4, ACK = 5, BASE = 6, LEAVE = 7, HELLO = 8, TITLE = 9
 const TEXT = 10 // the document's plain text, for the server's search index
+const EDIT = 11 // c->s: base seq, op id, data: an ordered update
+const STALE = 12 // s->c: op id: that update was refused
 // The hello's last byte: the role this connection was opened with.
 const roles = { 111: 'owner', 101: 'edit', 99: 'comment', 118: 'view' }
 const OFFLINE_AFTER = 4000 // ms without a connection before the editors say "Offline"
@@ -32,6 +41,32 @@ function readVarint(buf, pos) {
 }
 
 const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+
+// readFrame takes an update frame apart (either kind): its op id (hex), what
+// it carries and, for an ordered one, the sequence it was made on.
+export function readFrame(frame) {
+  const [base, at] = frame[0] === EDIT ? readVarint(frame, 1) : [undefined, 1]
+  return { op: hex(frame.subarray(at, at + 8)), bytes: frame.subarray(at + 8), base }
+}
+
+// editFrame is an ordered update made on the state at sequence base. The
+// base is part of the frame for good: resent however much later, it still
+// says what the edit was made on.
+export function editFrame(base, op, bytes) {
+  const head = [EDIT, ...writeVarint(base)]
+  const frame = new Uint8Array(head.length + 8 + bytes.length)
+  frame.set(head, 0)
+  frame.set(op, head.length)
+  frame.set(bytes, head.length + 8)
+  return frame
+}
+
+// rebased is a frame kept on the device by an app from before EDIT frames,
+// as an EDIT frame made on base: the sequence of the device copy it was kept
+// beside, which is what it was made on, or older.
+export function rebased(frame, base) {
+  return frame[0] === UPDATE ? editFrame(base, frame.subarray(1, 9), frame.subarray(9)) : frame
+}
 
 // fetchState downloads a document's whole state in one request, without a
 // live connection: { base: bytes, updates: [bytes], seq }.
@@ -60,17 +95,23 @@ async function fetchFrames(url) {
 }
 
 export class DocSocket {
-  // handlers: base(seq, bytes), update(seq, bytes, mine), synced(seq),
+  // handlers: base(seq, bytes), update(seq, bytes, mine, op), synced(seq),
+  //           ack(seq, op, had), stale(op),
   //           awareness(peer, bytes), leave(peer), hello(peer, canEdit, role),
   //           title(text), offline(bool)
+  // ack's `had` says the update was stored at a sequence this device has
+  // already taken in (inside the base, or the device copy): it was stored
+  // on an earlier connection and the acknowledgement never arrived.
   // pending: update frames a previous session sent (or meant to send) but
-  // never saw confirmed, kept on the device; they are sent again with their
-  // original ids, so the server stores each only once.
-  constructor(id, handlers, since = 0, ready = Promise.resolve(), pending = []) {
+  // never saw confirmed, kept on the device; they are sent again as they
+  // are, so the server stores each only once.
+  // ordered: the document's updates depend on the server's order.
+  constructor(id, handlers, since = 0, ready = Promise.resolve(), pending = [], { ordered = false } = {}) {
     this.id = id
     this.h = handlers
     this.seq = since
-    this.pending = new Map(pending.map((f) => [hex(f.subarray(1, 9)), f])) // op id (hex) -> framed payload, send order
+    this.ordered = ordered
+    this.pending = new Map(pending.map((f) => [readFrame(f).op, f])) // op id (hex) -> frame, send order
     this.synced = false
     this.closed = false
     this.retry = 0
@@ -138,12 +179,18 @@ export class DocSocket {
       const op = hex(m.subarray(p, p + 8))
       const mine = this.pending.delete(op)
       this.seq = seq
-      this.h.update?.(seq, m.subarray(p + 8), mine)
+      this.h.update?.(seq, m.subarray(p + 8), mine, op)
     } else if (type === ACK) {
       const [seq, p] = readVarint(m, 1)
-      this.pending.delete(hex(m.subarray(p, p + 8)))
+      const op = hex(m.subarray(p, p + 8))
+      this.pending.delete(op)
+      const had = seq <= this.seq
       this.seq = Math.max(this.seq, seq)
-      this.h.ack?.(seq)
+      this.h.ack?.(seq, op, had)
+    } else if (type === STALE) {
+      const op = hex(m.subarray(1, 9))
+      this.pending.delete(op)
+      this.h.stale?.(op)
     } else if (type === BASE) {
       const [seq, p] = readVarint(m, 1)
       this.seq = seq
@@ -179,15 +226,25 @@ export class DocSocket {
   }
 
   // sendUpdate queues a local change; it is delivered now or after reconnect.
-  sendUpdate(bytes) {
+  // It returns the change's op id. An ordered change names the sequence it
+  // was made on: the newest this device has seen, unless the editor knows it
+  // rests on something older. The change is made now, so the server cannot
+  // have stored it at that sequence or before.
+  sendUpdate(bytes, base = this.seq) {
     const op = crypto.getRandomValues(new Uint8Array(8))
-    const frame = new Uint8Array(9 + bytes.length)
-    frame[0] = UPDATE
-    frame.set(op, 1)
-    frame.set(bytes, 9)
-    this.pending.set(hex(op), frame)
+    let frame
+    if (this.ordered) frame = editFrame(base, op, bytes)
+    else {
+      frame = new Uint8Array(9 + bytes.length)
+      frame[0] = UPDATE
+      frame.set(op, 1)
+      frame.set(bytes, 9)
+    }
+    const id = hex(op)
+    this.pending.set(id, frame)
     if (this.online) this.ws.send(frame)
     this.textSoon()
+    return id
   }
 
   // Search. The server cannot read a document, so an editor sets `text` to a

@@ -1,0 +1,58 @@
+# Checks that need no server and no secrets. Nothing here deploys.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The Node the server runs the content engine with (deploy/install.sh).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.21.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Web build
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Unit checks
+        run: node --test tests/*-unit.mjs
+
+      # After the web build: the content engine's tests run it (content_test.go).
+      - name: go vet
+        working-directory: server
+        run: go vet ./...
+
+      - name: go test
+        working-directory: server
+        run: go test ./...
+
+      - name: Shell scripts
+        run: |
+          for f in deploy/*.sh dev/*.sh tests/*.sh; do bash -n "$f"; done
+          shellcheck --severity=warning -x deploy/*.sh tests/*.sh
+
+      # Settings merge, releases, health probe and rollback, with the real
+      # binary against a scratch directory (no root, no systemd).
+      - name: Deploy and rollback
+        run: |
+          go -C server build -o "$RUNNER_TEMP/opensuite" .
+          tests/deploy-release.sh "$RUNNER_TEMP/opensuite"
