@@ -44,7 +44,7 @@ func hangUp(conns ...*websocket.Conn) {
 
 func head(t *testing.T, s *Server, doc string) (seq, snap, floor int64) {
 	t.Helper()
-	if err := s.r.QueryRow(`SELECT seq, snap_seq, op_floor FROM docs WHERE id = ?`, doc).Scan(&seq, &snap, &floor); err != nil {
+	if err := s.r.QueryRow(`SELECT seq, coalesce((SELECT seq FROM doc_snaps WHERE doc_id = docs.id), 0), op_floor FROM docs WHERE id = ?`, doc).Scan(&seq, &snap, &floor); err != nil {
 		t.Fatal(err)
 	}
 	return
@@ -336,8 +336,8 @@ func TestDocOpsMigration(t *testing.T) {
 		`INSERT INTO orgs(id, name, created) VALUES('o', 'Org', 1)`,
 		// A sheet compacted at 5 with two updates since, one never edited
 		// since its import, a new empty one, and a log whose document is gone.
-		`INSERT INTO docs(id, org_id, owner_id, kind, created, updated, snap, snap_seq, seq) VALUES('folded', 'o', 'u', 'sheet', 1, 1, x'01', 5, 7)`,
-		`INSERT INTO docs(id, org_id, owner_id, kind, created, updated, snap, snap_seq, seq) VALUES('import', 'o', 'u', 'sheet', 1, 1, x'01', 1, 1)`,
+		`INSERT INTO docs(id, org_id, owner_id, kind, created, updated, seq) VALUES('folded', 'o', 'u', 'sheet', 1, 1, 7)`,
+		`INSERT INTO docs(id, org_id, owner_id, kind, created, updated, seq) VALUES('import', 'o', 'u', 'sheet', 1, 1, 1)`,
 		`INSERT INTO docs(id, org_id, owner_id, kind, created, updated) VALUES('empty', 'o', 'u', 'sheet', 1, 1)`,
 		`INSERT INTO doc_updates(doc_id, seq, data) VALUES('folded', 6, CAST('opid-006x' AS BLOB)), ('folded', 7, CAST('opid-007y' AS BLOB)), ('gone', 1, CAST('opid-001z' AS BLOB))`,
 	} {
