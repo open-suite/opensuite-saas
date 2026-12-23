@@ -3,11 +3,11 @@
 // so chat paints from local data and then catches up.
 import { signal } from '@preact/signals'
 import { boot, patchBoot, peopleByMx, unread } from './store.js'
-import { post } from './api.js'
+import { get, post } from './api.js'
 import { kvGet, kvSet, kvDel } from './idb.js'
 import { debounce, idle } from './util.js'
 import { fileMessage } from './chat-view.js'
-import { toEvent, absorb, restore, patchSent, slim } from './chat-rel.js'
+import { toEvent, absorb, restore, patchSent, slim, inviterOf, shownName } from './chat-rel.js'
 
 // { [roomId]: room } where room = { id, name, members, timeline, unread, prev,
 // typing, ts } plus the threads, reactions and edits of lib/chat-rel.js
@@ -36,8 +36,35 @@ const STORE = 'chat-2'
 const me = () => boot.value?.chat?.userId
 const base = '/_matrix/client/v3'
 
+// Set while this page replaces the person's chat sessions: requests wait
+// for the new token instead of going out with the one being ended.
+let held = null
+
+async function renew(bad) {
+  const fresh = await post('/api/chat/token', { bad }, { passive: true })
+  patchBoot({ chat: { ...boot.value.chat, token: fresh.token, ready: true } })
+}
+
+// endingSessions wraps a request that ends the person's sessions and keeps
+// this one (a changed password). Their chat sessions end with them, this
+// page's too, so chat waits for the request and goes on with the token the
+// server has for them after it.
+export async function endingSessions(request) {
+  let release
+  held = new Promise((r) => (release = r))
+  abort?.abort()
+  try {
+    return await request()
+  } finally {
+    if (boot.value?.chat?.ready) await renew().catch(() => {})
+    held = null
+    release()
+  }
+}
+
 export async function mx(method, path, body, raw) {
   for (let attempt = 0; attempt < 2; attempt++) {
+    await held
     const token = boot.value?.chat?.token
     const res = await fetch(path.startsWith('/_matrix') ? path : base + path, {
       method,
@@ -46,9 +73,9 @@ export async function mx(method, path, body, raw) {
       signal: method === 'GET' && path.startsWith('/sync') ? abort?.signal : undefined,
     })
     if (res.status === 401 && attempt === 0) {
-      // Token replaced (signed in elsewhere, password reset): fetch the current one.
-      const fresh = await post('/api/chat/token', { bad: token }, { passive: true })
-      patchBoot({ chat: { ...boot.value.chat, token: fresh.token, ready: true } })
+      // The chat sessions were ended (a sign-out on another device, a changed
+      // or reset password): fetch the current token.
+      await renew(token)
       continue
     }
     if (!res.ok) throw new Error('chat ' + res.status)
@@ -120,7 +147,7 @@ function commit(next) {
 }
 
 export function nameOf(mxid, room) {
-  return peopleByMx.value[mxid]?.name || room?.members?.[mxid]?.name || mxid?.slice(1).split(':')[0] || ''
+  return shownName(peopleByMx.value[mxid], mxid, room?.members?.[mxid]?.name)
 }
 
 // A room without a name is a direct conversation: title it by who is in it.
@@ -189,16 +216,16 @@ function applySync(data) {
   for (const id of Object.keys(data.rooms?.leave || {})) delete next[id]
   // Invitations from colleagues are accepted on arrival: no inbox of invites.
   // The room is shown at once, so the person invited never starts a second
-  // conversation with someone who has just written to them.
+  // conversation with someone who has just written to them. An invitation
+  // from anyone else is never shown (decide).
   for (const [id, inv] of Object.entries(data.rooms?.invite || {})) {
     if (next[id] || joining.has(id)) continue
     const events = inv.invite_state?.events || []
-    const mine = events.find((e) => e.type === 'm.room.member' && e.state_key === me())
-    const name = events.find((e) => e.type === 'm.room.name')?.content?.name || ''
-    const members = { [me()]: { name: '', in: true } }
-    for (const e of events) if (e.type === 'm.room.member' && e.state_key !== me()) members[e.state_key] = { name: e.content?.displayname || '', in: true }
-    if (mine?.sender && !members[mine.sender]) members[mine.sender] = { name: '', in: true }
-    next[id] = { id, name, members, timeline: [], unread: 1, typing: [], ts: Date.now() }
+    if (!peopleByMx.value[inviterOf(events, me())]) {
+      unsure.set(id, events)
+      continue
+    }
+    next[id] = invitedRoom(id, events)
     joining.add(id)
     mx('POST', `/join/${encodeURIComponent(id)}`, {})
       .then(() => recent(id))
@@ -206,6 +233,50 @@ function applySync(data) {
       .finally(() => joining.delete(id))
   }
   commit(next)
+  for (const [id, events] of unsure) decide(id, events)
+}
+
+// invitedRoom is a conversation as its invitation shows it.
+function invitedRoom(id, events) {
+  const from = inviterOf(events, me())
+  const name = events.find((e) => e.type === 'm.room.name')?.content?.name || ''
+  const members = { [me()]: { name: '', in: true } }
+  for (const e of events) if (e.type === 'm.room.member' && e.state_key !== me()) members[e.state_key] = { name: e.content?.displayname || '', in: true }
+  if (from && !members[from]) members[from] = { name: '', in: true }
+  return { id, name, members, timeline: [], unread: 1, typing: [], ts: Date.now() }
+}
+
+// Invitations whose sender is not among the colleagues this device knows,
+// by room. The chat server lets any of its accounts invite any other,
+// whatever their organisation, so such an invitation is turned down and
+// never shown. The sender may also be a colleague added since this page
+// loaded: the server is asked who is in the organisation first. Without an
+// answer (offline) the invitation waits, and is decided at the next sync.
+const unsure = new Map()
+
+async function decide(id, events) {
+  if (joining.has(id)) return
+  joining.add(id)
+  try {
+    const from = inviterOf(events, me())
+    if (from) {
+      const fresh = await get('/api/boot', { quiet: true })
+      if (!fresh.user) return
+      patchBoot({ people: fresh.people })
+    }
+    unsure.delete(id)
+    if (peopleByMx.value[from]) {
+      if (!rooms.value[id]) commit({ ...rooms.value, [id]: invitedRoom(id, events) })
+      await mx('POST', `/join/${encodeURIComponent(id)}`, {})
+      await recent(id)
+    } else {
+      await mx('POST', `/rooms/${encodeURIComponent(id)}/leave`, {})
+    }
+  } catch {
+    // Who is in the organisation is not known yet: decided at the next sync.
+  } finally {
+    joining.delete(id)
+  }
 }
 
 // recent fetches what was said in a room before we joined it. The sync only
@@ -285,6 +356,7 @@ export async function startChat() {
 export function stopChat() {
   running = false
   abort?.abort()
+  unsure.clear()
   known = new Promise((r) => (knew = r))
 }
 

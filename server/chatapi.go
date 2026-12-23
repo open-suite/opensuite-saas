@@ -57,9 +57,10 @@ func (s *Server) chatAs(w http.ResponseWriter, r *http.Request, u *User, method,
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	bad := ""
 	for attempt := 0; attempt < 2; attempt++ {
 		if u.MxToken == "" {
-			s.chatEnsure(ctx, u)
+			s.chatEnsure(ctx, u, bad)
 			if u.MxToken == "" {
 				fail(w, 503, "Chat is not available right now.")
 				return false
@@ -67,7 +68,7 @@ func (s *Server) chatAs(w http.ResponseWriter, r *http.Request, u *User, method,
 		}
 		code, err := s.matrix(ctx, method, path, u.MxToken, body, out)
 		if code == 401 && attempt == 0 {
-			u.MxToken = ""
+			bad, u.MxToken = u.MxToken, ""
 			continue
 		}
 		if err != nil {
@@ -133,10 +134,7 @@ func memberOf(dir map[string]chatMember, mxid, name string) chatMember {
 	if m, found := dir[mxid]; found {
 		return m
 	}
-	if name == "" {
-		name = strings.TrimPrefix(strings.SplitN(mxid, ":", 2)[0], "@")
-	}
-	return chatMember{Name: name}
+	return chatMember{Name: externalName(mxid, name)}
 }
 
 func messageOf(ev mxEvent, dir map[string]chatMember, names map[string]string) *chatMessage {
@@ -180,19 +178,27 @@ func (s *Server) chatRooms(w http.ResponseWriter, r *http.Request, u *User) []*c
 					Count int `json:"notification_count"`
 				} `json:"unread_notifications"`
 			} `json:"join"`
-			Invite map[string]any `json:"invite"`
+			Invite map[string]struct {
+				State struct{ Events []mxEvent } `json:"invite_state"`
+			} `json:"invite"`
 		} `json:"rooms"`
 	}
 	if !s.chatAs(w, r, u, "GET", "/_matrix/client/v3/sync?timeout=0&filter="+url.QueryEscape(chatFilter), nil, &sync) {
 		return nil
 	}
-	// Invitations are accepted on arrival, as in the app; they appear in the
-	// next listing.
-	for id := range sync.Rooms.Invite {
-		s.chatAs(&recorder{header: http.Header{}}, r, u, "POST", "/_matrix/client/v3/join/"+url.PathEscape(id), map[string]any{}, nil)
-	}
 	dir := s.directory(u)
 	me := s.mxid(u.MxLocal)
+	// Invitations from colleagues are accepted on arrival, as in the app,
+	// and appear in the next listing; any other is turned down.
+	for id, inv := range sync.Rooms.Invite {
+		path := "/_matrix/client/v3/rooms/" + url.PathEscape(id) + "/leave"
+		for _, ev := range inv.State.Events {
+			if _, colleague := dir[ev.Sender]; colleague && ev.Type == "m.room.member" && ev.StateKey != nil && *ev.StateKey == me {
+				path = "/_matrix/client/v3/join/" + url.PathEscape(id)
+			}
+		}
+		s.chatAs(&recorder{header: http.Header{}}, r, u, "POST", path, map[string]any{}, nil)
+	}
 	out := []*chatRoom{}
 	for id, j := range sync.Rooms.Join {
 		room := &chatRoom{ID: id, Members: []chatMember{}, Unread: j.UnreadNotifications.Count}

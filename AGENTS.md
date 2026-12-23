@@ -646,6 +646,53 @@ Notifications); `tests/e2e-push.cjs`.
   `tests/e2e.cjs`). Its short waits are 3 s, not 1 s: background tabs poll
   slowly and a 1 s wait failed with the element already on screen.
 
+## Chat: names, the organisation boundary, sessions (added 2026-12-22)
+
+The chat engine knows nothing of organisations: any account on it can invite
+any other, and whoever logs in under a name is that account. The app keeps
+the boundary (`server/chat.go`, `chatgate.go`; tests in `chat_test.go`).
+
+- **Names.** A new member's chat name is `u=<user id>` (`chatLocalFor`),
+  never derived from the address: an address cannot contain `=`, so no
+  address leads to another member's name or to the service account's
+  (`opensuite-service`). Accounts made before keep the name they had, and
+  with it their rooms and history. `users.mx_local` has a unique index.
+- **Startup check.** `chatSeparate` runs with the migrations: a name held by
+  more than one member, or the service account's name held by a member, is
+  logged (`chat: SHARED NAME: ...`, with the addresses), every holder gets a
+  `u=<id>` name, and the account behind the shared name is signed out
+  everywhere (`chatSettle`, retried each minute). Nobody keeps a shared
+  name; to give it back to its owner, set their `mx_local` to it and
+  `mx_token` to `''`, then restart. To look before deploying:
+  `SELECT mx_local, group_concat(email) FROM users WHERE mx_local != ''
+  GROUP BY mx_local HAVING count(*) > 1 OR mx_local = 'opensuite-service'`.
+- **Invitations stay inside the organisation**, checked at both ends. nginx
+  sends `createRoom` and `rooms/<id>/invite` to the app, which passes on
+  only the fields the app uses and only colleagues as invitees, and refuses
+  `state/m.room.member` (the app never sets membership that way). An
+  invitation is accepted only when its sender is a colleague, and otherwise
+  turned down: in the browser (`applySync`), with the app closed
+  (`chatAccept`), and in the API (`chatRooms`). Calls the server makes to
+  the engine on loopback are not filtered.
+- **Names shown** come from the organisation's directory. Anyone else is
+  shown as "<their name> (external)" in the app, in notifications and in
+  the API, and only a colleague's meeting link rings as a call.
+- **Sessions.** Tuwunel keeps every token it gave out: a new login does not
+  end the earlier ones, only `logout/all` does. `chatRevoke` is called
+  wherever sign-in sessions end (sign-out, a changed or reset password, a
+  suspension, expiry). It is recorded in `users.mx_revoke` and retried
+  until the engine confirms; an active person then gets a new session and
+  their pusher back. One thing at a time changes a person's chat sessions
+  (`chatTurn`), so a token is never handed out while the ones before it
+  are being ended. The page that changes the password holds its chat
+  requests across the change (`endingSessions` in `lib/matrix.js`); other
+  open pages fetch the next token on their first 401.
+- Verified on a local Tuwunel 2.0.0 (2026-12-22): JWT login for an existing
+  name returns a token; a second login leaves the first token valid;
+  `logout/all` ends all of them, keeps room memberships and removes
+  pushers; the invite seen by the invited person and by the push gateway
+  carries the inviter as `sender`.
+
 ## The public API, MCP server and agents (added 2026-11-26)
 
 - **One table.** Every operation of `/api/v1` is an `apiOp` in `api.go` (or
@@ -916,7 +963,9 @@ go-imap gotchas:
   (`server/mail.go`, tested).
 - **Tuwunel 2.0.0** release assets live under the tag `v2.0.0-assets`. Users
   are created by JWT login (`org.matrix.login.jwt`); nginx blocks
-  `/login`, `/register`, the user directory and the public room list.
+  `/login`, `/register`, the user directory and the public room list, and
+  routes the requests that invite through the app (see "Chat: names, the
+  organisation boundary, sessions").
   Membership must be loaded in full (no lazy loading) because room titles and
   direct-chat detection depend on it.
 - **LiveKit** needs no Redis on one node. The browser connects to
