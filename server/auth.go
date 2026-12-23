@@ -331,7 +331,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id, hash, status string
-	err := s.r.QueryRow(`SELECT id, pw_hash, status FROM users WHERE email = ?`, email).Scan(&id, &hash, &status)
+	err := s.r.QueryRow(`SELECT id, pw_hash, status FROM users WHERE email = ? AND status != 'removing'`, email).Scan(&id, &hash, &status)
 	if err == sql.ErrNoRows {
 		hashPassword(in.Password) // keep timing uniform
 	}
@@ -508,7 +508,8 @@ type Person struct {
 
 func (s *Server) people(orgID string) []Person {
 	out := []Person{}
-	rows, err := s.r.Query(`SELECT id, name, email, role, status, mx_local, last_seen, kind, photo FROM users WHERE org_id = ? ORDER BY name COLLATE NOCASE`, orgID)
+	// Someone being removed (removal.go) is on no list any more.
+	rows, err := s.r.Query(`SELECT id, name, email, role, status, mx_local, last_seen, kind, photo FROM users WHERE org_id = ? AND status != 'removing' ORDER BY name COLLATE NOCASE`, orgID)
 	if err != nil {
 		return out
 	}

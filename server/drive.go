@@ -48,8 +48,10 @@ CREATE INDEX IF NOT EXISTS meetings_owner ON meetings(org_id, owner_id);
 // driveTriggers keep orgs.usage (every stored byte that counts towards the
 // plan: files, pictures in documents, document snapshots and their logs) and
 // orgs.file_bytes (files only), whichever code writes the rows. A document's
-// log is taken off with the document; log rows deleted after their document
-// find no organisation and change nothing.
+// snapshot and log are taken off with the document; their rows, deleted
+// after it, find no organisation and change nothing. A snapshot still in the
+// docs row of a database from before doc_snaps is counted when moveDocSnaps
+// moves it.
 //
 // The last one notes a document edited after a minute's rest as changed, so
 // its place among recent documents follows on other devices without a drive
@@ -73,14 +75,17 @@ END;
 CREATE TRIGGER IF NOT EXISTS usage_blobs_ad AFTER DELETE ON blobs BEGIN
   UPDATE orgs SET usage = usage - old.size WHERE id = old.org_id;
 END;
-CREATE TRIGGER IF NOT EXISTS usage_docs_ai AFTER INSERT ON docs WHEN new.snap IS NOT NULL BEGIN
-  UPDATE orgs SET usage = usage + length(new.snap) WHERE id = new.org_id;
+CREATE TRIGGER IF NOT EXISTS usage_snap_ai AFTER INSERT ON doc_snaps BEGIN
+  UPDATE orgs SET usage = usage + length(new.data) WHERE id = (SELECT org_id FROM docs WHERE id = new.doc_id);
 END;
-CREATE TRIGGER IF NOT EXISTS usage_docs_au AFTER UPDATE OF snap ON docs BEGIN
-  UPDATE orgs SET usage = usage + coalesce(length(new.snap), 0) - coalesce(length(old.snap), 0) WHERE id = new.org_id;
+CREATE TRIGGER IF NOT EXISTS usage_snap_au AFTER UPDATE OF data ON doc_snaps BEGIN
+  UPDATE orgs SET usage = usage + length(new.data) - length(old.data) WHERE id = (SELECT org_id FROM docs WHERE id = new.doc_id);
+END;
+CREATE TRIGGER IF NOT EXISTS usage_snap_ad AFTER DELETE ON doc_snaps BEGIN
+  UPDATE orgs SET usage = usage - length(old.data) WHERE id = (SELECT org_id FROM docs WHERE id = old.doc_id);
 END;
 CREATE TRIGGER IF NOT EXISTS usage_docs_bd BEFORE DELETE ON docs BEGIN
-  UPDATE orgs SET usage = usage - coalesce(length(old.snap), 0)
+  UPDATE orgs SET usage = usage - (SELECT coalesce(sum(length(data)), 0) FROM doc_snaps WHERE doc_id = old.id)
     - (SELECT coalesce(sum(length(data)), 0) FROM doc_updates WHERE doc_id = old.id) WHERE id = old.org_id;
 END;
 CREATE TRIGGER IF NOT EXISTS usage_log_ai AFTER INSERT ON doc_updates BEGIN
@@ -101,7 +106,7 @@ const usageRecount = `UPDATE orgs SET
   file_bytes = (SELECT coalesce(sum(size), 0) FROM nodes WHERE org_id = orgs.id),
   usage = (SELECT coalesce(sum(size), 0) FROM nodes WHERE org_id = orgs.id)
     + (SELECT coalesce(sum(size), 0) FROM blobs WHERE org_id = orgs.id)
-    + (SELECT coalesce(sum(length(snap)), 0) FROM docs WHERE org_id = orgs.id)
+    + (SELECT coalesce(sum(length(p.data)), 0) FROM doc_snaps p JOIN docs d ON d.id = p.doc_id WHERE d.org_id = orgs.id)
     + (SELECT coalesce(sum(length(u.data)), 0) FROM doc_updates u JOIN docs d ON d.id = u.doc_id WHERE d.org_id = orgs.id)`
 
 // migrateDrive runs after the tables of files.go exist. The counters, their

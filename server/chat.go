@@ -466,21 +466,24 @@ func (s *Server) chatAdminToken(ctx context.Context) (string, error) {
 	return tok, nil
 }
 
-// chatDeactivate permanently closes a removed person's chat account.
-func (s *Server) chatDeactivate(u *User) {
-	if s.cfg.MatrixURL == "" || u.MxLocal == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+// chatDeactivate permanently closes a removed person's chat account. An
+// account the engine does not know (they never opened chat) is closed too.
+func (s *Server) chatDeactivate(ctx context.Context, u *User) error {
 	tok, err := s.chatAdminToken(ctx)
 	if err != nil {
-		log.Printf("chat: admin token: %v", err)
-		return
+		return err
 	}
-	if _, err := s.matrix(ctx, "POST", "/_synapse/admin/v1/deactivate/"+url.PathEscape(s.mxid(u.MxLocal)), tok, map[string]any{"erase": false}, nil); err != nil {
-		log.Printf("chat: deactivating %s: %v", u.Email, err)
+	code, err := s.matrix(ctx, "POST", "/_synapse/admin/v1/deactivate/"+url.PathEscape(s.mxid(u.MxLocal)), tok, map[string]any{"erase": false}, nil)
+	if err != nil && code == 404 && strings.Contains(err.Error(), "M_NOT_FOUND") {
+		return nil
 	}
+	if code == 401 {
+		// Our service token was revoked; the next try signs in again.
+		chatAdmin.mu.Lock()
+		chatAdmin.token = ""
+		chatAdmin.mu.Unlock()
+	}
+	return err
 }
 
 // provision makes sure a person exists in the chat and mail engines. It is

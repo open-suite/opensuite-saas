@@ -658,10 +658,11 @@ func seedDrive(t testing.TB, s *Server, org, owner string, nodes, docs int) {
 		if i%2 == 0 {
 			folder = ids[i%folders]
 		}
-		if _, err := tx.Exec(`INSERT INTO docs(id, org_id, owner_id, kind, title, folder_id, created, updated, snap, snap_seq, seq) VALUES(?,?,?,?,?,?,?,?,?,1,21)`,
-			id, org, owner, "doc", fmt.Sprintf("Document %05d", i), folder, at, at-int64(i), snap); err != nil {
+		if _, err := tx.Exec(`INSERT INTO docs(id, org_id, owner_id, kind, title, folder_id, created, updated, seq) VALUES(?,?,?,?,?,?,?,?,21)`,
+			id, org, owner, "doc", fmt.Sprintf("Document %05d", i), folder, at, at-int64(i)); err != nil {
 			t.Fatal(err)
 		}
+		tx.Exec(setSnap, id, 1, snap)
 		for q := 2; q <= 21; q++ {
 			tx.Exec(`INSERT INTO doc_updates(doc_id, seq, data) VALUES(?,?,?)`, id, q, data)
 		}
@@ -678,7 +679,7 @@ func usageFromRows(t *testing.T, db *sql.DB, org string) (usage, files int64) {
 	t.Helper()
 	if err := db.QueryRow(`SELECT (SELECT coalesce(sum(size), 0) FROM nodes WHERE org_id = ?1), (SELECT coalesce(sum(size), 0) FROM nodes WHERE org_id = ?1)
 		+ (SELECT coalesce(sum(size), 0) FROM blobs WHERE org_id = ?1)
-		+ (SELECT coalesce(sum(length(snap)), 0) FROM docs WHERE org_id = ?1)
+		+ (SELECT coalesce(sum(length(p.data)), 0) FROM doc_snaps p JOIN docs d ON d.id = p.doc_id WHERE d.org_id = ?1)
 		+ (SELECT coalesce(sum(length(u.data)), 0) FROM doc_updates u JOIN docs d ON d.id = u.doc_id WHERE d.org_id = ?1)`, org).Scan(&files, &usage); err != nil {
 		t.Fatal(err)
 	}
@@ -735,20 +736,26 @@ func TestUsageCounter(t *testing.T) {
 	check("edits", 1359+120)
 	// A snapshot folds the log into the document.
 	tx, _ := s.w.Begin()
-	tx.Exec(`UPDATE docs SET snap = ?, snap_seq = 12 WHERE id = ?`, make([]byte, 500), loose.ID)
+	tx.Exec(setSnap, loose.ID, 12, make([]byte, 500))
 	tx.Exec(`DELETE FROM doc_updates WHERE doc_id = ? AND seq <= 12`, loose.ID)
 	tx.Commit()
 	check("a snapshot", 1359+40+500)
-	s.w.Exec(`UPDATE docs SET snap = NULL WHERE id = ?`, loose.ID)
+	s.w.Exec(setSnap, loose.ID, 13, make([]byte, 300))
+	check("a snapshot replaced", 1359+40+300)
+	s.w.Exec(`DELETE FROM doc_snaps WHERE doc_id = ?`, loose.ID)
 	check("a snapshot removed", 1359+40)
+	s.w.Exec(setSnap, loose.ID, 14, make([]byte, 25))
+	check("a snapshot again", 1359+40+25)
 	s.w.Exec(`INSERT INTO doc_updates(doc_id, seq, data) VALUES(?,?,?)`, loose.ID, 20, make([]byte, 70))
-	check("another edit", 1359+40+70)
+	check("another edit", 1359+40+25+70)
 
-	// A document deleted before its log (the app's order), then the log.
+	// A document deleted before its log (the app's order), then the log. Its
+	// snapshot goes with it.
 	if code := alice.do("DELETE", "/api/docs/"+loose.ID, nil, nil); code != 200 {
 		t.Fatalf("delete document: %d", code)
 	}
 	check("a document deleted", 1359+40)
+	s.w.Exec(`DELETE FROM doc_snaps WHERE doc_id NOT IN (SELECT id FROM docs)`)
 	s.w.Exec(`INSERT INTO doc_updates(doc_id, seq, data) VALUES(?,?,?)`, loose.ID, 21, make([]byte, 70)) // an orphan: counts for no one
 	s.w.Exec(`DELETE FROM doc_updates WHERE doc_id NOT IN (SELECT id FROM docs)`)
 	check("orphaned log rows cleared", 1359+40)
@@ -775,17 +782,20 @@ func TestDriveMigration(t *testing.T) {
 	w.Exec(`INSERT INTO users(id, org_id, email, name, pw_hash, created) VALUES('ua', 'orga', 'a@x.test', 'A', '', 1)`)
 	w.Exec(`INSERT INTO nodes(id, org_id, owner_id, kind, name, size, created, updated) VALUES('n1', 'orga', 'ua', 'file', 'f', 700, 1, 1), ('n2', 'orgb', 'ub', 'file', 'g', 11, 1, 1)`)
 	w.Exec(`INSERT INTO blobs(id, org_id, owner_id, name, mime, size, created) VALUES('b1', 'orga', 'ua', 'p', 'image/png', 50, 1)`)
-	w.Exec(`INSERT INTO docs(id, org_id, owner_id, kind, created, updated, snap) VALUES('d1', 'orga', 'ua', 'doc', 1, 1, x'0102030405')`)
+	w.Exec(`INSERT INTO docs(id, org_id, owner_id, kind, created, updated) VALUES('d1', 'orga', 'ua', 'doc', 1, 1), ('d2', 'orga', 'ua', 'doc', 1, 1)`)
+	w.Exec(setSnap, "d1", 1, []byte{1, 2, 3, 4, 5})
 	w.Exec(`INSERT INTO doc_updates(doc_id, seq, data) VALUES('d1', 1, x'010203'), ('gone', 1, x'01')`)
-	// Back to how an earlier version left it: no counters, triggers, table or indexes.
+	// Back to how an earlier version left it: no counters, triggers, table or
+	// indexes, and one snapshot still in its document's row.
 	for _, name := range []string{"usage_nodes_ai", "usage_nodes_au", "usage_nodes_ad", "usage_blobs_ai", "usage_blobs_au", "usage_blobs_ad",
-		"usage_docs_ai", "usage_docs_au", "usage_docs_bd", "usage_log_ai", "usage_log_ad", "drive_doc_edited"} {
+		"usage_snap_ai", "usage_snap_au", "usage_snap_ad", "usage_docs_bd", "usage_log_ai", "usage_log_ad", "drive_doc_edited"} {
 		if _, err := w.Exec(`DROP TRIGGER ` + name); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, q := range []string{`DROP TABLE drive_changes`, `DROP INDEX nodes_org_id`, `DROP INDEX docs_org_id`, `DROP INDEX docs_folder`, `DROP INDEX blobs_org`, `DROP INDEX meetings_owner`,
-		`ALTER TABLE orgs DROP COLUMN usage`, `ALTER TABLE orgs DROP COLUMN file_bytes`, `ALTER TABLE orgs DROP COLUMN drive_seq`, `ALTER TABLE orgs DROP COLUMN drive_floor`, `ALTER TABLE users DROP COLUMN drive_floor`} {
+		`ALTER TABLE orgs DROP COLUMN usage`, `ALTER TABLE orgs DROP COLUMN file_bytes`, `ALTER TABLE orgs DROP COLUMN drive_seq`, `ALTER TABLE orgs DROP COLUMN drive_floor`, `ALTER TABLE users DROP COLUMN drive_floor`,
+		`ALTER TABLE docs ADD COLUMN snap BLOB`, `ALTER TABLE docs ADD COLUMN snap_seq INTEGER NOT NULL DEFAULT 0`, `UPDATE docs SET snap = x'01020304050607', snap_seq = 1 WHERE id = 'd2'`} {
 		if _, err := w.Exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
@@ -797,13 +807,17 @@ func TestDriveMigration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("start %d: %v", start, err)
 		}
+		// The server moves that snapshot to its table next, and it counts from then.
+		if err := moveDocSnaps(w, snapBatch, nil); err != nil {
+			t.Fatalf("start %d: %v", start, err)
+		}
 		var usageA, filesA, usageB, seq, floor int64
 		r.QueryRow(`SELECT usage, file_bytes, drive_seq FROM orgs WHERE id = 'orga'`).Scan(&usageA, &filesA, &seq)
 		r.QueryRow(`SELECT usage FROM orgs WHERE id = 'orgb'`).Scan(&usageB)
 		if err := r.QueryRow(`SELECT drive_floor FROM users WHERE id = 'ua'`).Scan(&floor); err != nil {
 			t.Fatal(err)
 		}
-		if usageA != 700+50+5+3 || filesA != 700 || usageB != 11 || seq != 0 {
+		if usageA != 700+50+5+7+3 || filesA != 700 || usageB != 11 || seq != 0 {
 			t.Errorf("start %d: usage %d (files %d) and %d, version %d", start, usageA, filesA, usageB, seq)
 		}
 		// And the triggers are in place.

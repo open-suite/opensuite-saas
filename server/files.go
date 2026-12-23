@@ -973,12 +973,6 @@ func (s *Server) fileToMail(r *http.Request, u *User, id string) (*jmapPart, int
 	return &jmapPart{BlobID: up.BlobID, Type: ctype, Name: name, Size: n.Size}, 0, ""
 }
 
-func hasColumn(w *sql.DB, table, column string) (bool, error) {
-	var n int
-	err := w.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n)
-	return n > 0, err
-}
-
 // ensureColumn adds a column to a table created by an earlier version.
 func ensureColumn(w *sql.DB, table, column, def string) error {
 	if has, err := hasColumn(w, table, column); err != nil || has {

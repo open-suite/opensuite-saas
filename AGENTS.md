@@ -174,6 +174,24 @@ resent with their original op ids when it is opened again, so closing a
 sheet or tab while offline or reconnecting loses nothing; panels register
 half-typed text in `Sheet.beforeClose`.
 
+A snapshot is a row of `doc_snaps` (`server/docsnaps.go`: `doc_id`, the
+sequence number it covers, the bytes), never a column of `docs`. Inside the
+`docs` row it made every read of a column stored behind it (`folder_id` in
+the document list) and every write to the row (the sequence number on each
+edit, a title) cost as much as the snapshot is large; `BenchmarkSnapLayout`
+measures both layouts. Keep anything large out of `docs`. Write a snapshot
+with `setSnap`; deleting a document deletes its snapshot through the foreign
+key. A database from before 2026-12-22 is brought over by `moveDocSnaps`
+when the server starts, before it listens: about 16 MB per transaction,
+carrying on where it stopped if the process dies, then `DROP COLUMN` for
+`snap` and `snap_seq`. It is called from `main`, not registered in
+`migrations`, because those also run in the subcommands and `install.sh`
+runs `mail-setup` from the new binary while the previous build still serves
+and reads the old columns. Any later change that takes something away from
+a running older build belongs beside it, not in `migrations`. A build from
+before the move cannot serve a database after it; going back means
+restoring a copy of the database taken before the upgrade.
+
 Sync message 10 is plain text from a client with edit rights, for the search
 index. The hello message is `peer, may write, index fresh, role` (role is
 one letter: o, e, c, v). A connection's right to write is fixed when it
@@ -838,6 +856,49 @@ the boundary (`server/chat.go`, `chatgate.go`; tests in `chat_test.go`).
   (Admin → People → Who can read their mail), API
   `/api/v1/people/{id}/mail-readers/{reader}`. Check: `TestMailDelegation`.
 
+## Removing a person or agent (added 2026-12-22)
+
+- Removal is a recorded job (`server/removal.go`, table `user_removals`),
+  because a member lives in three stores. `removalBegin` is one transaction:
+  the row becomes `status = 'removing'` (no sign-in, no token, on no list:
+  `people()`, the plan count and sign-in all skip it), sessions, tokens,
+  shares to them, group memberships and delegations go, and everything they
+  owned (`nodes`, `docs`, `meetings`, `blobs`) passes to the heir, normally
+  whoever removed them. What sat at the top of their files is gathered in
+  one private folder of the heir's, `<name>'s files`; shares and public
+  links are untouched. `removalRun` then deletes the mailbox and closes the
+  chat account, each result checked, and drops the row last.
+- What is still owed is on the row: `mail_id` until the mail engine confirms
+  the mailbox is gone, `mx_local` until the chat engine has closed the
+  account. A failure is retried by `removalLoop` (a minute, doubling to an
+  hour, and everything pending at start). Admin → People shows "Still being
+  removed" with the reason and "Try now" (`DELETE` again); the overview
+  carries `removing`. The row keeps the address taken until the mailbox is
+  confirmed deleted, so an address is never handed on with a mailbox behind
+  it.
+- **A mailbox is never adopted.** `mailCreateAccount` (in `server/mail.go`)
+  handles the engine answering "that address exists": the row's own
+  `mail_id` is re-keyed; one carried by another member or group is refused;
+  one nobody carries is deleted and made anew if it holds no mail, and
+  refused if it holds mail, until an operator runs
+  `opensuite drop-mailbox <address>`. `mailEnsureAccount` is engine first,
+  then the row, and deletes the new account again if the row cannot take it.
+  Admin → People marks members who have none ("No mailbox yet", from the
+  overview's `noMailbox`); the server's log says why at every try.
+- `repairStranded` runs at every start: anything in those four tables whose
+  owner is no member goes to the organisation's first owner (`orgHeir`), top
+  level items in a folder "Recovered files". It finds nothing after the
+  first run.
+- The same loop makes up other engine work a failure left undone
+  (`enginesOwed`): mailboxes of active members with `mail_ready = 0` (an
+  agent never signs in, which is what retries for a person). Removal asks
+  for the person's chat sessions to be ended the way `chatRevoke` does
+  (`mx_revoke`), so `chatWatch` keeps ending them until the account is
+  closed. `move-address` renames the mailbox back if the row refuses the
+  new address.
+- Checks: `server/removal_test.go`. Its `mailFake` answers as the engine was
+  observed to (see "Engines" below).
+
 ## Organisation domains and pictures (added 2026-11-26)
 
 - **Own domains** (`server/orgdomain.go`). With `OS_ORG_DOMAIN_SUFFIX` set,
@@ -978,6 +1039,14 @@ go-imap gotchas:
   interfaces) in recovery mode; `install.sh` firewalls it and runs
   `opensuite mail-setup`. Account id in management equals the JMAP account id.
   Creating an existing account returns `primaryKeyViolation` with the id.
+  Seen on the local engine on 2026-12-22: `x:Account/set` `destroy` answers
+  `destroyed: [id]`; an id it does not have comes back under `notDestroyed`
+  as `notFound`; a malformed id is in neither list (so success is "the id
+  is in `destroyed`", never "no error"); a group with members is
+  `objectIsLinked`; destroying an account takes its mail, its shares and its
+  group memberships with it; the administrator can read `Mailbox/get`
+  `totalEmails` of any account; `x:Account/query` filters on `name` and
+  `domainId`, not on the address.
   The browser never talks to it: `/api/mail/jmap` pins `accountId` (the
   person's own, or a group's they belong to) and allows mail methods only
   (`server/mail.go`, tested).
