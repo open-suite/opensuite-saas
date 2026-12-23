@@ -500,8 +500,11 @@ func (s *Server) demoContent(seed *demoSeed, people map[string]*User, at time.Ti
 				return nil, err
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO docs(id, org_id, owner_id, kind, title, folder_id, access, created, updated, snap, snap_seq, seq) VALUES(?,?,?,?,?,?,?,?,?,?,1,1)`,
-			id, org, people[d.Owner].ID, d.Kind, d.Title, folders[d.Folder], access(d.Access), ago(d.HoursAgo), ago(d.HoursAgo), state); err != nil {
+		if _, err := tx.Exec(`INSERT INTO docs(id, org_id, owner_id, kind, title, folder_id, access, created, updated, seq) VALUES(?,?,?,?,?,?,?,?,?,1)`,
+			id, org, people[d.Owner].ID, d.Kind, d.Title, folders[d.Folder], access(d.Access), ago(d.HoursAgo), ago(d.HoursAgo)); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(setSnap, id, 1, state); err != nil {
 			return nil, err
 		}
 		for _, sh := range d.Shares {
