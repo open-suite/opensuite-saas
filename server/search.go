@@ -583,8 +583,11 @@ func (s *Server) searchDocs(u *User, q string, limit int) []DocHit {
 	if len(out) == 0 {
 		return out
 	}
+	// One pass over the matching rows, keeping the wanted ones ("+rowid": a
+	// lookup per row would run the whole match again each time, which for a
+	// one-letter prefix is most of the index).
 	rows, err = tx.Query(`SELECT rowid, snippet(doc_fts, 1, char(2), char(3), '…', 18) FROM doc_fts
-		WHERE doc_fts MATCH ? AND rowid IN (`+strings.Join(ids, ",")+`)`, `{title body} : (`+strings.Join(words, " OR ")+`)`+org)
+		WHERE doc_fts MATCH ? AND +rowid IN (`+strings.Join(ids, ",")+`)`, `{title body} : (`+strings.Join(words, " OR ")+`)`+org)
 	if err != nil {
 		return out
 	}
