@@ -127,17 +127,36 @@ func genericType(t string) bool {
 	return false
 }
 
-// normType lower-cases a declared type, drops its parameters and folds aliases.
+// normType lower-cases a declared type, drops its parameters and folds
+// aliases. Only a well-formed type/subtype is a type: what it answers ends up
+// in a Content-Type header, and a browser reads a list such as
+// "a/b, text/javascript" as its last item. Anything else is no type ("").
 func normType(declared string) string {
 	t, _, err := mime.ParseMediaType(declared)
 	if err != nil {
 		t, _, _ = strings.Cut(declared, ";")
 	}
 	t = strings.ToLower(strings.TrimSpace(t))
+	major, minor, found := strings.Cut(t, "/")
+	if !found || !isToken(major) || !isToken(minor) {
+		return ""
+	}
 	if a, found := typeAlias[t]; found {
 		return a
 	}
 	return t
+}
+
+// isToken reports an HTTP token (RFC 9110): the only characters a type or
+// subtype may hold.
+func isToken(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0) {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // fileIdentity returns the name and type a file goes by. A name keeps a
@@ -178,22 +197,47 @@ func fileIdentity(name, declared string, sniff func() string) (string, string) {
 	return name, t
 }
 
-// activeTypes could run as a page of ours if a browser rendered them; they are
-// downloaded as opaque bytes.
+// scriptTypes is every JavaScript MIME type (WHATWG MIME Sniffing, "JavaScript
+// MIME type"): what a browser runs when a page of ours names the response as
+// a script or a worker. nosniff does not stop these, nor does a sandbox
+// policy or an attachment disposition on the response.
+var scriptTypes = map[string]bool{
+	"application/ecmascript": true, "application/javascript": true, "application/x-ecmascript": true,
+	"application/x-javascript": true, "text/ecmascript": true, "text/javascript": true,
+	"text/javascript1.0": true, "text/javascript1.1": true, "text/javascript1.2": true, "text/javascript1.3": true,
+	"text/javascript1.4": true, "text/javascript1.5": true, "text/jscript": true, "text/livescript": true,
+	"text/x-ecmascript": true, "text/x-javascript": true,
+}
+
+// activeTypes are the other types a browser would take as a page, a
+// stylesheet, an SVG document or code of ours.
 var activeTypes = map[string]bool{
 	"text/html": true, "application/xhtml+xml": true, "image/svg+xml": true, "text/xml": true, "application/xml": true,
-	"text/javascript": true, "application/javascript": true, "application/ecmascript": true, "text/xsl": true,
-	"application/vnd.wap.xhtml+xml": true, "multipart/x-mixed-replace": true,
+	"text/css": true, "text/xsl": true, "application/vnd.wap.xhtml+xml": true, "application/wasm": true,
+}
+
+// inertText are the text types a download keeps: a browser gives none of
+// them a meaning as part of a page. Every other text type goes out as opaque
+// bytes, since which of them a browser acts on is the browsers' list to grow.
+var inertText = map[string]bool{
+	"text/plain": true, "text/csv": true, "text/tab-separated-values": true, "text/calendar": true,
+	"text/vcard": true, "text/markdown": true,
 }
 
 // downloadType is the Content-Type a download is sent with: the file's own
 // type, so the person's computer knows what it got, except types a browser
-// could run.
-func downloadType(t string) string {
-	if t == "" || activeTypes[t] || strings.HasSuffix(t, "+xml") && !strings.HasPrefix(t, "application/vnd.") {
-		return "application/octet-stream"
+// could run, which are downloaded as opaque bytes.
+func downloadType(declared string) string {
+	t := normType(declared)
+	switch {
+	case t == "", scriptTypes[t], activeTypes[t]:
+	case strings.HasPrefix(t, "text/") && !inertText[t]:
+	case strings.HasPrefix(t, "multipart/"):
+	case strings.HasSuffix(t, "+xml") && !strings.HasPrefix(t, "application/vnd."):
+	default:
+		return t
 	}
-	return t
+	return "application/octet-stream"
 }
 
 // --- reading the content -----------------------------------------------------

@@ -586,7 +586,7 @@ func TestMailboxIsNeverAdopted(t *testing.T) {
 // chatFake stands in for the chat engine's account calls.
 type chatFake struct {
 	mu       sync.Mutex
-	fail     bool // closing an account and signing out fail
+	fail     bool // closing an account fails
 	unknown  bool // the engine has no such account
 	closed   []string
 	attempts int // sign-outs asked for
@@ -604,10 +604,6 @@ func (f *chatFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(200, `{"access_token":"a-chat-token"}`)
 	case r.URL.Path == "/_matrix/client/v3/logout/all":
 		f.attempts++
-		if f.fail {
-			answer(500, `{"errcode":"M_UNKNOWN"}`)
-			return
-		}
 		answer(200, `{}`)
 	case strings.HasPrefix(r.URL.Path, "/_synapse/admin/v1/deactivate/"):
 		switch {
@@ -650,6 +646,20 @@ func TestRemovalClosesTheChatAccount(t *testing.T) {
 	if m := memberAt(s, "carol@office.test"); m == nil || m.Status != "removing" || m.MxLocal != was.MxLocal || m.MxToken != "" {
 		t.Errorf("the row while the removal is pending: %+v", m)
 	}
+	// The chat token is in their browser: until the account is closed, their
+	// sessions are ended the way a sign-out's are.
+	owed := func() (n int) {
+		s.r.QueryRow(`SELECT mx_revoke FROM users WHERE id = ?`, carolID).Scan(&n)
+		return n
+	}
+	if owed() == 0 {
+		t.Error("ending their chat sessions is not asked for")
+	}
+	engine.set(func() { engine.attempts = 0 })
+	s.chatSettle(context.Background())
+	if owed() != 0 || engine.attempts == 0 {
+		t.Errorf("their chat sessions were not ended while the account could not be closed: %d owed, %d sign-outs", owed(), engine.attempts)
+	}
 	engine.set(func() { engine.fail = false })
 	if again := alice.remove(carolID); again != nil {
 		t.Fatalf("removal once the chat engine answers: %+v", again)
@@ -662,34 +672,6 @@ func TestRemovalClosesTheChatAccount(t *testing.T) {
 	engine.set(func() { engine.unknown = true })
 	if pending := alice.remove(bob.me()); pending != nil || memberAt(s, "bob@office.test") != nil {
 		t.Errorf("removal of someone the chat engine does not know: %+v", pending)
-	}
-
-	// Suspension: a sign-out that failed is still owed, and the token that
-	// can do it is kept until it has happened.
-	dave := alice.addColleague("dave")
-	daveID := dave.me()
-	if memberAt(s, "dave@office.test").MxToken == "" {
-		t.Fatal("dave has no chat token")
-	}
-	engine.set(func() { engine.fail, engine.attempts = true, 0 })
-	alice.do("PATCH", "/api/admin/users/"+daveID, map[string]string{"status": "suspended"}, nil)
-	for range 300 {
-		engine.mu.Lock()
-		n := engine.attempts
-		engine.mu.Unlock()
-		if n > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if memberAt(s, "dave@office.test").MxToken == "" {
-		t.Error("the chat token was forgotten although the sign-out failed")
-	}
-	engine.set(func() { engine.fail = false })
-	s.enginesOwed(context.Background())
-	if memberAt(s, "dave@office.test").MxToken != "" {
-		t.Error("the suspended member's chat sessions were not closed later")
 	}
 }
 

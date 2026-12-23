@@ -170,7 +170,7 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request, u *Use
 	if in.Agent {
 		// No password at all: an empty hash never matches one.
 		_, err := s.w.Exec(`INSERT INTO users(id, org_id, email, name, role, kind, pw_hash, mx_local, mail_secret, created) VALUES(?,?,?,?,?,'agent','',?,?,?)`,
-			id, u.OrgID, email, in.Name, in.Role, s.mxLocalFor(email), newToken(), now())
+			id, u.OrgID, email, in.Name, in.Role, chatLocalFor(id), newToken(), now())
 		if err != nil {
 			fail(w, 409, "That address is taken.")
 			return
@@ -181,7 +181,7 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request, u *Use
 	}
 	pw := tempPassword()
 	_, err := s.w.Exec(`INSERT INTO users(id, org_id, email, name, role, pw_hash, must_change, mx_local, mail_secret, created) VALUES(?,?,?,?,?,?,1,?,?,?)`,
-		id, u.OrgID, email, in.Name, in.Role, hashPassword(pw), s.mxLocalFor(email), newToken(), now())
+		id, u.OrgID, email, in.Name, in.Role, hashPassword(pw), chatLocalFor(id), newToken(), now())
 	if err != nil {
 		fail(w, 409, "That address is taken.")
 		return
@@ -284,7 +284,7 @@ func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request, u *Use
 		s.w.Exec(`UPDATE users SET status = ? WHERE id = ?`, *in.Status, t.ID)
 		if *in.Status == "suspended" {
 			s.w.Exec(`DELETE FROM sessions WHERE user_id = ?`, t.ID)
-			go s.chatSignOut(t)
+			s.chatRevoke(t.ID)
 		}
 	}
 	out := map[string]any{"ok": true}
@@ -292,6 +292,7 @@ func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request, u *Use
 		pw := tempPassword()
 		s.w.Exec(`UPDATE users SET pw_hash = ?, must_change = 1 WHERE id = ?`, hashPassword(pw), t.ID)
 		s.w.Exec(`DELETE FROM sessions WHERE user_id = ?`, t.ID)
+		s.chatRevoke(t.ID)
 		out["password"] = pw
 	}
 	ok(w, out)

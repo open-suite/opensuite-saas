@@ -126,8 +126,11 @@ func (s *Server) removalBegin(t *User, heir string) error {
 		}
 	}
 	// The mailbox counts as gone from here on; mail_id stays until the engine
-	// has deleted it.
-	res, err := tx.Exec(`UPDATE users SET status = 'removing', mail_ready = 0, mx_token = '', photo = 0, photo_type = '' WHERE id = ? AND status != 'removing'`, t.ID)
+	// has deleted it. Their chat sessions are to be ended like at any sign-out
+	// (chatRevoke): closing the account does that, and until the engine has
+	// closed it chatWatch keeps trying to end them.
+	res, err := tx.Exec(`UPDATE users SET status = 'removing', mail_ready = 0, mx_token = '', mx_revoke = mx_revoke + (mx_local != ''),
+		photo = 0, photo_type = '' WHERE id = ? AND status != 'removing'`, t.ID)
 	if err != nil {
 		return err
 	}
@@ -278,7 +281,7 @@ func (s *Server) removalRun(ctx context.Context, id string) {
 	if s.cfg.MatrixURL != "" && t.MxLocal != "" {
 		err := s.chatDeactivate(ctx, t)
 		if err == nil {
-			_, err = s.w.Exec(`UPDATE users SET mx_local = '' WHERE id = ?`, id)
+			_, err = s.w.Exec(`UPDATE users SET mx_local = '', mx_revoke = 0 WHERE id = ?`, id)
 		}
 		if err != nil {
 			log.Printf("removal: chat account of %s: %v", t.Email, err)
@@ -329,20 +332,15 @@ func (s *Server) removalsDue(ctx context.Context, all bool) {
 
 // enginesOwed makes up what a failed engine call left undone for members who
 // stay: a mailbox that could not be made when the member was added (an agent
-// never signs in, which is what tries again for a person), and the chat
-// sessions of a suspended member that could not be closed. The record of
-// each is the row itself: mail_ready still 0, mx_token still set.
+// never signs in, which is what tries again for a person). The record is the
+// row itself: mail_ready still 0. Chat sessions that could not be ended are
+// chatWatch's (mx_revoke).
 func (s *Server) enginesOwed(ctx context.Context) {
 	for _, id := range s.userIDs(s.cfg.MailURL != "", `SELECT id FROM users WHERE status = 'active' AND mail_ready = 0`) {
 		if u := s.userByID(id); u != nil && ctx.Err() == nil {
 			mctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			s.mailEnsureAccount(mctx, u)
 			cancel()
-		}
-	}
-	for _, id := range s.userIDs(s.cfg.MatrixURL != "", `SELECT id FROM users WHERE status = 'suspended' AND mx_token != ''`) {
-		if u := s.userByID(id); u != nil && ctx.Err() == nil {
-			s.chatSignOut(u)
 		}
 	}
 }

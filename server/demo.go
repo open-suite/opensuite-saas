@@ -369,7 +369,7 @@ func (s *Server) demoPeople(seed *demoSeed) (map[string]*User, error) {
 		case err == sql.ErrNoRows:
 			id = newID(12)
 			_, err = s.w.Exec(`INSERT INTO users(id, org_id, email, name, role, pw_hash, mx_local, mail_secret, created) VALUES(?,?,?,?,?,?,?,?,?)`,
-				id, org, email, p.Name, p.Role, hash, s.mxLocalFor(email), newToken(), now())
+				id, org, email, p.Name, p.Role, hash, chatLocalFor(id), newToken(), now())
 		case err != nil:
 		case orgID != org:
 			err = errf("%s belongs to another organisation", email)
@@ -1060,8 +1060,7 @@ func (s *Server) demoChat(ctx context.Context, seed *demoSeed, people map[string
 	const quiet = `{"room":{"timeline":{"limit":0},"state":{"types":[]},"ephemeral":{"types":[]},"account_data":{"types":[]}},"presence":{"types":[]},"account_data":{"types":[]}}`
 	for _, p := range seed.People {
 		u := people[p.Key]
-		u.MxToken = ""
-		s.chatEnsure(ctx, u)
+		s.chatEnsure(ctx, u, u.MxToken)
 		if u.MxToken == "" {
 			return errf("demo: no chat session for %s", u.Email)
 		}

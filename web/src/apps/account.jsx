@@ -4,6 +4,7 @@ import { boot, user, org, patchBoot, toast, setOwnPhoto } from '../lib/store.js'
 import { api, post, del, refreshBoot } from '../lib/api.js'
 import { Avatar, Button, Field } from '../ui.jsx'
 import { signOut } from '../lib/session.js'
+import { endingSessions } from '../lib/matrix.js'
 import { MailReaders } from './mail-readers.jsx'
 
 // Tokens, agents' tokens, the connect-an-app screen (connect.jsx) and the
@@ -137,7 +138,7 @@ export function Account() {
     setError('')
     setBusy(true)
     try {
-      await post('/api/account/password', pw)
+      await endingSessions(() => post('/api/account/password', pw))
       setPw({ current: '', password: '' })
       toast('Password changed. Other devices were signed out.')
     } catch (err) {
