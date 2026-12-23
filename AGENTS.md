@@ -514,7 +514,7 @@ Notifications); `tests/e2e-push.cjs`.
   must set `sock.text = () => <plain text>` or its documents are found by
   title only. `doc_text` and `doc_fts` are kept by triggers on `docs`; do not
   write to them elsewhere. User input reaches FTS5 only through `ftsQuery`.
-  Indexing is kept off the typing path at both ends (2026-12-22, #56; a
+  Indexing is kept off the typing path at both ends (2026-12-23, #56; a
   400,000-character sheet used to hold the only write connection for 80 ms
   after every typing pause). In the browser an edit only marks the text due;
   `DocSocket` reads and sends it when the editor closes, on `pagehide`, when
