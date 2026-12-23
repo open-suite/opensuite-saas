@@ -707,9 +707,10 @@ func (s *Server) handleGroupDelete(w http.ResponseWriter, r *http.Request, u *Us
 		fail(w, 502, "The mail service could not delete the group. Try again in a minute.")
 		return
 	}
-	shared := s.groupDocs(g.ID) // before the delete takes its shares with it
+	shared, shares := s.groupDocs(g.ID), s.groupShares(g.ID) // before the delete takes its shares with it
 	s.w.Exec(`DELETE FROM mail_groups WHERE id = ?`, g.ID)
-	s.groupAccessChanged(shared, g.orgID)
+	s.groupAccessChanged(shared)
+	s.driveChanged(g.orgID, shares...)
 	go s.refreshPolicies(u.OrgID)
 	ok(w, map[string]bool{"ok": true})
 }
@@ -756,7 +757,9 @@ func (s *Server) handleGroupMemberSet(w http.ResponseWriter, r *http.Request, u 
 		return
 	}
 	s.w.Exec(`INSERT INTO mail_group_members(group_id, user_id, role) VALUES(?,?,?) ON CONFLICT(group_id, user_id) DO UPDATE SET role = excluded.role`, g.ID, t.ID, in.Role)
-	s.memberChanged(g)
+	// Every member reaches what the group is shared, whatever their role in
+	// its mailbox, so only joining changes what their Files lists.
+	s.memberChanged(g, t, g.roleOf(t.ID) == "")
 	ok(w, s.groupIn(u.OrgID, g.ID, u))
 }
 
@@ -777,12 +780,17 @@ func (s *Server) handleGroupMemberRemove(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	s.w.Exec(`DELETE FROM mail_group_members WHERE group_id = ? AND user_id = ?`, g.ID, t.ID)
-	s.memberChanged(g)
+	s.memberChanged(g, t, true)
 	ok(w, s.groupIn(u.OrgID, g.ID, u))
 }
 
-func (s *Server) memberChanged(g *Group) {
-	s.groupAccessChanged(s.groupDocs(g.ID), g.orgID)
+// memberChanged follows a change to t's membership of g. access: t gained or
+// lost what the group is shared, so t's devices list the drive again.
+func (s *Server) memberChanged(g *Group, t *User, access bool) {
+	s.groupAccessChanged(s.groupDocs(g.ID))
+	if access {
+		s.driveReset(g.orgID, t.ID)
+	}
 	if g.Posting == "members" {
 		go s.refreshPolicies(g.orgID)
 	}

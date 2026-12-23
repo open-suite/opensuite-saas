@@ -307,6 +307,8 @@ func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request, u *Use
 	s.w.Exec(`UPDATE docs SET owner_id = ? WHERE owner_id = ?`, u.ID, t.ID)
 	s.w.Exec(`UPDATE meetings SET owner_id = ? WHERE owner_id = ?`, u.ID, t.ID)
 	s.w.Exec(`DELETE FROM users WHERE id = ?`, t.ID)
+	// Owners and shares changed across the drive: every device lists it again.
+	s.driveReset(u.OrgID, "")
 	s.dropPhoto(t.ID)
 	go s.chatDeactivate(t)
 	go s.mailDeleteAccount(t)

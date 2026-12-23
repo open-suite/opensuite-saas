@@ -419,8 +419,18 @@ func (s *Server) handleSetProfile(w http.ResponseWriter, r *http.Request, u *Use
 
 // boot is everything the app shell needs to paint, in one object. It is
 // inlined into the first HTML response and cached by the client, so no view
-// starts with a request.
+// starts with a request. Of the documents it carries only the most recent: a
+// device keeps the whole list itself and follows it through GET /api/files
+// (drive.go).
 func (s *Server) boot(u *User) map[string]any {
+	base := s.bootWithoutDocs(u)
+	if u != nil {
+		base["docs"] = s.recentDocs(u, bootDocs)
+	}
+	return base
+}
+
+func (s *Server) bootWithoutDocs(u *User) map[string]any {
 	base := map[string]any{
 		"domain":     s.cfg.Domain,
 		"mailDomain": s.cfg.MailDomain,
@@ -453,7 +463,6 @@ func (s *Server) boot(u *User) map[string]any {
 	// Mailboxes others opened to u, and who reads whose (delegates.go).
 	base["delegated"] = s.delegatedTo(u)
 	base["mailReaders"] = s.mailReaders(u)
-	base["docs"] = s.docList(u)
 	base["meetings"] = s.meetList(u)
 	base["chat"] = map[string]any{
 		"ready":  u.MxToken != "",
@@ -501,6 +510,11 @@ func (s *Server) handleBoot(w http.ResponseWriter, r *http.Request) {
 	if u != nil && (u.MxToken == "" || !u.MailReady) {
 		s.provision(u)
 		u = s.userByID(u.ID)
+	}
+	// A device that holds the drive (?docs=0) has the documents already.
+	if r.URL.Query().Get("docs") == "0" {
+		ok(w, s.bootWithoutDocs(u))
+		return
 	}
 	ok(w, s.boot(u))
 }

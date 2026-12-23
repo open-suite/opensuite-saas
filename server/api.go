@@ -542,10 +542,8 @@ func (s *Server) docOps() []*apiOp {
 
 // docFor returns a document as the caller sees it.
 func (s *Server) docFor(r *http.Request, u *User, id string) *docOut {
-	for _, d := range s.docList(u) {
-		if d.ID == id {
-			return &docOut{d, baseURL(r) + docPaths[d.Kind] + d.ID}
-		}
+	if d := s.docSeen(u, id); d != nil {
+		return &docOut{*d, baseURL(r) + docPaths[d.Kind] + d.ID}
 	}
 	return nil
 }

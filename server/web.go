@@ -101,12 +101,14 @@ func (s *Server) handleWellKnownServer(w http.ResponseWriter, r *http.Request) {
 
 // --- uploaded images and attachments used inside documents ---
 
+// orgUsage is every stored byte that counts towards the plan: files, pictures
+// in documents, document snapshots and their logs. It is a counter kept by
+// the triggers in drive.go; whatever moves those bytes to another table or
+// column must move its trigger with them.
 func (s *Server) orgUsage(orgID string) int64 {
-	var blobs, docs, log int64
-	s.r.QueryRow(`SELECT coalesce(sum(size), 0) FROM blobs WHERE org_id = ?`, orgID).Scan(&blobs)
-	s.r.QueryRow(`SELECT coalesce(sum(length(snap)), 0) FROM docs WHERE org_id = ?`, orgID).Scan(&docs)
-	s.r.QueryRow(`SELECT coalesce(sum(length(u.data)), 0) FROM doc_updates u JOIN docs d ON d.id = u.doc_id WHERE d.org_id = ?`, orgID).Scan(&log)
-	return blobs + docs + log + s.orgFileBytes(orgID)
+	var n int64
+	s.r.QueryRow(`SELECT usage FROM orgs WHERE id = ?`, orgID).Scan(&n)
+	return n
 }
 
 func (s *Server) handleBlobPut(w http.ResponseWriter, r *http.Request, u *User) {
