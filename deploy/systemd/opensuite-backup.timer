@@ -1,0 +1,12 @@
+[Unit]
+Description=Open Suite backup, every night
+
+[Timer]
+# At night, in the server's time zone: mail and chat stop for a moment while
+# their stores are copied.
+OnCalendar=*-*-* 01:30:00
+# A night the server was off is made up for when it starts.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

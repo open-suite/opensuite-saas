@@ -119,7 +119,7 @@ export async function warmSheet(id) {
       await new Promise((go) => idle(go))
       if (onScreen.has(id)) return
       const m = loadModel(state)
-      copy = { seq: state.seq, bytes: m.toBytes() }
+      copy = { seq: state.seq, epoch: state.epoch, bytes: m.toBytes() }
       m.free()
       kvSet('sheet:' + id, copy)
     }
@@ -320,7 +320,7 @@ export class Sheet {
         this.model = Model.fromBytes(cached.bytes, 'en')
         this.base = cached.bytes
         since = cached.seq
-        this.confirmed = { seq: since, bytes: cached.bytes }
+        this.confirmed = { seq: since, epoch: cached.epoch, bytes: cached.bytes }
       } catch {}
     }
     if (this.frozen) {
@@ -381,7 +381,10 @@ export class Sheet {
         this.onChange()
       },
       base: (seq, bytes) => {
-        if (!bytes.length && !seq) return // a brand-new sheet: keep what is on screen
+        // A brand-new sheet: keep what is on screen. Not when the screen was
+        // built from a copy: an empty base then means "start from nothing"
+        // (the copy is from another timeline, or older than epochs).
+        if (!bytes.length && !seq && !this.base && !this.log.length) return
         // A base also arrives mid-session when a past version is restored.
         // The workbook as this person has it is kept while edits of theirs
         // are unconfirmed, in case the server refuses them (stale).
@@ -467,7 +470,22 @@ export class Sheet {
         this.offline = off
         this.onChange()
       },
+      // The server was restored from a backup since this copy was made
+      // (lib/sync.js). Our unconfirmed edits were made on the timeline that
+      // is gone, so all of them are refused at once, as stale refuses one:
+      // they leave the shared workbook and the workbook as this person had
+      // it is kept. The base that follows replaces the rest.
+      reset: () => {
+        if (!this.mine.length) return
+        this.lost ??= { bytes: this.seen || this.model.toBytes(), count: 0, at: Date.now() }
+        this.lost.count += this.mine.length
+        this.mine = []
+        this.behind = true
+        this.keepPending()
+        this.answered()
+      },
     }, since, whenCreated(this.id), pending, { ordered: true })
+    this.sock.epoch = this.confirmed.epoch // the timeline `since` was counted on
     // Search: the socket sends these words to the server's index (lib/sync.js).
     this.sock.text = () => sheetText(this.model)
     // Edits refused in an earlier session that ended before a copy was made.
@@ -676,7 +694,7 @@ export class Sheet {
     if (!this.model || !this.sock) return
     if (this.mine.length) return this.keepPending()
     this.settle() // the copy is the workbook at the socket's sequence
-    const copy = { seq: this.sock.seq, bytes: this.model.toBytes() }
+    const copy = { seq: this.sock.seq, epoch: this.sock.epoch, bytes: this.model.toBytes() }
     this.confirmed = copy
     keepWarm(this.id, copy)
     kvSet('sheet:' + this.id, copy)

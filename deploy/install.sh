@@ -410,6 +410,34 @@ SETUP_CODE=$(as_app "$APP" setup-code)
 # server; the app must own it.
 find "$DATA" -maxdepth 1 -name 'opensuite.db*' -exec chown opensuite:opensuite {} +
 
+# --- backups (deploy/BACKUP.md) ----------------------------------------------
+# A nightly set of everything this server would lose with its disk, written by
+# "opensuite backup" (server/backup.go) to /var/backups/opensuite. Where a copy
+# goes off the server is the operator's to choose, in /etc/opensuite/backup.env.
+say "backups"
+# Sets leave the server through restic, which encrypts them here first. It
+# runs only during a backup.
+if ! command -v restic >/dev/null; then
+  export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
+  apt-get update -qq
+  apt-get install -y -qq restic >/dev/null
+fi
+install -d -m 700 -o root -g root /var/backups/opensuite
+# The operator's settings: written once, never replaced.
+[ -f "$ETC/backup.env" ] || install -m 600 -o root -g root "$HERE/backup.env" "$ETC/backup.env"
+# The key that encrypts what leaves the server: made once. A copy of it must be
+# kept somewhere else, or the off-server backups cannot be read when this
+# server is gone.
+if [ ! -f "$ETC/backup.key" ]; then
+  (umask 077; rand 48 > "$ETC/backup.key")
+  echo "backup key made: keep a copy of $ETC/backup.key somewhere other than this server"
+fi
+put /etc/systemd/system/opensuite-backup.service 644 root:root < "$HERE/systemd/opensuite-backup.service" || true
+put /etc/systemd/system/opensuite-backup.timer 644 root:root < "$HERE/systemd/opensuite-backup.timer" || true
+systemctl daemon-reload
+systemctl enable -q --now opensuite-backup.timer
+# --- end of backups -----------------------------------------------------------
+
 say "nginx"
 web=0
 sed "s/__DOMAIN__/$DOMAIN/g" "$HERE/nginx/opensuite.conf" | put /etc/nginx/sites-available/opensuite.conf 644 root:root && web=1

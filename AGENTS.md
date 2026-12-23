@@ -240,8 +240,9 @@ before the move cannot serve a database after it; going back means
 restoring a copy of the database taken before the upgrade.
 
 Sync message 10 is plain text from a client with edit rights, for the search
-index. The hello message is `peer, may write, index fresh, role` (role is
-one letter: o, e, c, v). A connection's right to write is fixed when it
+index. The hello message is `peer, may write, index fresh, role, epoch` (role
+is one letter: o, e, c, v; the epoch is the installation's timeline, see
+"Backups and restore"). A connection's right to write is fixed when it
 opens, so changing a document's sharing closes everyone else's connection
 (`Hub.rejoin`); they reconnect and the editor follows the new role. 13 to 15
 are free.
@@ -549,7 +550,8 @@ Notifications); `tests/e2e-push.cjs`.
   inherited from folders, so a move can grant ownership: `mayMove` is the
   guard on every move path. A document is filed by `docs.folder_id`. A new
   kind of document is one line each in `docKinds` (server and `lib/docs.js`)
-  and `kindIcons`. Backups must include `<data>/files`.
+  and `kindIcons`. The backup copies the whole data directory, `files`
+  included ("Backups and restore").
   Content URLs carry the file's version (`contentUrl(file)`, `?v=updated`)
   and are then served cacheable, so what `warmFile`/`warmList` fetch ahead
   (pictures decoded, PDFs drawn; the folder on screen at idle, a row on
@@ -1076,6 +1078,53 @@ go-imap gotchas:
   is covered by `TestPlanFolder`, not the end-to-end test. Its server also
   announces only capabilities it knows, so the Gmail tests set
   `sourceHasLabels` and name the folders as Gmail does.
+
+## Backups and restore (added 2026-12-22)
+
+`deploy/BACKUP.md` is the operator's guide; `server/backup.go` has the design
+in its header. What must stay true:
+
+- **`opensuite backup` and `opensuite restore`** are subcommands that never
+  start the server (`main.go` hands them to `backupCLI` first). They read
+  `/etc/opensuite/backup.env` themselves, so the timer and a shell behave the
+  same. `install.sh` installs `opensuite-backup.service` and `.timer` (nightly)
+  in its own block.
+- **A set is everything or nothing.** The database holds each mailbox's engine
+  password and each chat login, so the set is the data directory, the
+  secrets, and both engines' stores taken together. The engines are stopped
+  first, the database is snapshotted (`VACUUM INTO`, never a file copy) while
+  they are still down, and files are copied before and after the snapshot.
+  `restore` refuses a set whose parts are not the ones this server has.
+- **The engine stores are copied with the engine stopped**, the one way both
+  projects document as safe for the pinned versions. Do not replace that with
+  a copy of a running store. A later Stalwart has an online backup; using it
+  means an engine upgrade.
+- **Nothing writes inside a set.** Unchanged files are hard links to the
+  previous set (`treeCopy`), so a file that differs is removed and created
+  again, never opened for writing, and a restore copies.
+- **New state under the data directory is in the backup by default**
+  (`skipData` lists the few exceptions). State kept anywhere else must be
+  added to `backupParts`, or it is not backed up.
+- **The log epoch** (`server/epoch.go`, `kv['log-epoch']`) names the timeline
+  the sync sequence numbers count on. It is the last field of the hello and
+  the `X-Log-Epoch` header of `/state`; a client sends the one its copy stands
+  on (`&epoch=`), and a different one gets the base again instead of a
+  resume. `restore` mints a new random one (random, not a counter: two
+  restores of one set start two timelines). Spreadsheets drop their device
+  copy, and their unconfirmed edits are refused all at once and handed over
+  as stale ones are (`reset` in `sheet-core.js`); text documents and
+  presentations always merge from sequence 0, so they keep what the device
+  holds. A request without the parameter (a page from before the epoch) is
+  resumed as before: such a page keeps its workbook when an empty base
+  arrives and would apply the log a second time.
+- **The status** is `<data>/backup.json`, written by the command, served to
+  operators by `GET /api/operator/backup` and shown in Admin → All
+  organisations. Its `error` is a step in plain words (`stageError`): no
+  engine or tool name reaches the screen.
+- Checks: `server/backup_test.go` (stand-in services; the off-server test
+  needs `restic` on the PATH and is skipped without it),
+  `tests/backup-restore.cjs` and `tests/e2e-restore.cjs` against a
+  development instance.
 
 ## Engines: facts verified on 2026-11-21
 

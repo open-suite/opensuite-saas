@@ -53,7 +53,7 @@ at that distance, 47 KB). Memory in use for the whole suite: about 500 MB.
 | --- | --- |
 | `server/` | Go backend. `main.go` routes, `auth.go`, `admin.go`, `docs.go` (sync hub), `versions.go` (history), `files.go` (drive), `shares.go` (sharing with groups), `search.go` (index), `mail.go`, `delivery.go` (delivery status of sent mail), `mailimport.go` (IMAP import), `groups.go` (shared inboxes), `calendar.go`, `chat.go`, `meet.go`, `tls.go` (ACME), `web.go`, `convert.go` (pandoc), `demo.go` (daily demo reset; its story and files in `server/demo/`). The public API: `api.go` (the operation table), `mailapi.go`, `calapi.go`, `chatapi.go`, `content.go` with `engine.go` (document content), `tokens.go`, `oauth.go`, `mcp.go`, `openapi.go`, `schema.go`. |
 | `web/` | Preact app. `src/lib/` data layers (`store`, `api`, `sync`, `mail`, `calendar`, `contacts`, `files`, `search`, `matrix`), `src/apps/` screens, `src/sw.js` offline shell. `src/headless/` builds the app's document code into the content engine (`dist-headless/engine.mjs`). |
-| `deploy/` | `deploy.sh` (build and ship), `install.sh` (server side, idempotent), `release.sh` (releases, health probe, rollback), nginx and systemd files. |
+| `deploy/` | `deploy.sh` (build and ship), `install.sh` (server side, idempotent), `release.sh` (releases, health probe, rollback), nginx and systemd files, `BACKUP.md` (backups and restore). |
 | `dev/` | `mail.sh` (a loopback mail engine), `run.sh` (build and run a checkout locally). |
 | `tests/` | `e2e.cjs` two-person end-to-end run and one `e2e-<part>.cjs` per newer part; `perf.cjs` and `perf-<part>.cjs` performance budgets; `<part>-unit.mjs` checks that need no browser; `deploy-release.sh` (settings merge, releases and rollback against a scratch directory). Backend tests are `server/*_test.go`. |
 | `.github/workflows/` | `ci.yml`: `go vet`, the Go tests, the web build, the unit checks, shellcheck and `deploy-release.sh` on every push and pull request. No secrets, no deploys. |
@@ -162,6 +162,16 @@ OS_BASE=https://office.example.com OS_E2E_USER=... OS_E2E_PASS=... MCP_SDK=.../n
 
 `e2e-api.cjs` drives the API and the MCP server (with the official MCP
 client, including the OAuth flow) without a browser.
+
+### Backups
+
+`install.sh` also sets up a nightly backup of the whole installation (the
+database, files, secrets and the mail and chat stores) to
+`/var/backups/opensuite`, and `opensuite restore` brings one back. Out of the
+box the backups stay on the server's own disk: **choose an off-server
+destination** in `/etc/opensuite/backup.env` and keep a copy of
+`/etc/opensuite/backup.key` elsewhere. [`deploy/BACKUP.md`](deploy/BACKUP.md)
+has the settings, how to see that a backup ran, and the restore procedure.
 
 ## What it includes
 

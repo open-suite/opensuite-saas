@@ -138,6 +138,11 @@ func (s *Server) deriveHex(purpose string) string { return hex.EncodeToString(s.
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
+	// "opensuite backup" and "opensuite restore" work on the stores
+	// themselves, beside a running server or with none (backup.go).
+	if len(os.Args) >= 2 && (os.Args[1] == "backup" || os.Args[1] == "restore") {
+		os.Exit(backupCLI(os.Args[1:]))
+	}
 	// "opensuite settings merge <file> ..." is run by the installer before
 	// anything is configured (settings.go).
 	if len(os.Args) >= 2 && os.Args[1] == "settings" {
@@ -330,6 +335,7 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("GET /api/operator/orgs", s.operator(s.handleOperatorOrgs))
 	m.HandleFunc("PATCH /api/operator/orgs/{id}", s.operator(s.handleOperatorOrgUpdate))
 	m.HandleFunc("POST /api/operator/demo-reset", s.operator(s.handleDemoReset))
+	m.HandleFunc("GET /api/operator/backup", s.operator(s.handleBackupStatus))
 
 	// documents and spreadsheets
 	m.HandleFunc("GET /api/docs", s.auth(s.handleDocList))

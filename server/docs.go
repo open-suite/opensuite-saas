@@ -408,6 +408,7 @@ func (s *Server) handleDocSync(w http.ResponseWriter, r *http.Request, u *User) 
 		return
 	}
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+	epoch := s.timeline(r, &since) // a copy from before a restore is not resumed (epoch.go)
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
 	if err != nil {
 		return
@@ -484,6 +485,7 @@ func (s *Server) handleDocSync(w http.ResponseWriter, r *http.Request, u *User) 
 		}
 		hello = append(hello, textFresh) // 0: the search index wants this document's text
 		hello = append(hello, role[0])   // o(wner), e(dit), c(omment), v(iew): the app's mode follows it
+		hello = varint(hello, epoch)     // the timeline the sequence numbers that follow are counted on
 		if !write(hello) {
 			return
 		}
@@ -581,6 +583,7 @@ func (s *Server) handleDocState(w http.ResponseWriter, r *http.Request, u *User)
 	frame(varint([]byte{msgSynced}, uint64(last)))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Log-Epoch", strconv.FormatUint(s.logEpoch(), 10)) // a copy made from this records it
 	w.Write(out)
 }
 

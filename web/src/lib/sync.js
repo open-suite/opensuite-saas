@@ -79,7 +79,7 @@ async function fetchFrames(url) {
   const res = await fetch(url, { credentials: 'same-origin' })
   if (!res.ok) throw new Error('state ' + res.status)
   const buf = new Uint8Array(await res.arrayBuffer())
-  const out = { base: new Uint8Array(0), updates: [], seq: 0 }
+  const out = { base: new Uint8Array(0), updates: [], seq: 0, epoch: Number(res.headers.get('X-Log-Epoch')) || undefined }
   let pos = 0
   while (pos < buf.length) {
     let len
@@ -98,7 +98,8 @@ export class DocSocket {
   // handlers: base(seq, bytes), update(seq, bytes, mine, op), synced(seq),
   //           ack(seq, op, had), stale(op),
   //           awareness(peer, bytes), leave(peer), hello(peer, canEdit, role),
-  //           title(text), offline(bool)
+  //           title(text), offline(bool),
+  //           reset(): the copy is from before a restore; drop unconfirmed edits
   // ack's `had` says the update was stored at a sequence this device has
   // already taken in (inside the base, or the device copy): it was stored
   // on an earlier connection and the acknowledgement never arrived.
@@ -141,7 +142,7 @@ export class DocSocket {
     if (this.closed) return
     clearTimeout(this.timer)
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const ws = new WebSocket(`${proto}//${location.host}/api/docs/${this.id}/sync?since=${this.seq}`)
+    const ws = new WebSocket(`${proto}//${location.host}/api/docs/${this.id}/sync?since=${this.seq}&epoch=${this.epoch ?? ''}`)
     ws.binaryType = 'arraybuffer'
     this.ws = ws
     this.synced = false
@@ -194,6 +195,7 @@ export class DocSocket {
     } else if (type === BASE) {
       const [seq, p] = readVarint(m, 1)
       this.seq = seq
+      this.epoch = this.serverEpoch // from here on the copy stands on the server's timeline
       this.h.base?.(seq, m.subarray(p))
     } else if (type === SYNCED) {
       const [seq] = readVarint(m, 1)
@@ -215,6 +217,20 @@ export class DocSocket {
       this.peer = peer
       this.canEdit = m[p] === 1
       this.textStale = m[p + 1] === 0
+      // The epoch names the timeline the server's sequence numbers are
+      // counted on (server/epoch.go). `epoch` is the one this device's copy
+      // was made under, set by whoever holds a copy and sent with `since`.
+      // When they differ the server was restored from a backup: it sends the
+      // base again, and for an editor whose updates depend on their order
+      // (one with a `reset` handler) the edits the lost timeline never
+      // confirmed are dropped: they were made on a state that is gone. Text
+      // documents and decks merge in any order, so theirs are sent as usual.
+      this.serverEpoch = m.length > p + 3 ? readVarint(m, p + 3)[0] : undefined
+      if (this.epoch === undefined && this.seq === 0) this.epoch = this.serverEpoch // no copy yet: it starts on this timeline
+      if (this.h.reset && this.epoch !== undefined && this.serverEpoch !== undefined && this.epoch !== this.serverEpoch) {
+        this.pending.clear()
+        this.h.reset()
+      }
       this.h.hello?.(peer, m[p] === 1, roles[m[p + 2]])
     } else if (type === TITLE) {
       this.h.title?.(new TextDecoder().decode(m.subarray(1)))
