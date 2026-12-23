@@ -31,11 +31,27 @@ export function applyDiff(m, diff) {
   }
 }
 
+// replay plays a run of diffs and recalculates once at the end. The engine
+// otherwise recalculates the whole workbook after every diff, which was
+// four fifths of the time a replay took (0.44 ms a diff against 0.08, on a
+// 400-row sheet with totals); the workbook comes out byte for byte the same
+// (web/scripts/probe-engine.mjs).
+export function replay(m, diffs) {
+  if (!diffs.length) return
+  m.pauseEvaluation()
+  try {
+    for (const d of diffs) applyDiff(m, d)
+  } finally {
+    m.resumeEvaluation()
+    m.evaluate()
+  }
+}
+
 // loadModel builds a workbook from { base, updates }: a snapshot and the
 // diffs after it, in server order.
 export function loadModel(state, name) {
   const m = state.base.length ? Model.fromBytes(state.base, 'en') : blank(name)
-  for (const u of state.updates) applyDiff(m, u)
+  replay(m, state.updates)
   return m
 }
 

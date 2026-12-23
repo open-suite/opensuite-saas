@@ -53,9 +53,10 @@ at that distance, 47 KB). Memory in use for the whole suite: about 500 MB.
 | --- | --- |
 | `server/` | Go backend. `main.go` routes, `auth.go`, `admin.go`, `docs.go` (sync hub), `versions.go` (history), `files.go` (drive), `shares.go` (sharing with groups), `search.go` (index), `mail.go`, `delivery.go` (delivery status of sent mail), `mailimport.go` (IMAP import), `groups.go` (shared inboxes), `calendar.go`, `chat.go`, `meet.go`, `tls.go` (ACME), `web.go`, `convert.go` (pandoc), `demo.go` (daily demo reset; its story and files in `server/demo/`). The public API: `api.go` (the operation table), `mailapi.go`, `calapi.go`, `chatapi.go`, `content.go` with `engine.go` (document content), `tokens.go`, `oauth.go`, `mcp.go`, `openapi.go`, `schema.go`. |
 | `web/` | Preact app. `src/lib/` data layers (`store`, `api`, `sync`, `mail`, `calendar`, `contacts`, `files`, `search`, `matrix`), `src/apps/` screens, `src/sw.js` offline shell. `src/headless/` builds the app's document code into the content engine (`dist-headless/engine.mjs`). |
-| `deploy/` | `deploy.sh` (build and ship), `install.sh` (server side, idempotent), nginx and systemd files, `BACKUP.md` (backups and restore). |
+| `deploy/` | `deploy.sh` (build and ship), `install.sh` (server side, idempotent), `release.sh` (releases, health probe, rollback), nginx and systemd files, `BACKUP.md` (backups and restore). |
 | `dev/` | `mail.sh` (a loopback mail engine), `run.sh` (build and run a checkout locally). |
-| `tests/` | `e2e.cjs` two-person end-to-end run and one `e2e-<part>.cjs` per newer part; `perf.cjs` and `perf-<part>.cjs` performance budgets. Backend tests are `server/*_test.go`. |
+| `tests/` | `e2e.cjs` two-person end-to-end run and one `e2e-<part>.cjs` per newer part; `perf.cjs` and `perf-<part>.cjs` performance budgets; `<part>-unit.mjs` checks that need no browser; `deploy-release.sh` (settings merge, releases and rollback against a scratch directory). Backend tests are `server/*_test.go`. |
+| `.github/workflows/` | `ci.yml`: `go vet`, the Go tests, the web build, the unit checks, shellcheck and `deploy-release.sh` on every push and pull request. No secrets, no deploys. |
 
 ## Develop
 
@@ -63,6 +64,8 @@ at that distance, 47 KB). Memory in use for the whole suite: about 500 MB.
 dev/mail.sh                    # once, in its own terminal: mail engine on 127.0.0.1:8446
 dev/run.sh main 8610           # builds and serves http://main.localhost:8610
 cd server && go test ./...
+node --test tests/*-unit.mjs   # checks that need no browser
+tests/deploy-release.sh        # settings, releases and rollback, in a scratch directory
 ```
 
 `run.sh <name> <port>` gives each checkout its own data and mail domain, so
@@ -83,9 +86,32 @@ That builds the web app and a static Linux binary, ships them, and runs
 `install.sh`, which installs nginx, pandoc, Node (for the content engine,
 run on demand like pandoc) and the three engines, generates
 secrets once (`/etc/opensuite/secrets.env`), configures the mail engine on
-first run, and starts everything. Re-running it is the release process; a
-service restarts only if its binary or configuration changed. Optional
-settings pass through the environment: `OS_SIGNUP` (`open`, `code`, `closed`),
+first run, and starts everything. Every download (pandoc, Node, the engines)
+is checked against a SHA-256 pinned in `install.sh` and refused if it
+differs. Re-running it is the release process; a service restarts only if
+its binary or configuration changed.
+
+Sign-up is closed unless you open it. On a fresh install the script ends by
+printing an invitation code for `https://<domain>/signup`: it makes the
+first organisation, whose creator is its owner, and works only until that
+organisation exists.
+
+Each run installs the app as a release under `/opt/opensuite/releases/`,
+points `/opt/opensuite/current` at it, restarts the app and asks
+`/api/health` (no sign-in, no data: 200 while the app serves and can read
+its database, with the engines' reachability reported beside it). If the
+app does not come up healthy, the server goes back to the release and the
+settings it had, and the deploy fails. The last five releases are kept.
+
+Settings live on the server (`/etc/opensuite/opensuite.env`). A deploy
+changes a setting only when its variable is set, and not empty, in the
+shell that runs `deploy.sh`, prints each one it changes, and keeps the
+rest, so a release needs no settings on its line and a forgotten variable
+changes nothing. The mail domain (the optional fourth argument, default the
+web domain on a fresh install) is kept the same way. To take a value away,
+name it in `OS_CLEAR` (`OS_CLEAR=OS_DEMO,OS_DEMO_PUBLIC deploy/deploy.sh
+...`); it goes back to its default if it has one. The settings: `OS_SIGNUP`
+(`open`, `code`, `closed`; default `closed`),
 `OS_SIGNUP_CODE`, `OS_OPERATORS` (sign-in addresses of platform operators),
 `OS_MAIL_RELAY` (`host:port:user:password` for an outbound smarthost, or
 `file:/path` to read it from a file on the server; relays such as MXroute or
@@ -104,7 +130,7 @@ beside it saying so; the server refuses to start if it is also in
 `<name>.opensuite.online` for its addresses; publish a wildcard MX record for
 the suffix pointing at `OS_MAIL_HOST`), `OS_MAIL_HOST` (the name MX
 records point at, e.g. `mail.opensuite.online`; the mail engine presents its
-certificate; default the web domain), and `OS_WEB_ALIASES` (other names whose
+certificate; the web domain on a fresh install), and `OS_WEB_ALIASES` (other names whose
 DNS points here, e.g. `demo.opensuite.online`: each gets a certificate and
 redirects to the web domain).
 
@@ -112,6 +138,16 @@ For mail to be accepted by other providers, publish for the mail domain: an
 MX record to the server, SPF, the DKIM keys the mail engine generated (shown
 in Admin → Domains for customer domains), DMARC, and a PTR record for the
 server's address.
+
+Upgrading an installation from before 2026-12-22: on its first start the
+server moves every document's snapshot into a table of its own before it
+answers requests, and says so in its log (`journalctl -u opensuite`). Allow
+a few seconds per gigabyte of documents (3.5 s per GB on a laptop's SSD)
+and free disk space of twice the largest document, at least 32 MB; the
+database file stays about the size it was. It carries on where it stopped
+if interrupted. The previous build cannot serve the database afterwards, so
+keep a copy of the database from before the upgrade (`opensuite.db*`, taken
+while the server is stopped) until the new build is known to be good.
 
 Check a deployment:
 

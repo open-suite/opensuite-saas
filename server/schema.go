@@ -109,6 +109,15 @@ var components = map[string]js{
 		"agent":  boolean("True for an agent: a member without a password that acts through API tokens."),
 		"seen":   integer("When they last signed in (Unix seconds)."),
 		"photo":  integer("Changes when their profile picture does (get_person_photo); absent if they have none."),	}, "id", "name", "email", "role", "status"),
+	"Removal": object(js{
+		"id":      str("Member id."),
+		"name":    str("Display name."),
+		"email":   str("Their address, which stays taken until the removal has finished."),
+		"agent":   boolean("True for an agent."),
+		"started": integer("When they were removed (Unix seconds)."),
+		"error":   str("What the removal is waiting for."),
+		"nextTry": integer("When it is tried again by itself (Unix seconds)."),
+	}, "id", "name", "email", "started", "error"),
 	"Group": object(js{
 		"id":          str("Group id."),
 		"name":        str("Display name. Mail from the group goes out under the organisation's name followed by this one (\"Acme Sales\"), unless it already starts with the organisation's name."),

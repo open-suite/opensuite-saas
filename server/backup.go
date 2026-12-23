@@ -143,9 +143,9 @@ func at(stage string, err error) error {
 	return &stageError{stage, err}
 }
 
-// setting reads one setting. One that is set but empty means "none", which is
-// how a machine without engines says so.
-func setting(key, def string) string {
+// backupSetting reads one setting. One that is set but empty means "none",
+// which is how a machine without engines says so.
+func backupSetting(key, def string) string {
 	if v, found := os.LookupEnv(key); found {
 		return v
 	}
@@ -184,30 +184,30 @@ func loadEnvFile(path string) error {
 }
 
 func backupSettings() (*backupPlan, error) {
-	if err := loadEnvFile(setting("OS_BACKUP_SETTINGS", backupSettingsFile)); err != nil {
+	if err := loadEnvFile(backupSetting("OS_BACKUP_SETTINGS", backupSettingsFile)); err != nil {
 		return nil, err
 	}
 	p := &backupPlan{
-		Dir:     setting("OS_BACKUP_DIR", "/var/backups/opensuite"),
-		Data:    setting("OS_DATA", "/var/lib/opensuite"),
-		Remote:  setting("OS_BACKUP_REMOTE", ""),
-		KeyFile: setting("OS_BACKUP_KEY_FILE", "/etc/opensuite/backup.key"),
+		Dir:     backupSetting("OS_BACKUP_DIR", "/var/backups/opensuite"),
+		Data:    backupSetting("OS_DATA", "/var/lib/opensuite"),
+		Remote:  backupSetting("OS_BACKUP_REMOTE", ""),
+		KeyFile: backupSetting("OS_BACKUP_KEY_FILE", "/etc/opensuite/backup.key"),
 		now:     time.Now,
 	}
 	if p.Dir == "" || p.Data == "" {
 		return nil, errors.New("OS_BACKUP_DIR and OS_DATA must name directories")
 	}
 	var err error
-	if p.Keep, err = strconv.Atoi(setting("OS_BACKUP_KEEP", "7")); err != nil || p.Keep < 1 {
+	if p.Keep, err = strconv.Atoi(backupSetting("OS_BACKUP_KEEP", "7")); err != nil || p.Keep < 1 {
 		return nil, errors.New("OS_BACKUP_KEEP must be a number, at least 1")
 	}
-	if p.RemoteKeep, err = strconv.Atoi(setting("OS_BACKUP_REMOTE_KEEP", "14")); err != nil || p.RemoteKeep < 1 {
+	if p.RemoteKeep, err = strconv.Atoi(backupSetting("OS_BACKUP_REMOTE_KEEP", "14")); err != nil || p.RemoteKeep < 1 {
 		return nil, errors.New("OS_BACKUP_REMOTE_KEEP must be a number, at least 1")
 	}
-	if p.Parts, err = parseParts(setting("OS_BACKUP_PARTS", backupParts)); err != nil {
+	if p.Parts, err = parseParts(backupSetting("OS_BACKUP_PARTS", backupParts)); err != nil {
 		return nil, err
 	}
-	switch v := setting("OS_BACKUP_SERVICES", "systemd"); v {
+	switch v := backupSetting("OS_BACKUP_SERVICES", "systemd"); v {
 	case "systemd":
 		p.units = systemd{}
 	case "none":

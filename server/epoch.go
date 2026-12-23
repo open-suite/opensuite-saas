@@ -43,9 +43,11 @@ func (s *Server) logEpoch() uint64 {
 // A page that names no epoch at all runs a build from before epochs existed.
 // It is resumed as it always was: that build keeps its workbook when the
 // base it is sent is empty and would apply the whole log to it a second time.
+// A device with no copy (no epoch, sequence 0) has nothing to discard.
 func (s *Server) timeline(r *http.Request, since *int64) uint64 {
 	epoch := s.logEpoch()
-	if q := r.URL.Query(); q.Has("epoch") && q.Get("epoch") != strconv.FormatUint(epoch, 10) {
+	q := r.URL.Query()
+	if has := q.Get("epoch"); q.Has("epoch") && has != strconv.FormatUint(epoch, 10) && (has != "" || *since != 0) {
 		*since = -1
 	}
 	return epoch

@@ -208,6 +208,15 @@ function command(args) {
     assert(kept.seq === now.seq && kept.epoch === after.epoch && kept.pending === 0, 'the device copy afterwards: ' + JSON.stringify(kept))
     assert.strictEqual((await seqOf(id)).seq, now.seq, 'the lost timeline wrote to the restored log')
     ok(`its copy is now sequence ${kept.seq} of the new epoch, and it sent nothing from the lost timeline`)
+    // The edit no server confirmed is not thrown away: the person's version
+    // is saved as a spreadsheet of its own.
+    let mine
+    for (let i = 0; !mine && i < 50; i++) {
+      mine = (await (await call('GET', '/api/docs')).json()).find((d) => d.title.endsWith('(my unsaved changes)'))
+      if (!mine) await A.waitForTimeout(200)
+    }
+    assert(mine, 'the unconfirmed edit was not kept as a spreadsheet of its own')
+    ok(`the unconfirmed edit is kept as "${mine.title}"`)
     console.log('restore in the browser: all checks passed')
   } finally {
     await b.close()

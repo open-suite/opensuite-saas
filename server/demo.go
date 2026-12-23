@@ -356,13 +356,20 @@ func (s *Server) demoPeople(seed *demoSeed) (map[string]*User, error) {
 	for _, p := range seed.People {
 		email := p.Login + "@" + s.cfg.MailDomain
 		hash := hashPassword(s.demo.passwords[p.Login])
-		var id, orgID string
-		err := s.r.QueryRow(`SELECT id, org_id FROM users WHERE email = ?`, email).Scan(&id, &orgID)
+		var id, orgID, status string
+		err := s.r.QueryRow(`SELECT id, org_id, status FROM users WHERE email = ?`, email).Scan(&id, &orgID, &status)
+		if err == nil && orgID == org && status == "removing" {
+			// A visitor removed them and an engine has not confirmed it yet:
+			// that is finished first, and they are then made anew.
+			if err = s.demoRemove(id); err == nil {
+				err = sql.ErrNoRows
+			}
+		}
 		switch {
 		case err == sql.ErrNoRows:
 			id = newID(12)
 			_, err = s.w.Exec(`INSERT INTO users(id, org_id, email, name, role, pw_hash, mx_local, mail_secret, created) VALUES(?,?,?,?,?,?,?,?,?)`,
-				id, org, email, p.Name, p.Role, hash, s.mxLocalFor(email), newToken(), now())
+				id, org, email, p.Name, p.Role, hash, chatLocalFor(id), newToken(), now())
 		case err != nil:
 		case orgID != org:
 			err = errf("%s belongs to another organisation", email)
@@ -404,15 +411,30 @@ func (s *Server) demoPeople(seed *demoSeed) (map[string]*User, error) {
 	}
 	rows.Close()
 	for _, id := range others {
-		u := s.userByID(id)
-		if _, err := s.w.Exec(`DELETE FROM users WHERE id = ? AND org_id = ?`, id, org); err != nil {
+		if err := s.demoRemove(id); err != nil {
 			return nil, err
 		}
-		s.dropPhoto(id)
-		s.chatDeactivate(u)
-		s.mailDeleteAccount(u)
 	}
 	return people, nil
+}
+
+// demoRemove removes someone from the demo organisation for good, or fails
+// the reset, which is then tried again. What they made goes with the rest of
+// the day's content (demoContent); until then it needs an owner like
+// anything else.
+func (s *Server) demoRemove(id string) error {
+	u := s.userByID(id)
+	if u == nil {
+		return nil
+	}
+	pending, err := s.removeUser(u, s.orgHeir(u.OrgID))
+	if err != nil {
+		return err
+	}
+	if pending != nil {
+		return errf("%s is not removed yet: %s", u.Email, pending.Error)
+	}
+	return nil
 }
 
 func (s *Server) orgIDs(query, org string) []string {
@@ -500,8 +522,11 @@ func (s *Server) demoContent(seed *demoSeed, people map[string]*User, at time.Ti
 				return nil, err
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO docs(id, org_id, owner_id, kind, title, folder_id, access, created, updated, snap, snap_seq, seq) VALUES(?,?,?,?,?,?,?,?,?,?,1,1)`,
-			id, org, people[d.Owner].ID, d.Kind, d.Title, folders[d.Folder], access(d.Access), ago(d.HoursAgo), ago(d.HoursAgo), state); err != nil {
+		if _, err := tx.Exec(`INSERT INTO docs(id, org_id, owner_id, kind, title, folder_id, access, created, updated, seq) VALUES(?,?,?,?,?,?,?,?,?,1)`,
+			id, org, people[d.Owner].ID, d.Kind, d.Title, folders[d.Folder], access(d.Access), ago(d.HoursAgo), ago(d.HoursAgo)); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(setSnap, id, 1, state); err != nil {
 			return nil, err
 		}
 		for _, sh := range d.Shares {
@@ -1038,8 +1063,7 @@ func (s *Server) demoChat(ctx context.Context, seed *demoSeed, people map[string
 	const quiet = `{"room":{"timeline":{"limit":0},"state":{"types":[]},"ephemeral":{"types":[]},"account_data":{"types":[]}},"presence":{"types":[]},"account_data":{"types":[]}}`
 	for _, p := range seed.People {
 		u := people[p.Key]
-		u.MxToken = ""
-		s.chatEnsure(ctx, u)
+		s.chatEnsure(ctx, u, u.MxToken)
 		if u.MxToken == "" {
 			return errf("demo: no chat session for %s", u.Email)
 		}

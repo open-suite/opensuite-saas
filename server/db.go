@@ -57,8 +57,6 @@ CREATE TABLE IF NOT EXISTS docs(
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL,
   trashed INTEGER NOT NULL DEFAULT 0,
-  snap BLOB,
-  snap_seq INTEGER NOT NULL DEFAULT 0,
   seq INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS docs_org ON docs(org_id, updated DESC);

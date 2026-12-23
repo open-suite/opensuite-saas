@@ -43,7 +43,7 @@ and chat reconnects by itself. The video engine and the app are not stopped.
 
 `opensuite-backup.timer` starts `opensuite-backup.service` at 01:30 in the
 server's time zone (a night the server was off is made up for at start). The
-service runs `/opt/opensuite/bin/opensuite backup` as root.
+service runs `/opt/opensuite/current/bin/opensuite backup` as root.
 
 ```sh
 systemctl start opensuite-backup          # run one now; returns when it is done
@@ -111,8 +111,8 @@ both engines' stores together. Everything made after the set is gone. What is
 on the server now is moved aside, not deleted.
 
 ```sh
-/opt/opensuite/bin/opensuite restore --from latest          # says what it would do
-/opt/opensuite/bin/opensuite restore --from latest --yes    # does it
+/opt/opensuite/current/bin/opensuite restore --from latest          # says what it would do
+/opt/opensuite/current/bin/opensuite restore --from latest --yes    # does it
 ```
 
 `--from` takes `latest`, a set's name (`opensuite restore` alone lists them)
@@ -142,7 +142,7 @@ engine store from another is what backups exist to prevent.
 3. Put the `backup.key` and `backup.env` you kept into `/etc/opensuite/`
    (`chmod 600`), replacing the fresh ones, and make the destination reachable
    from the new server (its SSH key accepted, for an SFTP destination).
-4. `/opt/opensuite/bin/opensuite restore --remote --yes`.
+4. `/opt/opensuite/current/bin/opensuite restore --remote --yes`.
 5. Run `deploy/deploy.sh` again with the settings you normally pass. The
    restored settings name the old server's address; this writes them for the
    new one and restarts what changed.
@@ -161,8 +161,9 @@ set, so sign-in sessions, API tokens and DKIM records stay valid.
   set.
 - A spreadsheet open on someone's device may hold edits from after the set.
   The server tells the page that its copy is from before a restore (the log
-  epoch, `server/epoch.go`); the page drops the copy and its unsent edits and
-  loads the restored spreadsheet.
+  epoch, `server/epoch.go`); the page drops the copy and loads the restored
+  spreadsheet. Edits it had not yet sent are not added to it: the person's
+  version is saved beside it as "… (my unsaved changes)".
 - A text document or presentation open on a device merges what the device
   still holds back into the restored document when it is opened, so recent
   text may reappear. That is how those two kinds always sync, and nothing is

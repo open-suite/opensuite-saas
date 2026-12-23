@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -42,6 +44,7 @@ type Config struct {
 
 	LiveKitKey    string
 	LiveKitSecret string
+	LiveKitURL    string // internal, e.g. http://127.0.0.1:7880; only asked whether it is up (health.go)
 
 	MatrixURL    string // internal, e.g. http://127.0.0.1:8008
 	MatrixName   string // server_name
@@ -77,6 +80,9 @@ type Server struct {
 	ops    []*apiOp       // the public API (api.go), also served as MCP tools
 	engine *contentEngine // reads and writes document content (engine.go)
 	demo   *demoConfig    // nil when there is no demo organisation
+
+	health  engineHealth // which engines answered a moment ago (health.go)
+	claimed atomic.Bool  // an organisation exists, so the setup code is spent (auth.go)
 
 	baseCtx context.Context // the server's lifetime; background mail imports run under it
 	// Tests only: import from any address (the fake source is on loopback)
@@ -137,13 +143,18 @@ func main() {
 	if len(os.Args) >= 2 && (os.Args[1] == "backup" || os.Args[1] == "restore") {
 		os.Exit(backupCLI(os.Args[1:]))
 	}
+	// "opensuite settings merge <file> ..." is run by the installer before
+	// anything is configured (settings.go).
+	if len(os.Args) >= 2 && os.Args[1] == "settings" {
+		os.Exit(settingsCLI(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	cfg := Config{
 		Domain:        strings.ToLower(env("OS_DOMAIN", "localhost")),
 		Listen:        env("OS_LISTEN", "127.0.0.1:8600"),
 		DataDir:       env("OS_DATA", "./data"),
 		WebDir:        env("OS_WEB", "../web/dist"),
 		Secret:        []byte(env("OS_SECRET", "")),
-		Signup:        env("OS_SIGNUP", "open"),
+		Signup:        env("OS_SIGNUP", "closed"),
 		SignupCode:    env("OS_SIGNUP_CODE", ""),
 		Aliases:       splitList(env("OS_WEB_ALIASES", "")),
 		PublicIPs:     splitList(env("OS_PUBLIC_IPS", "")),
@@ -152,7 +163,8 @@ func main() {
 		DemoPublic:    env("OS_DEMO_PUBLIC", ""),
 		LiveKitKey:    env("OS_LIVEKIT_KEY", ""),
 		LiveKitSecret: env("OS_LIVEKIT_SECRET", ""),
-		MatrixURL:     strings.TrimRight(env("OS_MATRIX_URL", ""), "/"),
+		LiveKitURL:    strings.TrimRight(env("OS_LIVEKIT_URL", ""), "/"),
+		MatrixURL:    strings.TrimRight(env("OS_MATRIX_URL", ""), "/"),
 		MatrixSecret:  env("OS_MATRIX_SECRET", ""),
 		MailURL:       strings.TrimRight(env("OS_MAIL_URL", ""), "/"),
 		MailAdmin:     env("OS_MAIL_ADMIN", ""),
@@ -168,6 +180,10 @@ func main() {
 	cfg.PushTestService = strings.TrimRight(env("OS_PUSH_TEST_SERVICE", ""), "/")
 	if len(cfg.Secret) < 32 {
 		log.Fatal("OS_SECRET must be set to at least 32 characters")
+	}
+	// A mistyped mode must not be read as any of the three.
+	if !slices.Contains(signupModes, cfg.Signup) {
+		log.Fatalf("OS_SIGNUP must be open, code or closed, not %q", cfg.Signup)
 	}
 	for _, d := range []string{cfg.DataDir, cfg.DataDir + "/blobs", cfg.CertDir} {
 		if err := os.MkdirAll(d, 0o750); err != nil {
@@ -197,6 +213,16 @@ func main() {
 		return
 	}
 
+	// "opensuite setup-code" prints the code that makes this installation's
+	// first organisation, and nothing once it has one or when sign-up is not
+	// closed (auth.go). The installer shows it after a fresh install.
+	if len(os.Args) == 2 && os.Args[1] == "setup-code" {
+		if mode, code := s.signupRule(); mode == "code" && cfg.Signup == "closed" {
+			fmt.Println(code)
+		}
+		return
+	}
+
 	// "opensuite move-address <old> <new>" gives a person a new address,
 	// keeping their mailbox, documents, files and chats.
 	if len(os.Args) == 4 && os.Args[1] == "move-address" {
@@ -209,6 +235,19 @@ func main() {
 		return
 	}
 
+	// "opensuite drop-mailbox <address>" deletes a mailbox in the mail engine
+	// that no member or group holds, mail included. A new person's mailbox is
+	// not made while one with mail in it is in the way (mailCreateAccount).
+	if len(os.Args) == 3 && os.Args[1] == "drop-mailbox" {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := s.dropMailbox(ctx, os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("the mailbox at %s is deleted", os.Args[2])
+		return
+	}
+
 	// "opensuite mail-import --to <address> --host <imap host> ..." copies a
 	// mailbox from another provider, in the foreground (mailimport.go).
 	if len(os.Args) >= 2 && os.Args[1] == "mail-import" {
@@ -216,6 +255,12 @@ func main() {
 		w.Close()
 		r.Close()
 		os.Exit(code)
+	}
+
+	// Here and not in openDB: the commands above also run beside a server
+	// that is still the previous build (see moveDocSnaps).
+	if err := moveDocSnaps(w, snapBatch, logSnapMove()); err != nil {
+		log.Fatal(err)
 	}
 
 	srv := &http.Server{
@@ -226,6 +271,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	s.baseCtx = ctx
+	s.repairStranded()
+	go s.removalLoop(ctx)
 	go s.mailImportResume(ctx)
 	go s.tls.run(ctx)
 	go s.janitor(ctx)
@@ -234,6 +281,7 @@ func main() {
 	go s.relayEnsureAll()
 	go s.delegateSyncAll()
 	go s.pushStart(ctx)
+	go s.chatWatch(ctx)
 	if s.demo != nil {
 		go s.demoSchedule(ctx)
 	}
@@ -260,6 +308,9 @@ func main() {
 
 func (s *Server) routes() http.Handler {
 	m := http.NewServeMux()
+
+	// is this process serving? (health.go)
+	m.HandleFunc("GET /api/health", s.handleHealth)
 
 	// identity
 	m.HandleFunc("GET /api/boot", s.handleBoot)
@@ -311,7 +362,7 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("GET /api/meet/{code}", s.handleMeetInfo)
 	m.HandleFunc("POST /api/meet/{code}/join", s.handleMeetJoin)
 
-	m.HandleFunc("POST /api/chat/token", s.auth(s.handleChatToken))
+	s.routesChat(m)
 
 	// push notifications (push.go); the chat engine's push gateway and the
 	// video engine's webhook verify their callers themselves
@@ -347,8 +398,9 @@ func (s *Server) routes() http.Handler {
 	return s.guard(m)
 }
 
-// janitor drops expired sessions and compacts document logs nobody is
-// editing any more.
+// janitor drops expired sessions, documents a month in the bin and what
+// deleted documents left behind. It does not compact document logs: only an
+// editor can, since the server cannot read a document (applySnapshot).
 func (s *Server) janitor(ctx context.Context) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
@@ -357,7 +409,7 @@ func (s *Server) janitor(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.w.Exec(`DELETE FROM sessions WHERE expires < ?`, now())
+			s.sessionsExpire()
 			s.w.Exec(`DELETE FROM docs WHERE trashed > 0 AND trashed < ?`, now()-30*86400)
 			s.w.Exec(`DELETE FROM doc_updates WHERE doc_id NOT IN (SELECT id FROM docs)`)
 			s.filesJanitor()

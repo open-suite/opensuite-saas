@@ -10,7 +10,7 @@ Type=oneshot
 # /etc/opensuite/backup.env, which the command reads itself so that a run by
 # hand behaves the same.
 User=root
-ExecStart=/opt/opensuite/bin/opensuite backup
+ExecStart=/opt/opensuite/current/bin/opensuite backup
 # The first run copies every store in full, and so does the first copy off
 # the server.
 TimeoutStartSec=12h

@@ -62,7 +62,7 @@ func TestMailDocs(t *testing.T) {
 		t.Fatalf("first open: %d %+v", code, first)
 	}
 	var stored []byte
-	o.s.r.QueryRow(`SELECT snap FROM docs WHERE id = ?`, first.Doc.ID).Scan(&stored)
+	o.s.r.QueryRow(`SELECT data FROM doc_snaps WHERE doc_id = ?`, first.Doc.ID).Scan(&stored)
 	if len(stored) != 3 {
 		t.Errorf("snapshot not stored: %v", stored)
 	}

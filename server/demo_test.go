@@ -224,6 +224,9 @@ func (f *fakeMail) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			var ids []string
 			json.Unmarshal(args["destroy"], &ids)
 			f.gone = append(f.gone, ids...)
+			if len(ids) > 0 {
+				res["destroyed"] = ids
+			}
 		}
 		if name == "Email/import" {
 			var account string

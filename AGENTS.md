@@ -122,10 +122,21 @@ leaves the site only when the app has nothing behind.
   assets found through the any-cache fallback). So any load or reload after
   the download starts on the new build: never "two reloads". A page started
   on the waiting build ignores the older worker's answers (`e.source`).
-- **Old pages keep working.** A deploy's `rsync --delete` removes the old
-  build's files, so the worker keeps the previous build's cache
+- **Old pages keep working.** The worker keeps the previous build's cache
   (`opensuite-meta` remembers which) and falls back to any cache for
-  `/assets/`; the build before that is deleted.
+  `/assets/`; the build before that is deleted. On the server each release
+  has its own web build, and the files under `/assets/` of the release before
+  it are linked into it for 14 days after the last build that had them
+  (`release_link_assets` in `deploy/release.sh`), so a page with no worker
+  yet still finds the chunks of the build it started on.
+- **A rolled-back deploy is one more update.** The version is a hash of the
+  build, not a counter, so when the server goes back to the earlier release
+  its `sw.js` is simply different again: the browser installs it, pages on
+  the build that was taken back are offered it, and a page still on the
+  earlier build withdraws its prompt (`verdict` in `lib/update.js`: the
+  newest worker has the page's own build). The failed release's `/assets/`
+  files are linked into the release that is restored, for a page that
+  started on it meanwhile.
 - **Nothing lost.** Update calls every `beforeUpdate` function and reloads
   only when all have settled (10 s at most; otherwise the toast says changes
   are not saved yet and stays): each `DocSocket` waits for the server to
@@ -153,16 +164,64 @@ server order when someone else's edit lands in between (`apps/sheet-core.js`).
 A client offers a compacting snapshot only when its state equals a known
 sequence number. A spreadsheet's unconfirmed edits are kept on the device
 at once (`sheet-pending:<id>`, beside the confirmed copy `sheet:<id>`) and
-resent with their original op ids when it is opened again, so closing a
-sheet or tab while offline or reconnecting loses nothing; panels register
-half-typed text in `Sheet.beforeClose`.
+resent as they are when it is opened again, so closing a sheet or tab while
+offline or reconnecting loses nothing; panels register half-typed text in
+`Sheet.beforeClose`.
+
+Update ids are durable (`server/docops.go`): table `doc_ops` holds the id of
+every stored update, compaction leaves them, and only ids more than `opKeep`
+(16384) updates under the snapshot are forgotten; `docs.op_floor` is the
+sequence below which that has happened. So a resend is recognised after the
+room emptied, after compaction and after a restart. A spreadsheet sends
+message 11 (`base seq, op, data`), naming the sequence the edit was made on;
+an edit on top of unconfirmed ones names theirs. The server acknowledges a
+known id with its stored sequence, appends an unknown one made at or above
+the floor, and refuses the rest with message 12 (`op`): below the floor it
+cannot tell a new edit from one it stored and forgot, and a version restore
+raises the floor so edits made on the replaced state stay out. A refusal is
+remembered (negative sequence in `doc_ops`). A refused edit never reaches
+the shared sheet: the workbook as the person had it becomes a spreadsheet
+of their own ("… (my unsaved changes)") and a message says so
+(`Sheet.handOver`, `onRefused` in `sheet.jsx`). A tab on a bundle from
+before message 11 still sends message 1; its base is where its connection
+resumed from. Yjs documents have no base check. API and MCP writes to a
+spreadsheet are stored only if the sequence is still the one the engine
+read (`writeUpdate`), and run again otherwise.
+
+The sheet folds its log into the base whenever nothing is unconfirmed and
+the log has 150 diffs (`Sheet.fold`); only the author of the edit just
+confirmed, or a device that has just caught up, uploads the snapshot.
+While a connection catches up, arriving diffs are queued and the workbook
+is brought up to date once at `synced`; replays recalculate once
+(`replay` in `sheet-data.js`). Undo survives everything except a rebuild
+(why a collision must rebuild: `web/scripts/probe-engine.mjs`).
+`server/sheetsync_test.go` covers the server rules and
+`tests/e2e-sheet-sync.cjs` the sheet with two devices.
+
+A snapshot is a row of `doc_snaps` (`server/docsnaps.go`: `doc_id`, the
+sequence number it covers, the bytes), never a column of `docs`. Inside the
+`docs` row it made every read of a column stored behind it (`folder_id` in
+the document list) and every write to the row (the sequence number on each
+edit, a title) cost as much as the snapshot is large; `BenchmarkSnapLayout`
+measures both layouts. Keep anything large out of `docs`. Write a snapshot
+with `setSnap`; deleting a document deletes its snapshot through the foreign
+key. A database from before 2026-12-22 is brought over by `moveDocSnaps`
+when the server starts, before it listens: about 16 MB per transaction,
+carrying on where it stopped if the process dies, then `DROP COLUMN` for
+`snap` and `snap_seq`. It is called from `main`, not registered in
+`migrations`, because those also run in the subcommands and `install.sh`
+runs `mail-setup` from the new binary while the previous build still serves
+and reads the old columns. Any later change that takes something away from
+a running older build belongs beside it, not in `migrations`. A build from
+before the move cannot serve a database after it; going back means
+restoring a copy of the database taken before the upgrade.
 
 Sync message 10 is plain text from a client with edit rights, for the search
 index. The hello message is `peer, may write, index fresh, role, epoch` (role
 is one letter: o, e, c, v; the epoch is the installation's timeline, see
 "Backups and restore"). A connection's right to write is fixed when it
 opens, so changing a document's sharing closes everyone else's connection
-(`Hub.rejoin`); they reconnect and the editor follows the new role. 11 to 15
+(`Hub.rejoin`); they reconnect and the editor follows the new role. 13 to 15
 are free.
 
 The editors say "Offline" only when `DocSocket` has had no connection for
@@ -177,7 +236,13 @@ quick reconnect are not offline.
   OpenDocument by zip entries, legacy Office by the compound file's
   directory). Email/get answers are rewritten with it in `handleJMAP` and
   `mailCall`, so the browser never needs its own copy of the rules. Downloads
-  carry the real type except `activeTypes` (`downloadType`).
+  carry the real type except what a browser could run as a script, a style
+  sheet, a page or an SVG document of ours, which goes out as
+  `application/octet-stream` (`downloadType`: `scriptTypes`, `activeTypes`,
+  every text type not in `inertText`). `normType` answers only a well-formed
+  `type/subtype`. No response made of uploaded bytes may echo a stored or
+  asked-for type: pictures inside documents (`handleBlobGet`) show in place
+  only as the raster types in `blobInline`, under `sandboxPolicy`.
 - **PDFs** open in `apps/pdf-view.jsx` (pdf.js, lazy chunk), reached through
   `PreviewBody` in Files and `AttachmentPreview` (the mail overlay, driven by
   `pdfOpen` in `lib/pdf.js`). The 100 ms budget rests on: `warmPdf` at idle
@@ -322,6 +387,24 @@ quick reconnect are not offline.
   `moveTo` returns an undo.
 - Search text goes through `textFilter`: the engine reads a lone "-" as an
   operator and then finds nothing.
+
+## A message's HTML (added 2026-12-22)
+
+- `lib/mail-html.js` is the only code that reads a message's HTML. It parses
+  it apart and builds a new tree from lists of elements and attributes; it
+  never edits the parsed tree and writes it out again. `mailHtml(html,
+  picture)` is the message as read (styles and pictures too, for the
+  script-less frame); `mailHtml(html)` and `mailNodes(html)` are its text and
+  structure only, for a quote or a draft in the app's own page.
+- Compose takes whatever it starts with through `mailNodes` and
+  `replaceChildren`. Never give a message's HTML to the app's page to parse
+  (`innerHTML`, `insertAdjacentHTML`, `dangerouslySetInnerHTML`): the check
+  fails on any in `mail.jsx` or `mail-compose.jsx`.
+- To let another element or attribute through, add it to a list in that file
+  and to the lists in `tests/e2e-mail-html.cjs`, which runs hostile messages
+  through the file in a browser under the app's policy, and with
+  `OS_E2E_USER`/`OS_E2E_PASS` through the app itself (read, reply, draft,
+  forward).
 
 ## Compose window and mail layout (added 2026-12-09)
 
@@ -624,6 +707,53 @@ Notifications); `tests/e2e-push.cjs`.
   `tests/e2e.cjs`). Its short waits are 3 s, not 1 s: background tabs poll
   slowly and a 1 s wait failed with the element already on screen.
 
+## Chat: names, the organisation boundary, sessions (added 2026-12-22)
+
+The chat engine knows nothing of organisations: any account on it can invite
+any other, and whoever logs in under a name is that account. The app keeps
+the boundary (`server/chat.go`, `chatgate.go`; tests in `chat_test.go`).
+
+- **Names.** A new member's chat name is `u=<user id>` (`chatLocalFor`),
+  never derived from the address: an address cannot contain `=`, so no
+  address leads to another member's name or to the service account's
+  (`opensuite-service`). Accounts made before keep the name they had, and
+  with it their rooms and history. `users.mx_local` has a unique index.
+- **Startup check.** `chatSeparate` runs with the migrations: a name held by
+  more than one member, or the service account's name held by a member, is
+  logged (`chat: SHARED NAME: ...`, with the addresses), every holder gets a
+  `u=<id>` name, and the account behind the shared name is signed out
+  everywhere (`chatSettle`, retried each minute). Nobody keeps a shared
+  name; to give it back to its owner, set their `mx_local` to it and
+  `mx_token` to `''`, then restart. To look before deploying:
+  `SELECT mx_local, group_concat(email) FROM users WHERE mx_local != ''
+  GROUP BY mx_local HAVING count(*) > 1 OR mx_local = 'opensuite-service'`.
+- **Invitations stay inside the organisation**, checked at both ends. nginx
+  sends `createRoom` and `rooms/<id>/invite` to the app, which passes on
+  only the fields the app uses and only colleagues as invitees, and refuses
+  `state/m.room.member` (the app never sets membership that way). An
+  invitation is accepted only when its sender is a colleague, and otherwise
+  turned down: in the browser (`applySync`), with the app closed
+  (`chatAccept`), and in the API (`chatRooms`). Calls the server makes to
+  the engine on loopback are not filtered.
+- **Names shown** come from the organisation's directory. Anyone else is
+  shown as "<their name> (external)" in the app, in notifications and in
+  the API, and only a colleague's meeting link rings as a call.
+- **Sessions.** Tuwunel keeps every token it gave out: a new login does not
+  end the earlier ones, only `logout/all` does. `chatRevoke` is called
+  wherever sign-in sessions end (sign-out, a changed or reset password, a
+  suspension, expiry). It is recorded in `users.mx_revoke` and retried
+  until the engine confirms; an active person then gets a new session and
+  their pusher back. One thing at a time changes a person's chat sessions
+  (`chatTurn`), so a token is never handed out while the ones before it
+  are being ended. The page that changes the password holds its chat
+  requests across the change (`endingSessions` in `lib/matrix.js`); other
+  open pages fetch the next token on their first 401.
+- Verified on a local Tuwunel 2.0.0 (2026-12-22): JWT login for an existing
+  name returns a token; a second login leaves the first token valid;
+  `logout/all` ends all of them, keeps room memberships and removes
+  pushers; the invite seen by the invited person and by the push gateway
+  carries the inviter as `sender`.
+
 ## The public API, MCP server and agents (added 2026-11-26)
 
 - **One table.** Every operation of `/api/v1` is an `apiOp` in `api.go` (or
@@ -749,6 +879,49 @@ Notifications); `tests/e2e-push.cjs`.
   (Admin → People → Who can read their mail), API
   `/api/v1/people/{id}/mail-readers/{reader}`. Check: `TestMailDelegation`.
 
+## Removing a person or agent (added 2026-12-22)
+
+- Removal is a recorded job (`server/removal.go`, table `user_removals`),
+  because a member lives in three stores. `removalBegin` is one transaction:
+  the row becomes `status = 'removing'` (no sign-in, no token, on no list:
+  `people()`, the plan count and sign-in all skip it), sessions, tokens,
+  shares to them, group memberships and delegations go, and everything they
+  owned (`nodes`, `docs`, `meetings`, `blobs`) passes to the heir, normally
+  whoever removed them. What sat at the top of their files is gathered in
+  one private folder of the heir's, `<name>'s files`; shares and public
+  links are untouched. `removalRun` then deletes the mailbox and closes the
+  chat account, each result checked, and drops the row last.
+- What is still owed is on the row: `mail_id` until the mail engine confirms
+  the mailbox is gone, `mx_local` until the chat engine has closed the
+  account. A failure is retried by `removalLoop` (a minute, doubling to an
+  hour, and everything pending at start). Admin → People shows "Still being
+  removed" with the reason and "Try now" (`DELETE` again); the overview
+  carries `removing`. The row keeps the address taken until the mailbox is
+  confirmed deleted, so an address is never handed on with a mailbox behind
+  it.
+- **A mailbox is never adopted.** `mailCreateAccount` (in `server/mail.go`)
+  handles the engine answering "that address exists": the row's own
+  `mail_id` is re-keyed; one carried by another member or group is refused;
+  one nobody carries is deleted and made anew if it holds no mail, and
+  refused if it holds mail, until an operator runs
+  `opensuite drop-mailbox <address>`. `mailEnsureAccount` is engine first,
+  then the row, and deletes the new account again if the row cannot take it.
+  Admin → People marks members who have none ("No mailbox yet", from the
+  overview's `noMailbox`); the server's log says why at every try.
+- `repairStranded` runs at every start: anything in those four tables whose
+  owner is no member goes to the organisation's first owner (`orgHeir`), top
+  level items in a folder "Recovered files". It finds nothing after the
+  first run.
+- The same loop makes up other engine work a failure left undone
+  (`enginesOwed`): mailboxes of active members with `mail_ready = 0` (an
+  agent never signs in, which is what retries for a person). Removal asks
+  for the person's chat sessions to be ended the way `chatRevoke` does
+  (`mx_revoke`), so `chatWatch` keeps ending them until the account is
+  closed. `move-address` renames the mailbox back if the row refuses the
+  new address.
+- Checks: `server/removal_test.go`. Its `mailFake` answers as the engine was
+  observed to (see "Engines" below).
+
 ## Organisation domains and pictures (added 2026-11-26)
 
 - **Own domains** (`server/orgdomain.go`). With `OS_ORG_DOMAIN_SUFFIX` set,
@@ -841,7 +1014,7 @@ Admin → Import mail), CLI `opensuite mail-import`.
     restart like a queued job.
   - Kenton Asian uses it: kentonasian@gmail.com → shared@kentonasian.com,
     since 2026-06-07, following.
-- **On the box:** `(set -a; . /etc/opensuite/opensuite.env; . /etc/opensuite/secrets.env; set +a; /opt/opensuite/bin/opensuite mail-import --to <address> --host <imap host> --user <login> --password-file <file> [--folders INBOX,Sent] [--since YYYY-MM-DD] [--dry-run])`.
+- **On the box:** `(set -a; . /etc/opensuite/opensuite.env; . /etc/opensuite/secrets.env; set +a; /opt/opensuite/current/bin/opensuite mail-import --to <address> --host <imap host> --user <login> --password-file <file> [--folders INBOX,Sent] [--since YYYY-MM-DD] [--dry-run])`.
   It never stores the password, prints progress every 5 s and a summary at
   the end, and shows up in the UI's list like any other import.
 
@@ -912,7 +1085,8 @@ in its header. What must stay true:
   on (`&epoch=`), and a different one gets the base again instead of a
   resume. `restore` mints a new random one (random, not a counter: two
   restores of one set start two timelines). Spreadsheets drop their device
-  copy and unconfirmed edits (`reset` in `sheet-core.js`); text documents and
+  copy, and their unconfirmed edits are refused all at once and handed over
+  as stale ones are (`reset` in `sheet-core.js`); text documents and
   presentations always merge from sequence 0, so they keep what the device
   holds. A request without the parameter (a page from before the epoch) is
   resumed as before: such a page keeps its workbook when an empty base
@@ -935,12 +1109,22 @@ in its header. What must stay true:
   interfaces) in recovery mode; `install.sh` firewalls it and runs
   `opensuite mail-setup`. Account id in management equals the JMAP account id.
   Creating an existing account returns `primaryKeyViolation` with the id.
+  Seen on the local engine on 2026-12-22: `x:Account/set` `destroy` answers
+  `destroyed: [id]`; an id it does not have comes back under `notDestroyed`
+  as `notFound`; a malformed id is in neither list (so success is "the id
+  is in `destroyed`", never "no error"); a group with members is
+  `objectIsLinked`; destroying an account takes its mail, its shares and its
+  group memberships with it; the administrator can read `Mailbox/get`
+  `totalEmails` of any account; `x:Account/query` filters on `name` and
+  `domainId`, not on the address.
   The browser never talks to it: `/api/mail/jmap` pins `accountId` (the
   person's own, or a group's they belong to) and allows mail methods only
   (`server/mail.go`, tested).
 - **Tuwunel 2.0.0** release assets live under the tag `v2.0.0-assets`. Users
   are created by JWT login (`org.matrix.login.jwt`); nginx blocks
-  `/login`, `/register`, the user directory and the public room list.
+  `/login`, `/register`, the user directory and the public room list, and
+  routes the requests that invite through the app (see "Chat: names, the
+  organisation boundary, sessions").
   Membership must be loaded in full (no lazy loading) because room titles and
   direct-chat detection depend on it.
 - **LiveKit** needs no Redis on one node. The browser connects to
@@ -953,6 +1137,84 @@ in its header. What must stay true:
   restores that. nginx on Ubuntu 24.04 is 1.24: `listen ... http2`, not
   `http2 on`.
 
+## Deploys: settings, releases, rollback (added 2026-12-22)
+
+`deploy/deploy.sh`, `deploy/install.sh`, `deploy/release.sh`,
+`server/settings.go`, `server/health.go`, `tests/deploy-release.sh`.
+
+- **Settings live on the server**, in `/etc/opensuite/opensuite.env`, and a
+  deploy merges into them (`opensuite settings merge`, run by `install.sh`
+  from the build it is installing). A setting changes only when its
+  variable is set, and not empty, in the shell that runs `deploy.sh`; one
+  that is not passed keeps its value, the optional mail-domain argument
+  included. Nothing is blanked by leaving it out. To take a value away,
+  name it: `OS_CLEAR=OS_DEMO,OS_DEMO_PUBLIC deploy/deploy.sh ...` (it goes
+  back to its default if it has one). The merge prints each setting it
+  changes (`settings: OS_SIGNUP: open -> closed`; secrets as "not shown"),
+  refuses a value the shell and systemd would read differently (spaces,
+  quotes, `$`; put those in a `file:` setting) and an unknown sign-up mode,
+  and leaves every other line of the file alone. A value the file already
+  holds is never judged again. So: a routine release passes no settings,
+  and a deploy line names only what it changes. Read the output's
+  `settings:` lines before walking away from a deploy.
+- **Fresh install defaults**: sign-up closed, mail domain and mail host the
+  web domain. The installer's own settings (`OS_WEB`, `OS_LISTEN`, the
+  engines' addresses, the server's public addresses) are passed on every
+  run, so they follow the script.
+- **Sign-up is closed unless the installation says `open` or `code`**, in
+  `install.sh` and in the server, which does not start on any other value.
+  Until 2026-12-22 the default was open, and that default was the only way
+  an installation got its first owner (the public sign-up page; there is no
+  command or seed). Now a closed installation with no organisation takes
+  one sign-up with a setup code: 20 characters derived from `OS_SECRET`
+  (`signupRule` in `server/auth.go`), printed by `opensuite setup-code` and
+  shown by `install.sh` at the end of a fresh install. The sign-up page
+  shows its invitation-code field for it. The first organisation spends it.
+- **Health**: `GET /api/health`, no sign-in, no data. 200 when the process
+  serves and reads its database, 503 when it cannot. `engines` reports
+  mail, chat and video separately (asked on loopback, remembered 5 s) and
+  never changes the status: an engine being down must not take back a
+  release of the app. `install.sh` warns when one is down.
+- **Releases**: the binary, the web build and the content engine are one
+  release, `/opt/opensuite/releases/<UTC time>-<hash of the build>/`, and
+  `/opt/opensuite/current` points at the one in use (systemd's `ExecStart`,
+  nginx's `root`, `OS_WEB`). A deploy stages the release, runs `mail-setup`
+  with it, configures nginx, then switches the link in one rename, restarts
+  the app and asks the health route for up to 45 s; healthy means it
+  answers and, 3 s later, still does as the same process. Otherwise the
+  link and the settings file go back to what they were, the app is
+  restarted and checked again, the failed release is removed and the
+  deploy exits non-zero. The same build deployed again makes no release
+  and restarts nothing. Five releases are kept. An installation from
+  before releases is adopted as `00000000-000000-adopted` on its first
+  deploy and its old `bin/`, `web/`, `dist-headless/` are removed once that
+  deploy is accepted.
+- **Going back by hand**: `ls /opt/opensuite/releases`, then
+  `ln -sfn releases/<id> /opt/opensuite/current.new && mv -T /opt/opensuite/current.new /opt/opensuite/current && systemctl restart opensuite`.
+- **What a rollback does not undo.** Database migrations: `mail-setup` and
+  the new binary run them before the probe, and the earlier release then
+  runs on the migrated database, so a migration must leave the previous
+  release working (add, do not rename or drop, in the release that first
+  needs it). Engine upgrades, the Node runtime, the systemd unit and the
+  nginx file are not versioned either. The mail engine's default domain
+  and relay are applied again from the restored settings.
+- **Downloads are pinned.** pandoc, the three engines and Node are checked
+  against a SHA-256 in `install.sh` before anything is installed or
+  unpacked (`fetch`), and a mismatch stops the deploy. Changing a version
+  means changing its two sums (x86_64 and arm64) in the same commit: take
+  them from the project's checksum file where it has one (LiveKit
+  `checksums.txt`, Node `SHASUMS256.txt`, Stalwart `<asset>.sigstore.json`),
+  otherwise from the asset itself and GitHub's recorded digest
+  (`gh api repos/<owner>/<repo>/releases/tags/<tag> --jq '.assets[] | [.name, .digest]'`).
+  `dev/mail.sh` pins the mail engine the same way.
+- **Checks.** `tests/deploy-release.sh` runs the merge, staging, switch,
+  probe, rollback, pruning and the adoption of an old installation against
+  a scratch directory with the real binary (no root, no systemd; on macOS
+  it needs GNU coreutils first in `PATH`). CI (`.github/workflows/ci.yml`)
+  runs it with `go vet`, `go test ./...`, the web build, `tests/*-unit.mjs`
+  and shellcheck on every push and pull request; it has no secrets and
+  deploys nothing.
+
 ## Test deployment
 
 - `https://office.demo.opensuite.online` on `95.217.109.206`, now a
@@ -963,7 +1225,10 @@ in its header. What must stay true:
 - An unused organisation "Kenton Asian" (`4568p3mjep`) is left there from
   a mix-up; Kenton Asian has its own installation (below).
 - Deploy: `OS_OPERATORS=ops@ops.opensuite.online OS_DEMO_PUBLIC=ada OS_SIGNUP=open OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_DEMO=file:/etc/opensuite/demo OS_ORG_DOMAIN_SUFFIX=opensuite.online OS_MAIL_HOST=mail.opensuite.online OS_WEB_ALIASES=demo.opensuite.online deploy/deploy.sh root@95.217.109.206 office.demo.opensuite.online file:/etc/opensuite/acme-email demo.opensuite.online`
-  The settings are rewritten on every deploy, so pass all of them each time.
+  That line is the record of the settings it runs with. They live on the
+  box and a deploy keeps them, so a release is the same line with no
+  variables in front, and the last argument (the mail domain) may be left
+  off; see "Deploys" below.
   `/etc/opensuite/demo` names "Analytical Engines" (`j7axt4urdx`) and the
   two demo passwords. ada's password is public (`OS_DEMO_PUBLIC`), so ada is
   no longer an operator and the server refuses to start if she is.
@@ -1053,7 +1318,8 @@ in its header. What must stay true:
   `install.sh` now sets `NEEDRESTART_SUSPEND=1`; keep it.
 - Let's Encrypt allows 5 failed validations per host per hour. Make sure
   `/.well-known/acme-challenge/` reaches the app before restarting it on a new
-  host.
+  host. `install.sh` configures nginx before it starts or restarts the app
+  for that reason; keep that order.
 - nginx `include` globs: `opensuite-plain-*.conf` and `opensuite-tls-*.conf`
   must not match each other.
 - Background test tabs never get focus; the checks use a synthetic camera and
