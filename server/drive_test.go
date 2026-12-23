@@ -925,12 +925,13 @@ func TestDriveMeasure(t *testing.T) {
 			since := func() string { return fmt.Sprintf("/api/files?since=%d", d.seq) }
 			ft, fb := median(who.c, since)
 			bt, bb := median(who.c, func() string { return "/api/boot?docs=0" })
+			ct, cb := median(who.c, func() string { return "/api/boot" })
 			// One colleague's upload, then what this screen asks for.
 			alice.upload("new.pdf", folder, "application/pdf", []byte("%PDF-1.4"), nil)
 			ut, ub := median(who.c, since)
 			d.sync()
-			t.Logf("%5d nodes, %s: page load = GET /api/files?since %5.2f ms %4d bytes + GET /api/boot?docs=0 %5.2f ms %5d bytes = %5.2f ms %5d bytes; one colleague's upload = %5.2f ms %4d bytes; (a new device's first listing: %d requests, %.0f ms)",
-				n, who.name, ms(ft), fb, ms(bt), bb, ms(ft+bt), fb+bb, ms(ut), ub, d.listed, ms(first))
+			t.Logf("%5d nodes, %s: page load = GET /api/files?since %5.2f ms %4d bytes + GET /api/boot?docs=0 %5.2f ms %5d bytes = %5.2f ms %5d bytes; one colleague's upload = %5.2f ms %4d bytes; the boot object a cold visit gets, with its recent documents: %5.2f ms %5d bytes; a new device's listing from the start, all pages: %.0f ms",
+				n, who.name, ms(ft), fb, ms(bt), bb, ms(ft+bt), fb+bb, ms(ut), ub, ms(ct), cb, ms(first))
 		}
 	}
 }

@@ -39,12 +39,23 @@ let saving = false
 const save = debounce(async () => {
   if (!restored || saving || !user.value) return
   if (!undisturbed(performance.now())) return save()
-  const current = { nodes: nodes.value.filter((n) => !n.uploading), docs: docs.value }
-  const put = {}, gone = {}, next = {}
+  const current = { nodes: nodes.value, docs: docs.value }
+  const put = {}, gone = {}
   for (const s of ['nodes', 'docs']) {
-    next[s] = new Map(current[s].map((x) => [x.id, x]))
-    put[s] = current[s].filter((x) => held[s].get(x.id) !== x)
-    gone[s] = [...held[s].keys()].filter((id) => !next[s].has(id))
+    const had = held[s]
+    let known = 0 // how many of the copy's items are still here
+    put[s] = []
+    for (const x of current[s]) {
+      if (x.uploading) continue
+      const was = had.get(x.id)
+      if (was) known++
+      if (was !== x) put[s].push(x)
+    }
+    gone[s] = []
+    if (known < had.size) {
+      const here = new Set(current[s].map((x) => !x.uploading && x.id))
+      for (const id of had.keys()) if (!here.has(id)) gone[s].push(id)
+    }
   }
   const meta = { user: user.value.id, seq, storage: storage.value }
   const key = JSON.stringify(meta)
@@ -52,7 +63,11 @@ const save = debounce(async () => {
   saving = true
   try {
     await driveWrite({ put, del: gone, meta })
-    Object.assign(held, next, { meta: key })
+    for (const s of ['nodes', 'docs']) {
+      for (const x of put[s]) held[s].set(x.id, x)
+      for (const id of gone[s]) held[s].delete(id)
+    }
+    held.meta = key
   } catch {}
   saving = false
   save() // whatever changed while that was written
@@ -91,12 +106,17 @@ function apply(a) {
       const roots = new Set([...a.deep, ...a.gone])
       const by = nodeById.value
       const under = (parent) => {
-        for (let p = parent, guard = 0; roots.size && p && guard < 40; p = by[p]?.parent, guard++) if (roots.has(p)) return true
+        for (let p = parent, guard = 0; roots.size && p && guard < 40; p = by.get(p)?.parent, guard++) if (roots.has(p)) return true
         return false
       }
       if (a.nodes.length || roots.size) {
+        // A change made here comes back as the server already answered it:
+        // what is held as it is stays, and the lists are not built again.
         const named = new Set(a.nodes.map((n) => n.id))
-        nodes.value = [...fresh, ...nodes.value.filter((n) => n.uploading || (!named.has(n.id) && !roots.has(n.id) && !under(n.parent)))]
+        const changed = fresh.filter((n) => !by.has(n.id) || JSON.stringify(by.get(n.id)) !== JSON.stringify(n))
+        const replaced = new Set(changed.map((n) => n.id))
+        const kept = nodes.value.filter((n) => n.uploading || (named.has(n.id) ? !replaced.has(n.id) : !roots.has(n.id) && !under(n.parent)))
+        if (changed.length || kept.length !== nodes.value.length) nodes.value = [...changed, ...kept]
       }
       if (a.docs.length || a.goneDocs.length || roots.size) {
         const named = new Set([...a.docs.map((d) => d.id), ...a.goneDocs])
@@ -199,21 +219,33 @@ docsDoubt.subscribe(() => restored && relist())
 const fromNode = (n) => ({ key: 'n:' + n.id, type: n.kind, id: n.id, name: n.name, parent: n.parent || '', owner: n.owner, role: n.role, access: n.access, shares: n.shares || [], updated: n.updated, size: n.size, mime: n.mime || '', trashed: n.trashed || 0, link: n.link || '', uploading: n.uploading, ref: n })
 const fromDoc = (d) => ({ key: 'd:' + d.id, type: 'doc', kind: d.kind, id: d.id, name: d.title || 'Untitled', parent: d.folder || '', owner: d.owner, role: d.role === 'comment' ? 'view' : d.role, access: d.access, shares: d.shares || [], updated: d.updated, size: 0, mime: '', trashed: d.trashed || 0, ref: d })
 
-const nodeById = computed(() => Object.fromEntries(nodes.value.map((n) => [n.id, n])))
+const nodeById = computed(() => {
+  const by = new Map()
+  for (const n of nodes.value) by.set(n.id, n)
+  return by
+})
 
 // gone: a folder above this is in the trash, so it is out of sight with it.
 function gone(parent) {
-  for (let p = nodeById.value[parent], guard = 0; p && guard < 40; p = nodeById.value[p.parent], guard++) if (p.trashed) return true
+  const by = nodeById.value
+  for (let p = by.get(parent), guard = 0; p && guard < 40; p = by.get(p.parent), guard++) if (p.trashed) return true
   return false
 }
 
-export const items = computed(() => [...nodes.value.map(fromNode), ...docs.value.map(fromDoc)].filter((i) => !gone(i.parent)))
+// One item per node or document for as long as that one is unchanged: a
+// change builds one item, and the rows of the others have nothing to redraw.
+const made = new WeakMap()
+const itemOf = (make) => (x) => made.get(x) || (made.set(x, make(x)), made.get(x))
+const nodeItem = itemOf(fromNode)
+const docItem = itemOf(fromDoc)
+
+export const items = computed(() => [...nodes.value.map(nodeItem), ...docs.value.map(docItem)].filter((i) => !gone(i.parent)))
 export const folders = computed(() => Object.fromEntries(items.value.filter((i) => i.type === 'folder' && !i.trashed).map((i) => [i.id, i.ref])))
 export const itemByKey = computed(() => Object.fromEntries(items.value.map((i) => [i.key, i])))
 
 // An item sits at the top level when it has no folder, or when its folder is
 // one this person cannot see (a single file shared out of a private folder).
-const top = (i) => !i.parent || !nodeById.value[i.parent]
+const top = (i) => !i.parent || !nodeById.value.has(i.parent)
 
 export function listing(view, folder) {
   const me = user.value.id
@@ -242,7 +274,7 @@ export function viaFolders(parent, owner) {
   const out = []
   const seen = new Set([owner])
   const add = (key, share, from) => !seen.has(key) && seen.add(key) && out.push({ ...share, from })
-  for (let f = nodeById.value[parent], guard = 0; f && guard < 40; f = nodeById.value[f.parent], guard++) {
+  for (let f = nodeById.value.get(parent), guard = 0; f && guard < 40; f = nodeById.value.get(f.parent), guard++) {
     add(f.owner, { user: f.owner, role: 'owner' }, f.name)
     for (const s of f.shares || []) add(s.group || s.user, s, f.name)
   }
@@ -305,7 +337,11 @@ export function createFolder(name, parent = '') {
   const n = { id: newId(14), kind: 'folder', name: name.trim() || 'Untitled folder', parent, owner: user.value.id, role: 'owner', access: 'private', size: 0, created: t, updated: t, shares: [] }
   upsertNode(n)
   const saved = post('/api/files/folders', { id: n.id, name: n.name, parent }).then(
-    (made) => { upsertNode({ ...nodes.value.find((x) => x.id === n.id), role: made.role }); return made },
+    (made) => {
+      const held = nodes.value.find((x) => x.id === n.id)
+      if (held && held.role !== made.role) upsertNode({ ...held, role: made.role })
+      return made
+    },
     (e) => { failed(e, () => removeNode(n.id)); throw e },
   )
   return { node: n, saved }

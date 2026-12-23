@@ -112,7 +112,7 @@ function report(label, samples, budget = BUDGET) {
       previews.push(await click(`a[href="${firstFile}"]`, `!!document.querySelector('.preview-bar .name')`))
       await page.waitForSelector('.preview-text')
       await page.waitForTimeout(100)
-      closes.push(await click('.preview-bar a[aria-label="Close preview"]', `!document.querySelector('.preview') && document.querySelectorAll('.drive-row').length >= 100`))
+      closes.push(await click('.preview-bar [aria-label="Close (Esc)"]', `!document.querySelector('.preview') && document.querySelectorAll('.drive-row').length >= 100`))
       await page.waitForTimeout(100)
     }
     report('open a file preview', previews)
