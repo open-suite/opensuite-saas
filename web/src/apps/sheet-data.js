@@ -118,22 +118,47 @@ export function values(m, s, r1, c1, r2, c2) {
   return out
 }
 
-// sheetText is the workbook as plain text, for the search index. Hidden
-// sheets (where charts are stored) are left out.
-export function sheetText(m) {
+// sheetText reads the workbook as plain text, for the search index. Hidden
+// sheets (where charts are stored) are left out. It is a generator: each step
+// lists one long column's rows or reads a hundred rows (a millisecond or so)
+// and the last returns the text, so a large workbook can be read in the gaps
+// between someone's key
+// presses (lib/sync.js) instead of holding the page for the 50 ms that
+// 400,000 characters take. A workbook edited between two steps reads as part
+// before and part after; one replaced or freed makes the next step throw.
+export function* sheetText(m) {
   const lines = []
   let size = 0
-  m.getWorksheetsProperties().forEach((ws, s) => {
-    if (ws.state && ws.state !== 'visible') return
-    lines.push(ws.name)
+  const sheets = m.getWorksheetsProperties()
+  for (let s = 0; s < sheets.length; s++) {
+    if (sheets[s].state && sheets[s].state !== 'visible') continue
+    lines.push(sheets[s].name)
+    if (size > 400000) continue
     const rows = new Set()
-    for (let c = 1; c <= 60; c++) for (const r of m.getRowsWithData(s, c)) rows.add(r)
+    for (let c = 1; c <= 60; c++) {
+      const filled = m.getRowsWithData(s, c)
+      for (const r of filled) rows.add(r)
+      if (filled.length > 1000) yield
+    }
+    yield
+    let read = 0
     for (const r of [...rows].sort((a, b) => a - b)) {
-      if (size > 400000) return
+      if (size > 400000) break
       const line = [...m.getColumnsWithData(s, r)].sort((a, b) => a - b).map((c) => m.getFormattedCellValue(s, r, c)).filter(Boolean).join(' ')
       size += line.length
       if (line) lines.push(line)
+      if (++read % 100 === 0) yield
     }
-  })
+  }
   return lines.join('\n')
+}
+
+// sheetTextNow is that text read in one go, where nobody is waiting on the
+// thread (the server's headless engine).
+export function sheetTextNow(m) {
+  const steps = sheetText(m)
+  let step
+  do step = steps.next()
+  while (!step.done)
+  return step.value
 }

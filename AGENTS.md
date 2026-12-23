@@ -240,9 +240,11 @@ before the move cannot serve a database after it; going back means
 restoring a copy of the database taken before the upgrade.
 
 Sync message 10 is plain text from a client with edit rights, for the search
-index. The hello message is `peer, may write, index fresh, role, epoch` (role
-is one letter: o, e, c, v; the epoch is the installation's timeline, see
-"Backups and restore"). A connection's right to write is fixed when it
+index (sent when an editor closes or is hidden and at most every two minutes,
+never per edit; see Search below). The hello message is `peer, may write,
+index fresh, role, epoch` (role is one letter: o, e, c, v; the epoch is the
+installation's timeline, see "Backups and restore"). A connection's right to
+write is fixed when it
 opens, so changing a document's sharing closes everyone else's connection
 (`Hub.rejoin`); they reconnect and the editor follows the new role. 13 to 15
 are free.
@@ -537,6 +539,27 @@ Notifications); `tests/e2e-push.cjs`.
   must set `sock.text = () => <plain text>` or its documents are found by
   title only. `doc_text` and `doc_fts` are kept by triggers on `docs`; do not
   write to them elsewhere. User input reaches FTS5 only through `ftsQuery`.
+  Indexing is kept off the typing path at both ends (2026-12-23, #56; a
+  400,000-character sheet used to hold the only write connection for 80 ms
+  after every typing pause). In the browser an edit only marks the text due;
+  `DocSocket` reads and sends it when the editor closes, on `pagehide`, when
+  the tab is hidden, and otherwise at most every two minutes in idle time
+  (`sock.text` may return a generator that reads a step at a time, as
+  `sheetText` does). So text typed in an editor left open is searchable
+  within two minutes, at once when it closes; after a tab that died without
+  a word, when the next person who may edit opens the document (the hello's
+  stale byte). On the server `indexText` only files the text in a queue
+  (newer text replaces text still waiting; `s.indexed(id)` waits for it).
+  One goroutine stores it as parts of 8 to 32 KB cut at line ends by content
+  (`textParts`), one `doc_text` row each, writes only the rows that changed,
+  at most `maxIndexWrite` per transaction, and stays off the writer as long
+  as each transaction held it. FTS5's automerge is off; the same goroutine
+  merges segments 32 pages at a time (`mergeSome`). Do not add a write to
+  the index that is not bounded like these. Words of one search may be in
+  different rows of a document, so `searchDocs` asks per word and joins per
+  document; for a document of one row (under 8 KB) the scores and snippets
+  are exactly the single query's (`TestSearchAsBefore`). `BenchmarkIndexSheet`
+  and `BenchmarkSearchDocs` measure both on the server's own driver.
   A new source is one `addProvider` call; `local` must be synchronous and
   read memory only, anything async goes in `remote`. Rows never reorder and
   late results never push the selected row. While the text only grows, a

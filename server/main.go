@@ -72,6 +72,7 @@ type Server struct {
 	w     *sql.DB // single writer
 	r     *sql.DB // readers
 	hub   *Hub
+	index textIndex   // document text waiting to be written to the search index (search.go)
 	drive driveEvents // open Files screens, told when their drive changes
 	tls   *CertManager
 	lim   *limiter

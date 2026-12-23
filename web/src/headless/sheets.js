@@ -5,7 +5,7 @@
 // else's. Hidden sheets (where charts, filters and the like are kept) are
 // never shown or written as cells.
 import { Model } from '@ironcalc/wasm-xlsx'
-import { loadModel, addSheet, sheetText, colName, extent, timezone } from '../apps/sheet-data.js'
+import { loadModel, addSheet, sheetTextNow, colName, extent, timezone } from '../apps/sheet-data.js'
 import { exportXlsx, importXlsx } from '../apps/sheet-xlsx.js'
 import { refreshPivots, readMeta } from '../apps/sheet-meta.js'
 import { applyOp, setupOf, visible, pick, area } from './sheet-ops.js'
@@ -43,14 +43,14 @@ function cellInput(v, r, c) {
 function written(m) {
   if (readMeta(m, 'pivot').length) refreshPivots(m)
   const diff = m.flushSendQueue()
-  return { update: diff.length > 1 ? toB64(diff) : '', text: sheetText(m) }
+  return { update: diff.length > 1 ? toB64(diff) : '', text: sheetTextNow(m) }
 }
 
 // snapshotted describes a workbook made from a file.
 function snapshotted(bytes) {
   const m = Model.fromBytes(bytes, 'en')
   try {
-    return { snapshot: toB64(bytes), text: sheetText(m) }
+    return { snapshot: toB64(bytes), text: sheetTextNow(m) }
   } finally {
     m.free()
   }
