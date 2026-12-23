@@ -9,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -255,6 +256,14 @@ func TestFilesAreServedInert(t *testing.T) {
 		{"no-type", "", "text/plain; charset=utf-8", "inline", "text/plain", true},
 		{"lying.html", "application/octet-stream", "text/plain; charset=utf-8", "inline", "application/octet-stream", true},
 		{"naïve \"name\"\r\n.txt", "text/plain", "text/plain; charset=utf-8", "inline", "text/plain", true},
+		// A type is read as a browser reads it: any case, parameters aside.
+		{"lib", "text/x-javascript", "text/plain; charset=utf-8", "inline", "application/octet-stream", true},
+		{"lib2", "Application/X-JavaScript; charset=utf-8", "text/plain; charset=utf-8", "inline", "application/octet-stream", true},
+		{"look.css", "Text/CSS", "text/plain; charset=utf-8", "inline", "application/octet-stream", true},
+		{"feed.xml", "text/xml", "text/plain; charset=utf-8", "inline", "application/octet-stream", true},
+		{"drawing", "image/SVG+xml; charset=utf-8", "image/svg+xml", "inline", "application/octet-stream", true},
+		// A list is no type; the bytes then say text.
+		{"listed", "a/b, text/javascript", "text/plain; charset=utf-8", "inline", "text/plain", true},
 	}
 	for _, c := range cases {
 		var n Node
@@ -290,6 +299,35 @@ func TestFilesAreServedInert(t *testing.T) {
 		}
 	}
 
+	// Every type a browser runs as a script shows as plain text and
+	// downloads as opaque bytes, for the owner and through a public link.
+	for i, js := range jsTypes {
+		var n Node
+		if code := a.upload("lib-"+itoa(i), "", strings.ToUpper(js)+"; charset=utf-8", page, &n); code != 200 {
+			t.Fatalf("%s: upload %d", js, code)
+		}
+		a.do("PATCH", "/api/files/"+n.ID, map[string]bool{"link": true}, &n)
+		if len(n.Link) < 30 {
+			t.Fatalf("%s: link token %q", js, n.Link)
+		}
+		guest := newClient(t, ts)
+		for _, c := range []struct {
+			who        *client
+			path, want string
+		}{
+			{a, "/api/files/" + n.ID + "/content", "text/plain; charset=utf-8"},
+			{a, "/api/files/" + n.ID + "/content?dl=1", "application/octet-stream"},
+			{guest, "/api/public/" + n.Link + "/content/" + n.ID, "text/plain; charset=utf-8"},
+			{guest, "/api/public/" + n.Link + "/content/" + n.ID + "?dl=1", "application/octet-stream"},
+		} {
+			res := c.who.get(c.path)
+			res.Body.Close()
+			if got := res.Header.Get("Content-Type"); res.StatusCode != 200 || got != c.want {
+				t.Errorf("%s at %s: %d, served as %q, want %q", js, c.path, res.StatusCode, got, c.want)
+			}
+		}
+	}
+
 	// Media can be fetched in ranges.
 	var clip Node
 	a.upload("clip.mp4", "", "video/mp4", []byte("0123456789"), &clip)
@@ -298,6 +336,103 @@ func TestFilesAreServedInert(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != 206 || string(body) != "2345" || res.Header.Get("Content-Range") != "bytes 2-5/10" {
 		t.Errorf("range request: %d %q %q", res.StatusCode, body, res.Header.Get("Content-Range"))
+	}
+}
+
+// A picture inside a document is shown in place only as a raster image;
+// anything else, and anything stored under an odd type before types were
+// normalised, is an opaque download. Nothing runs either way.
+func TestBlobsAreServedInert(t *testing.T) {
+	s, ts := newTestServer(t, nil)
+	os.MkdirAll(s.cfg.DataDir+"/blobs", 0o750)
+	a := newClient(t, ts)
+	a.signup("Alpha", "alice")
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>document.documentElement.setAttribute('data-ran', 1)</script></svg>`)
+	served := func(id string) (ctype, disposition string) {
+		t.Helper()
+		res := a.get("/api/blobs/" + id)
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		h := res.Header
+		if res.StatusCode != 200 || !bytes.Equal(body, svg) {
+			t.Errorf("blob %s: status %d, %d bytes", id, res.StatusCode, len(body))
+		}
+		if h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Security-Policy") != sandboxPolicy {
+			t.Errorf("blob %s: nosniff %q, policy %q", id, h.Get("X-Content-Type-Options"), h.Get("Content-Security-Policy"))
+		}
+		return h.Get("Content-Type"), h.Get("Content-Disposition")
+	}
+	for _, c := range []struct{ uploaded, stored, wantType, wantDisposition string }{
+		{"image/png", "image/png", "image/png", ""},
+		{"IMAGE/PNG; charset=binary", "image/png", "image/png", ""},
+		{"image/jpg", "image/jpeg", "image/jpeg", ""},
+		{"image/webp", "image/webp", "image/webp", ""},
+		{"image/svg+xml", "image/svg+xml", "application/octet-stream", "attachment"},
+		{"image/SVG+xml", "image/svg+xml", "application/octet-stream", "attachment"},
+		{"Image/Svg+Xml ; charset=utf-8", "image/svg+xml", "application/octet-stream", "attachment"},
+		{"image/png, image/svg+xml", "application/octet-stream", "application/octet-stream", "attachment"},
+		{"text/html", "text/html", "application/octet-stream", "attachment"},
+		{"text/x-javascript", "text/x-javascript", "application/octet-stream", "attachment"},
+		{"application/pdf", "application/pdf", "application/octet-stream", "attachment"},
+		{"", "application/octet-stream", "application/octet-stream", "attachment"},
+	} {
+		var out struct{ ID string }
+		if code := a.postBytes("/api/blobs?name=x", c.uploaded, svg, &out); code != 200 {
+			t.Fatalf("%q: upload %d", c.uploaded, code)
+		}
+		var stored string
+		s.r.QueryRow(`SELECT mime FROM blobs WHERE id = ?`, out.ID).Scan(&stored)
+		if stored != c.stored {
+			t.Errorf("%q: stored as %q, want %q", c.uploaded, stored, c.stored)
+		}
+		if ctype, disposition := served(out.ID); ctype != c.wantType || disposition != c.wantDisposition {
+			t.Errorf("%q: served as %q %q, want %q %q", c.uploaded, ctype, disposition, c.wantType, c.wantDisposition)
+		}
+	}
+	// Rows written before uploads were normalised hold what the uploader sent.
+	var old struct{ ID string }
+	a.postBytes("/api/blobs?name=old", "image/png", svg, &old)
+	for was, want := range map[string]string{
+		"image/SVG+xml":                "application/octet-stream",
+		"IMAGE/SVG+XML; charset=utf-8": "application/octet-stream",
+		"image/png, image/svg+xml":     "application/octet-stream",
+		"image/svg+xml\r\nX: y":        "application/octet-stream",
+		"text/HTML":                    "application/octet-stream",
+		"Image/PNG":                    "image/png",
+		"image/jpeg; name=\"a.jpg\"":   "image/jpeg",
+		"image/x-png":                  "image/png",
+		"image/pngx":                   "application/octet-stream",
+		"image/vnd.microsoft.icon":     "application/octet-stream",
+	} {
+		if _, err := s.w.Exec(`UPDATE blobs SET mime = ? WHERE id = ?`, was, old.ID); err != nil {
+			t.Fatal(err)
+		}
+		ctype, disposition := served(old.ID)
+		if ctype != want || (disposition == "") != (want != "application/octet-stream") {
+			t.Errorf("stored %q: served as %q %q, want %q", was, ctype, disposition, want)
+		}
+	}
+}
+
+// A conversion answers with HTML made from the file sent. The app reads it
+// as data; a browser shown the answer as a page must run nothing in it.
+func TestConvertedHTMLIsInert(t *testing.T) {
+	if _, err := exec.LookPath("pandoc"); err != nil {
+		t.Skip("conversions need pandoc")
+	}
+	_, ts := newTestServer(t, nil)
+	a := newClient(t, ts)
+	a.signup("Alpha", "alice")
+	req, _ := http.NewRequest("POST", ts.URL+"/api/convert?from=md&to=html", strings.NewReader("Hello\n\n<script>document.title = 'ran'</script>\n"))
+	req.Header.Set("Content-Type", "text/plain")
+	res, err := a.http.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	h := res.Header
+	if res.StatusCode != 200 || h.Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(h.Get("Content-Security-Policy"), "sandbox") {
+		t.Errorf("converted page: %d, nosniff %q, policy %q", res.StatusCode, h.Get("X-Content-Type-Options"), h.Get("Content-Security-Policy"))
 	}
 }
 

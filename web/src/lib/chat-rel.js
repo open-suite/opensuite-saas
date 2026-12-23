@@ -9,6 +9,23 @@
 // Reactions and edits are kept by the message they point at, not in order,
 // because they often arrive before it (paging back through history).
 
+// inviterOf is who sent an invitation: the sender of the invited person's own
+// membership in what the server shows of the room, or null.
+export function inviterOf(events, me) {
+  const mine = (events || []).find((e) => e.type === 'm.room.member' && e.state_key === me && e.content?.membership === 'invite')
+  return mine?.sender || null
+}
+
+// shownName is how someone in a conversation is called. A colleague (their
+// entry in the organisation's people) goes by their name there. Anyone else
+// goes by the name they gave themselves on the chat server, or their id, and
+// is marked: a name anyone can choose must not pass for a colleague's.
+export function shownName(colleague, mxid, given) {
+  if (colleague?.name) return colleague.name
+  const name = given || mxid?.slice(1).split(':')[0] || ''
+  return name && name + ' (external)'
+}
+
 // toEvent turns one Matrix event into what the screen needs, or null.
 export function toEvent(ev) {
   const c = ev.content || {}

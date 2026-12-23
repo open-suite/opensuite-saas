@@ -676,6 +676,11 @@ var inlineTypes = map[string]string{
 	"application/pdf": "application/pdf",
 }
 
+// sandboxPolicy goes on every response made of uploaded bytes (files, and
+// the pictures inside documents): a sandboxed response has no origin and
+// runs no script, even if a browser were talked into rendering it.
+const sandboxPolicy = "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'"
+
 // servedType maps what the uploader claimed to what we are willing to say.
 // Text of every flavour (HTML, scripts, Markdown, JSON) goes out as plain
 // text, which a browser displays and never interprets.
@@ -684,7 +689,7 @@ func servedType(stored string) (ctype string, inline bool) {
 		return t, true
 	}
 	if strings.HasPrefix(stored, "text/") || stored == "application/json" || stored == "application/xml" ||
-		stored == "application/javascript" || stored == "application/x-sh" || stored == "application/x-yaml" {
+		scriptTypes[stored] || stored == "application/x-sh" || stored == "application/x-yaml" {
 		return "text/plain; charset=utf-8", true
 	}
 	return "application/octet-stream", false
@@ -715,14 +720,13 @@ func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, n *Node) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("Referrer-Policy", "no-referrer")
-	// A sandboxed response has no origin and runs no script, even if a
-	// browser were talked into rendering it. The built-in PDF viewer refuses
-	// to start inside a sandbox, so a PDF gets a policy that forbids
-	// everything a document could load or run instead.
+	// The built-in PDF viewer refuses to start inside a sandbox, so a PDF
+	// gets a policy that forbids everything a document could load or run
+	// instead.
 	if ctype == "application/pdf" {
 		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'")
 	} else {
-		h.Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'")
+		h.Set("Content-Security-Policy", sandboxPolicy)
 	}
 	// A file's content never changes under one version (?v= its updated
 	// time, as the app asks), so the browser may keep it: a picture or PDF

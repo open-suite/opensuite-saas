@@ -255,6 +255,7 @@ func main() {
 	go s.relayEnsureAll()
 	go s.delegateSyncAll()
 	go s.pushStart(ctx)
+	go s.chatWatch(ctx)
 	if s.demo != nil {
 		go s.demoSchedule(ctx)
 	}
@@ -334,7 +335,7 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("GET /api/meet/{code}", s.handleMeetInfo)
 	m.HandleFunc("POST /api/meet/{code}/join", s.handleMeetJoin)
 
-	m.HandleFunc("POST /api/chat/token", s.auth(s.handleChatToken))
+	s.routesChat(m)
 
 	// push notifications (push.go); the chat engine's push gateway and the
 	// video engine's webhook verify their callers themselves
@@ -380,7 +381,7 @@ func (s *Server) janitor(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.w.Exec(`DELETE FROM sessions WHERE expires < ?`, now())
+			s.sessionsExpire()
 			s.w.Exec(`DELETE FROM docs WHERE trashed > 0 AND trashed < ?`, now()-30*86400)
 			s.w.Exec(`DELETE FROM doc_updates WHERE doc_id NOT IN (SELECT id FROM docs)`)
 			s.filesJanitor()

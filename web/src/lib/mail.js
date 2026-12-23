@@ -34,6 +34,11 @@ export const replyMark = (id) => 'os-replied-' + id
 // non-delivery notice it files in the Inbox (server/delivery.go).
 export const undeliveredMark = 'os-undelivered'
 
+// Each message sent from here carries a mark of its own, so a send whose
+// answer never came (offline, a dropped connection) can ask whether the
+// server has it before trying again: a message is never sent twice.
+const outMark = (key) => 'os-out-' + key
+
 // What happened to the messages of a conversation that this mailbox sent:
 // asked for in the same request as the conversation itself. The server adds
 // osDelivery, the delivery in plain words, to each submission.
@@ -544,11 +549,11 @@ function makeBox(group) {
   // delivery, and finishes it even if this page goes away meanwhile.
   //
   // A refusal takes it away again and is thrown; a message stored but not
-  // submitted stays in Drafts as the draft (err.draft). When no answer came
-  // back (the connection dropped) nobody here knows whether it went:
-  // err.unknown, and the lists are read again so they show what the server
-  // has. A reply from a group marks the message it answers, so the group
-  // sees who did.
+  // submitted stays in Drafts as the draft (err.draft). When no answer comes
+  // back (offline, the connection dropped) the message goes in the outbox:
+  // it stays on screen as waiting to send, and goes by itself once the
+  // server can be reached (send resolves { queued: true }). A reply from a
+  // group marks the message it answers, so the group sees who did.
   //
   // An app update waits for the answer and for the device copy to match it,
   // so the page it reloads into never shows a sent message as a draft.
@@ -560,50 +565,138 @@ function makeBox(group) {
     return done
   }
   async function sendNow({ replaces, answers, threadId, ...m }) {
+    if (!box.identity.value) throw new Error("This mailbox can't send yet. Try again in a moment.")
+    const key = newId()
+    const email = draftEmail(m)
+    email.keywords[outMark(key)] = true
+    const local = showLocal(email, { ...m, threadId }, box.byRole('sent')?.id, { $seen: true })
+    const item = { key, email, m: { ...m, threadId }, answers, local, old: null }
+    showDelivery(item, 'sending')
+    // replaces is a draft's id, or a promise of one (a save on its way).
+    item.old = await replaces
+    if (item.old) {
+      box.hide(item.old)
+      // Off the device copy too: should this page go before the answer,
+      // the next one shows the server's Drafts, not this draft.
+      persist.flush()
+    }
+    if (!navigator.onLine) return queue(item)
+    try {
+      await deliver(item, false)
+    } catch (e) {
+      // Only a refusal (4xx) says the server did nothing; otherwise it may
+      // have it, which the outbox asks before sending again.
+      if (e.status >= 400 && e.status < 500) {
+        settle(local, null)
+        box.changed()
+        throw e
+      }
+      return queue(item)
+    }
+    return { queued: false }
+  }
+
+  function showDelivery({ local, m: { to = [], cc = [], bcc = [] } }, state) {
+    box.deliveries.value = { ...box.deliveries.value, [local]: { state, sentAt: '', recipients: [...to, ...cc, ...bcc].map((a) => ({ email: a.email, state })) } }
+  }
+
+  // deliver stores and submits a message, replacing the draft it was written
+  // in. again: it may already be on the server (an earlier try whose answer
+  // was lost), so the server is asked first, by the message's own mark.
+  async function deliver(item, again) {
     const drafts = box.byRole('drafts')?.id
     const sent = box.byRole('sent')?.id
     const me = box.identity.value
-    if (!me) throw new Error("This mailbox can't send yet. Try again in a moment.")
-    const email = draftEmail(m)
-    const { to = [], cc = [], bcc = [] } = m
-    const local = showLocal(email, { ...m, threadId }, sent, { $seen: true })
-    box.deliveries.value = { ...box.deliveries.value, [local]: { state: 'sending', sentAt: '', recipients: [...to, ...cc, ...bcc].map((a) => ({ email: a.email, state: 'sending' })) } }
-    const rename = (id, tid) => settle(local, id, tid)
-    let set, sub, old = null
-    try {
-      // replaces is a draft's id, or a promise of one (a save on its way).
-      old = await replaces
-      if (old) {
-        box.hide(old)
-        // Off the device copy too: should this page go before the answer,
-        // the next one shows the server's Drafts, not this draft.
-        persist.flush()
-      }
-      ;[set, sub] = await call([
-        ['Email/set', { create: { m: email }, ...(old ? { destroy: [old] } : {}) }],
-        ['EmailSubmission/set', {
-          create: { s: { identityId: me.id, emailId: '#m' } },
-          onSuccessUpdateEmail: { '#s': { ['mailboxIds/' + drafts]: null, ['mailboxIds/' + sent]: true, 'keywords/$draft': null } },
-        }],
+    const { email, old } = item
+    let have = null
+    if (again) {
+      const [, g] = await call([
+        ['Email/query', { filter: { hasKeyword: outMark(item.key) } }, 'q'],
+        ['Email/get', { '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' }, properties: ['id', 'threadId', 'keywords'] }, 'g'],
       ])
-    } catch (e) {
-      rename(null)
-      box.changed()
-      // Only a refusal (4xx) says the server did nothing.
-      throw Object.assign(e, { unknown: !(e.status >= 400 && e.status < 500) })
+      have = g.list?.[0] || null
     }
-    const err = set.notCreated?.m || sub.notCreated?.s
-    if (err) {
-      rename(null)
-      if (old || set.created?.m) box.changed()
-      // A message stored but not submitted stays in Drafts as the draft.
-      throw Object.assign(new Error(err.description || "That message couldn't be sent."), { draft: set.created?.m?.id })
+    const moved = { ['mailboxIds/' + drafts]: null, ['mailboxIds/' + sent]: true, 'keywords/$draft': null }
+    let set, sub
+    if (have && !have.keywords?.$draft) {
+      // Already sent: only the draft it replaces may still be there.
+      if (old) await call([['Email/set', { destroy: [old] }]])
+    } else {
+      const emailId = have ? have.id : '#m'
+      ;[set, sub] = await call([
+        ['Email/set', { ...(have ? {} : { create: { m: email } }), ...(old ? { destroy: [old] } : {}) }],
+        ['EmailSubmission/set', { create: { s: { identityId: me.id, emailId } }, onSuccessUpdateEmail: { '#s': moved } }],
+      ])
+      const err = set.notCreated?.m || sub.notCreated?.s
+      if (err) {
+        settle(item.local, null)
+        if (old || set.created?.m) box.changed()
+        // A message stored but not submitted stays in Drafts as the draft.
+        throw Object.assign(new Error(err.description || "That message couldn't be sent."), { status: 400, draft: have?.id || set.created?.m?.id })
+      }
     }
-    rename(set.created.m.id, set.created.m.threadId)
+    const id = have?.id || set.created.m.id
+    const tid = have?.threadId || set.created.m.threadId
+    if (box.deliveries.value[item.local]?.state === 'waiting') showDelivery(item, 'sending')
+    settle(item.local, id, tid)
     // "Sending" stays until the server says how the delivery is going.
-    box.loadDeliveries(set.created.m.threadId).catch(() => {})
-    if (box.group && answers) box.setKeywords([answers], { $answered: true, [replyMark(user.value.id)]: true }).catch(() => {})
+    box.loadDeliveries(tid).catch(() => {})
+    if (box.group && item.answers) box.setKeywords([item.answers], { $answered: true, [replyMark(user.value.id)]: true }).catch(() => {})
     else box.refreshCounts()
+  }
+
+  // The outbox: messages waiting for the server to be reached, kept on the
+  // device so they go even if this page is closed and opened again later.
+  const outbox = []
+  const outKey = () => store() + ':outbox'
+  const keepOutbox = () => kvSet(outKey(), { user: boot.value?.mail?.address, items: outbox.map(({ key, email, m, answers, old }) => ({ key, email, m, answers, old })) })
+  let retry = 0
+  let flushing = null
+  function queue(item) {
+    outbox.push(item)
+    showDelivery(item, 'waiting')
+    keepOutbox()
+    // Tried again when the device is back online, and every half minute
+    // meanwhile: the connection can drop without the browser noticing.
+    clearInterval(retry)
+    retry = setInterval(flushOutbox, 30000)
+    return { queued: true }
+  }
+  function flushOutbox() {
+    if (flushing || !outbox.length || !navigator.onLine) return flushing
+    flushing = (async () => {
+      for (const item of [...outbox]) {
+        try {
+          await deliver(item, true)
+        } catch (e) {
+          if (!(e.status >= 400 && e.status < 500)) return // still unreachable: next time
+          // Refused now that it could be asked: the text goes back to Drafts.
+          settle(item.local, null)
+          if (!e.draft) box.saveDraft(item.m)
+          toast(`"${item.email.subject || '(no subject)'}" wasn't sent (${e.message.replace(/\.$/, '')}). It's in Drafts.`, 'error')
+        }
+        outbox.splice(outbox.indexOf(item), 1)
+        keepOutbox()
+      }
+      clearInterval(retry)
+    })().finally(() => (flushing = null))
+    return flushing
+  }
+  window.addEventListener('online', flushOutbox)
+
+  // restoreOutbox shows what was waiting when the page last went, and sends it.
+  async function restoreOutbox() {
+    const saved = await kvGet(outKey())
+    if (saved?.user !== boot.value.mail.address || !saved.items?.length || outbox.length) return
+    const sent = box.byRole('sent')?.id
+    for (const s of saved.items) {
+      const local = showLocal(s.email, s.m, sent, { $seen: true })
+      outbox.push({ ...s, local })
+      showDelivery({ local, m: s.m }, 'waiting')
+    }
+    clearInterval(retry)
+    retry = setInterval(flushOutbox, 30000)
+    flushOutbox()
   }
 
   // start paints from the device, then asks the server.
@@ -642,6 +735,7 @@ function makeBox(group) {
     // from its own box, so the copy lands in the right Sent.
     box.identity.value = idn?.list?.find((i) => i.email.toLowerCase() === box.address().toLowerCase()) || null
     if (!box.group) mailReady.value = true
+    if (box.maySend()) restoreOutbox().catch(() => {})
     const inbox = box.byRole('inbox')
     if (inbox) await box.loadList(inbox.id)
     // The other standard folders are fetched once the inbox is in, so the

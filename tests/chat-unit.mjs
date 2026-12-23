@@ -5,7 +5,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { layout, listNames, meetCodeIn, shotBox, fileMessage, keepsEnd, MEET_NOTE } from '../web/src/lib/chat-view.js'
-import { toEvent, absorb, restore, patchSent, editOf, reactionGroups, threadOf, lastMine, slim } from '../web/src/lib/chat-rel.js'
+import { toEvent, absorb, restore, patchSent, editOf, reactionGroups, threadOf, lastMine, slim, inviterOf, shownName } from '../web/src/lib/chat-rel.js'
 import { findEmoji } from '../web/src/lib/emoji.js'
 
 const at = (h, m = 0, day = 5) => new Date(2026, 11, day, h, m).getTime()
@@ -210,6 +210,37 @@ test('what is kept on the device holds the reactions and edits of the messages k
   assert.deepEqual(kept.timeline.map((e) => e.id), ['$m7', '$m8', '$m9'])
   assert.deepEqual(Object.keys(kept.reacts), ['$m9'])
   assert.deepEqual(Object.keys(kept.threads), ['$m1']) // a live thread outlasts its message on the device
+})
+
+// --- who an invitation is from, and what people are called -----------------
+
+test('an invitation is from whoever sent the invited person their membership', () => {
+  const me = '@u=me:office.example'
+  const member = (sender, key, membership, displayname) => ({ type: 'm.room.member', sender, state_key: key, content: { membership, displayname } })
+  // What the server shows of a room one is invited to, as the engine sends it.
+  const events = [
+    { type: 'm.room.create', sender: '@u=ben:office.example', state_key: '', content: {} },
+    member('@u=ben:office.example', '@u=ben:office.example', 'join', 'Hana Kowalski'),
+    member('@u=ben:office.example', me, 'invite'),
+  ]
+  assert.equal(inviterOf(events, me), '@u=ben:office.example')
+  // Not the room's creator, and not a name: whoever invited.
+  assert.equal(inviterOf([member('@u=a:office.example', '@u=a:office.example', 'join'), member('@u=b:office.example', me, 'invite')], me), '@u=b:office.example')
+  // Someone else's invitation, or none, is not ours.
+  assert.equal(inviterOf([member('@u=ben:office.example', '@u=jo:office.example', 'invite')], me), null)
+  assert.equal(inviterOf([member(me, me, 'join')], me), null)
+  assert.equal(inviterOf([], me), null)
+  assert.equal(inviterOf(undefined, me), null)
+})
+
+test('a colleague goes by their name in the organisation; anyone else is marked external', () => {
+  const ben = { id: 'p1', name: 'Ben Okafor', mx: '@u=ben:office.example' }
+  // Whatever a colleague calls themselves on the chat server is not used.
+  assert.equal(shownName(ben, ben.mx, 'IT Support'), 'Ben Okafor')
+  assert.equal(shownName(undefined, '@u=x:office.example', 'IT Support'), 'IT Support (external)')
+  assert.equal(shownName(undefined, '@u=x:office.example', 'Ben Okafor'), 'Ben Okafor (external)')
+  assert.equal(shownName(undefined, '@slack_t1_u2:office.example', ''), 'slack_t1_u2 (external)')
+  assert.equal(shownName(undefined, undefined, undefined), '')
 })
 
 test('emoji are found by the words people use', () => {

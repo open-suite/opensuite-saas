@@ -16,6 +16,7 @@ import { query, navigate, path, layer, openLayer, closeLayer, useKeepScroll } fr
 import { own, boxFor, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled, STARRED, notCalendar, isLocal, addrText } from '../lib/mail.js'
 import { mayManage, shortName } from '../lib/groups.js'
 import { cx, when, whenFull, escapeHtml, idle } from '../lib/util.js'
+import { mailHtml } from '../lib/mail-html.js'
 import { Avatar, Button, Empty, IconButton, Menu, Modal } from '../ui.jsx'
 import { Invitation } from './agenda.jsx'
 import { addressBook } from '../lib/contacts.js'
@@ -37,38 +38,27 @@ const topic = (s) => (s || '').replace(/^\s*((re|fwd?|aw|wg|sv)\s*:\s*)+/i, '') 
 // --- reading -------------------------------------------------------------
 
 // buildFrame turns a message into a self-contained page for a script-less
-// frame: active content is removed, inline images are wired to their
-// attachments, and remote images load only when the reader asks.
+// frame: only the markup lib/mail-html.js lets through, inline images wired
+// to their attachments, and remote images loaded only when the reader asks.
 function buildFrame(email, showRemote, group) {
   const part = email.htmlBody?.[0]
   const html = part && email.bodyValues?.[part.partId]?.value
   let body
   let blocked = 0
   if (html && part.type === 'text/html') {
-    const doc = new DOMParser().parseFromString(html, 'text/html')
-    doc.querySelectorAll('script,iframe,object,embed,form,base,meta,link,frame,frameset,noscript').forEach((n) => n.remove())
     const cids = Object.fromEntries((email.attachments || []).filter((a) => a.cid).map((a) => [a.cid, a]))
-    for (const el of doc.querySelectorAll('*')) {
-      for (const attr of [...el.attributes]) {
-        if (attr.name.startsWith('on') || (/^(href|src|action|background)$/.test(attr.name) && /^\s*(javascript|vbscript):/i.test(attr.value))) el.removeAttribute(attr.name)
+    body = mailHtml(html, (src) => {
+      if (src.startsWith('cid:')) {
+        const a = cids[src.slice(4)]
+        return a ? blobURL({ ...a, name: a.name || 'image' }, group) : ''
       }
-      if (el.tagName === 'A') {
-        el.setAttribute('target', '_blank')
-        el.setAttribute('rel', 'noopener noreferrer')
-      }
-      if (el.tagName === 'IMG') {
-        const src = el.getAttribute('src') || ''
-        if (src.startsWith('cid:')) {
-          const a = cids[src.slice(4)]
-          if (a) el.setAttribute('src', blobURL({ ...a, name: a.name || 'image' }, group))
-        } else if (/^https?:/i.test(src) && !showRemote) {
-          el.removeAttribute('src')
-          el.removeAttribute('srcset')
-          blocked++
-        }
-      }
-    }
-    body = doc.body.innerHTML
+      if (/^data:image\//i.test(src)) return src
+      const remote = src.startsWith('//') ? 'https:' + src : src
+      if (!/^https?:\/\//i.test(remote)) return ''
+      if (showRemote) return remote
+      blocked++
+      return ''
+    })
   } else {
     const tp = email.textBody?.[0]
     const text = (tp && email.bodyValues?.[tp.partId]?.value) || email.preview || ''
@@ -187,6 +177,7 @@ function Delivery({ email, delivery: d }) {
     return <div class="dl dl-ok" title={all.map((r) => r.email).join(', ')}><CircleCheck size={14} /><span>Delivered{all.length > 1 ? ` to all ${all.length} recipients` : ''}</span></div>
   }
   if (all.every((r) => r.state === 'sending')) return <div class="dl"><Clock size={14} /><span>Sending</span></div>
+  if (all.every((r) => r.state === 'waiting')) return <div class="dl"><Clock size={14} /><span>Waiting for a connection. It will send by itself.</span></div>
   return (
     <div class={cx('dl', 'dl-list', 'dl-' + d.state)} role="status">
       {all.map((r) => {
@@ -310,22 +301,16 @@ export const loadParts = () => (fetching ??= Promise.all([import('./mail-compose
 
 // A plain-text message lists its text part in htmlBody too (JMAP), so only
 // a text/html part is read as HTML; read as HTML, plain text lost its lines.
+// The quoted message is its text and structure only (mailHtml). Whatever a
+// compose window is started with, a quote or a draft taken up again, Compose
+// puts in its page through the same list (mailNodes), never as HTML.
 function quote(email) {
   const part = email.htmlBody?.[0]
   const html = part?.type === 'text/html' && email.bodyValues?.[part.partId]?.value
   const tp = email.textBody?.[0]
   const text = tp && email.bodyValues?.[tp.partId]?.value
-  const inner = inert(html ? new DOMParser().parseFromString(html, 'text/html').body.innerHTML : escapeHtml(text || '').replace(/\n/g, '<br>'))
+  const inner = html ? mailHtml(html) : escapeHtml(text || '').replace(/\n/g, '<br>')
   return `<br><br><div>On ${whenFull(new Date(email.receivedAt).getTime())}, ${escapeHtml(person(email.from?.[0]))} wrote:</div><blockquote>${inner}</blockquote>`
-}
-
-// inert: mail's HTML made safe to edit inside our own page (a quote, a
-// resumed draft): anything active is stripped.
-function inert(html) {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  doc.querySelectorAll('script,style,iframe,object,embed,form,link,meta,img').forEach((n) => n.remove())
-  doc.querySelectorAll('*').forEach((el) => [...el.attributes].forEach((a) => (a.name.startsWith('on') || a.name === 'style' || /^\s*javascript:/i.test(a.value)) && el.removeAttribute(a.name)))
-  return doc.body.innerHTML
 }
 
 const blank = (from = '') => ({ from, to: '', cc: '', bcc: '', subject: '', html: '' })
@@ -368,7 +353,7 @@ function resumeOf(d, box, thread) {
   return {
     ...blank(box.group?.id || ''),
     to: addrList(d.to), cc: addrList(d.cc), bcc: addrList(d.bcc), subject: d.subject || '',
-    html: inert(html),
+    html,
     inReplyTo: d.inReplyTo, references: d.references, answers: answered?.id,
     attachments: d.attachments || [], box,
     ...(local ? { shownId: d.id, saving: box.pending(d.id) } : { draftId: d.id }),

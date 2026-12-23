@@ -306,7 +306,7 @@ func (s *Server) handleSignup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_, err = tx.Exec(`INSERT INTO users(id, org_id, email, name, role, pw_hash, mx_local, mail_secret, created) VALUES(?,?,?,?,?,?,?,?,?)`,
-		userID, orgID, email, in.Name, "owner", hashPassword(in.Password), s.mxLocalFor(email), newToken(), now())
+		userID, orgID, email, in.Name, "owner", hashPassword(in.Password), chatLocalFor(userID), newToken(), now())
 	if err != nil {
 		fail(w, 409, "That address is taken.")
 		return
@@ -380,9 +380,27 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ok(w, s.boot(s.userByID(id)))
 }
 
+// sessionsExpire drops the sessions past their time. The chat token was in
+// those browsers too, so it goes with them.
+func (s *Server) sessionsExpire() {
+	t := now()
+	gone := s.column(`SELECT DISTINCT user_id FROM sessions WHERE expires < ?`, t)
+	s.w.Exec(`DELETE FROM sessions WHERE expires < ?`, t)
+	for _, id := range gone {
+		s.chatRevoke(id)
+	}
+}
+
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
+		var userID string
+		s.r.QueryRow(`SELECT user_id FROM sessions WHERE id = ?`, hashToken(c.Value)).Scan(&userID)
 		s.w.Exec(`DELETE FROM sessions WHERE id = ?`, hashToken(c.Value))
+		// The chat token was in this browser too. A person's browsers share
+		// one, so the others fetch the next (handleChatToken).
+		if userID != "" {
+			s.chatRevoke(userID)
+		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
 	ok(w, map[string]bool{"ok": true})
@@ -421,6 +439,7 @@ func (s *Server) handleSetPassword(w http.ResponseWriter, r *http.Request, u *Us
 		keep = hashToken(c.Value)
 	}
 	s.w.Exec(`DELETE FROM sessions WHERE user_id = ? AND id != ?`, u.ID, keep)
+	s.chatRevoke(u.ID)
 	ok(w, map[string]bool{"ok": true})
 }
 
