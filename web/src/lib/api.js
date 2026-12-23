@@ -11,6 +11,19 @@ export class ApiError extends Error {
 // server state is only trusted if no write overlapped the request for it.
 const writes = { inflight: 0, at: 0 }
 
+// undisturbed: no write overlapped a request that started at since.
+export const undisturbed = (since) => writes.inflight === 0 && writes.at < since
+
+// tracked counts a write that does not go through api() (an upload).
+export function tracked(promise) {
+  writes.inflight++
+  writes.at = performance.now()
+  return promise.finally(() => {
+    writes.inflight--
+    writes.at = performance.now()
+  })
+}
+
 export async function api(method, path, body, opts = {}) {
   const init = { method, credentials: 'same-origin', headers: {} }
   if (body instanceof Blob || body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
@@ -60,14 +73,15 @@ let refreshing = null
 // refreshBoot reconciles the locally held state with the server. The screen
 // already reflects changes made here a moment ago (a new document, a rename);
 // a snapshot the server produced before it heard about them would undo them,
-// so such a snapshot is discarded and requested again.
+// so such a snapshot is discarded and requested again. Documents are not
+// asked for: the drive follows those (lib/files.js).
 export function refreshBoot() {
   refreshing ??= (async () => {
     for (let attempt = 0; attempt < 6; attempt++) {
       const started = performance.now()
       let fresh
       try {
-        fresh = await get('/api/boot', { quiet: true })
+        fresh = await get('/api/boot?docs=0', { quiet: true })
       } catch (e) {
         if (e.status === 0) confirmed.value = true // offline: keep working from the device
         return
@@ -78,7 +92,7 @@ export function refreshBoot() {
         setBoot(signedOut(fresh, boot.value?.user?.email || boot.value?.ended))
         return
       }
-      if (writes.inflight === 0 && writes.at < started) {
+      if (undisturbed(started)) {
         setBoot(fresh)
         return
       }

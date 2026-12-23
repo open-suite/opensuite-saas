@@ -12,9 +12,9 @@ import {
   ChevronDown, Sparkles, AppWindow, Ban,
 } from 'lucide-preact'
 import './slides.css'
-import { user, docs, upsertDoc, toast, confirmed } from '../lib/store.js'
+import { user, docs, upsertDoc, toast, docsKnown } from '../lib/store.js'
 import { navigate, back, backLabel, useBack } from '../lib/router.js'
-import { refreshBoot } from '../lib/api.js'
+import { syncFiles } from '../lib/files.js'
 import { renameDoc, trashDoc } from '../lib/docs.js'
 import { cx, debounce, download, pickFile, idle } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu, Modal, keepFocus } from '../ui.jsx'
@@ -774,7 +774,7 @@ export default function SlidesView({ id }) {
   const presenter = useRef(new URLSearchParams(location.search).has('presenter')).current
 
   useEffect(() => {
-    if (!doc) refreshBoot()
+    if (!doc) syncFiles()
   }, [id])
 
   // A layout effect: the deck and its first slide are in place before the
@@ -822,7 +822,7 @@ export default function SlidesView({ id }) {
   if (!doc) {
     return (
       <div class="page">
-        {confirmed.value && <Empty icon={FileX2} title="This presentation isn't available" text="It may have been deleted, or it hasn't been shared with you."><Button onClick={() => navigate('/docs')}>Back to Files</Button></Empty>}
+        {docsKnown.value && <Empty icon={FileX2} title="This presentation isn't available" text="It may have been deleted, or it hasn't been shared with you."><Button onClick={() => navigate('/docs')}>Back to Files</Button></Empty>}
       </div>
     )
   }

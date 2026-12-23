@@ -35,7 +35,24 @@ however useful it is; find a way that keeps the speed or leave it out.
   response that contains one person's data in the service worker.
 - `lib/store.js` restores the boot object from `localStorage`; `refreshBoot()`
   reconciles it and discards a snapshot that overlapped a local write
-  (otherwise a new document vanishes when a stale snapshot lands).
+  (otherwise a new document vanishes when a stale snapshot lands). The boot
+  object carries the 100 most recent documents only, for the first screen;
+  `refreshBoot()` asks for none (`/api/boot?docs=0`). The whole list
+  (`docs` in `lib/store.js`) comes from the drive's copy.
+- The drive (folders, files and documents) is followed by version, never
+  reloaded whole (`server/drive.go`, `lib/files.js`). Every change calls
+  `driveChanged(org, changes...)`, which raises `orgs.drive_seq` and records
+  what changed in `drive_changes`. A device asks `GET /api/files?since=<its
+  version>` and gets `unchanged`, or the items to add or replace with `gone`,
+  `goneDocs` and `deep`, or `resync`. Only a device with no version lists from
+  the start, in pages (`?cursor=`, `next`), with the permission check before
+  any limit. The copy is one IndexedDB record per item (`opensuite-drive`),
+  written with the version in one transaction, and only when no write is in
+  flight. A new write path that changes what someone sees in the drive must
+  call `driveChanged` (a folder change that reaches its contents:
+  `folderChange`), or `driveReset` when it cannot say what changed (group
+  membership: that person; removing a person: the organisation). The delta
+  cases are in `TestDriveDeltas`: add the new case there.
 - New documents, sheets and meetings mint their id on the client and open at
   once; the server call happens behind (`lib/docs.js`).
 - The three heavy chunks (editor, sheet, call) load at idle and then
@@ -472,8 +489,11 @@ Notifications); `tests/e2e-push.cjs`.
   and are then served cacheable, so what `warmFile`/`warmList` fetch ahead
   (pictures decoded, PDFs drawn; the folder on screen at idle, a row on
   hover) is what the preview shows. `GET /api/files/events` tells an open
-  Files screen that its organisation's drive changed (`s.drive.changed` on
-  every node and document write); it then lists again. "Open as …" and the
+  Files screen the drive's new version (`driveChanged` on every node and
+  document write); it then asks what changed since its own (`syncFiles`).
+  Storage in use is a counter (`orgs.usage`, `orgs.file_bytes`) kept by the
+  triggers in `drive.go`; bytes that move to another table or column take
+  their trigger with them (`TestUsageCounter`). "Open as …" and the
   Word/OpenDocument preview share one fetch-and-convert (`prepare`); it is
   run on hover and, for the first two such files in a folder, at idle, so
   the preview has its text in the first frame (conversions are rate
@@ -1090,8 +1110,17 @@ go-imap gotchas:
   global. Three screens built separately each styled `.day`, `.pick` or
   `.now` and broke one another. Prefix a screen's classes (`tg-`, `sl-`,
   `ev-`, `ct-`) and keep bare names for the shared kit in `style.css`.
-- The server does not list what is inside a trashed folder; the device keeps
-  its copy out of sight (`refreshFiles`) so a restore shows it at once.
+- What is inside a trashed folder goes to its owner's device only (the app's
+  listing, not `/api/v1`), which keeps it out of sight (`gone` in
+  `lib/files.js`) so a restore shows it at once. Everyone else's device drops
+  it and gets it back with the restore (a `deep` change).
+- A device may hold a file or document without the folders above it (shared
+  by name, or its own in someone else's folder). A change higher up must
+  still reach it: `driveDelta` names such items in `gone`, and `purgeNode`
+  records them one by one (`heldApart`).
+- A change to a document that fails leaves the screen ahead of the server
+  with no later version to correct it, so `lib/docs.js` raises `docsDoubt`
+  and the drive lists again. Changes to folders and files undo exactly.
 - The test browser loses its GPU after running for days (everything falls
   back to software and WebGL is off; `chrome://gpu` or a `getContext('webgl2')`
   that returns null shows it). Backgrounds cannot be checked until it is

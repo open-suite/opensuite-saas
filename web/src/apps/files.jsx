@@ -14,7 +14,7 @@ import { parts, navigate, back as goBack, useBack, useKeepScroll } from '../lib/
 import { docKinds, openNew, convert } from '../lib/docs.js'
 import {
   nodes, filesLoaded, storage, uploads, items, folders, itemByKey, listing, trail, itemHref, contentUrl, publicUrl, fileLink, fileType, opensAs,
-  startFiles, refreshFiles, createFolder, uploadFiles, uploadDropped, cancelUpload, renameItem, moveItem, trashItem, deleteItem, shareItem,
+  startFiles, syncFiles, createFolder, uploadFiles, uploadDropped, cancelUpload, renameItem, moveItem, trashItem, deleteItem, shareItem,
   setPublicLink, canMoveInto, picker, fetchText, fetchFile,
 } from '../lib/files.js'
 import { markdownToHtml } from '../lib/markdown.js'
@@ -173,19 +173,20 @@ export function Drive() {
   const me = user.value.id
   useEffect(() => {
     startFiles()
-    refreshFiles({ withDocs: true })
-    // Colleagues change things too: the server says when something in the
-    // organisation's drive changed, and the list is read again. It is read
-    // on every reconnection too, so nothing missed while away is lost.
+    syncFiles()
+    // Colleagues change things too: the server says when the organisation's
+    // drive has a new version, and the device asks what changed since its
+    // own. It asks on every reconnection too, so nothing missed while away
+    // is lost.
     let timer = 0
     let opened = false
-    const again = () => {
+    const again = (to) => {
       clearTimeout(timer)
-      timer = setTimeout(() => refreshFiles({ withDocs: true }), 150)
+      timer = setTimeout(() => syncFiles(to), 150)
     }
     const events = new EventSource('/api/files/events')
     events.addEventListener('open', () => (opened ? again() : (opened = true)))
-    events.addEventListener('files', again)
+    events.addEventListener('files', (e) => again(Number(e.data)))
     return () => {
       events.close()
       clearTimeout(timer)
