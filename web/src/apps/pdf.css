@@ -1,6 +1,14 @@
 /* The PDF viewer (pdf-view.jsx), inside a preview (files.css .preview). */
 .pdf-view { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; background: var(--canvas); }
-.pdf-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+/* Two fingers zoom the document (Pages.touch), never the whole app. */
+.pdf-view, .preview:has(.pdf-view) { touch-action: pan-x pan-y; }
+/* No overscroll-behavior: contain here. In an app the browser has already
+   zoomed, it would leave no way to move to the rest of the screen. Pulling
+   down to reload the app is turned off at the root instead. */
+html:has(.pdf-view) { overscroll-behavior: none; }
+.pdf-scroll { flex: 1; min-height: 0; overflow: auto; }
+/* Keeps its size while a pinch stretches the pages, so the scroll range holds. */
+.pdf-sheet { width: max-content; min-width: 100%; }
 .pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 20px 24px 88px; width: max-content; min-width: 100%; box-sizing: border-box; }
 .pdf-page { flex: none; background: #fff; box-shadow: var(--shadow-1); border-radius: 2px; overflow: hidden; }
 .pdf-page canvas { display: block; width: 100%; height: 100%; }

@@ -290,6 +290,11 @@ quick reconnect are not offline.
   key when the server answers), so it opens at once the moment it lands. A
   page still being drawn ahead is in `ahead` as a promise; an opening waits
   for it instead of drawing the same page beside it.
+  On a touch screen the viewer does its own pinch and double tap
+  (`Pages.touch`); the browser's pinch is off there (`touch-action` in
+  `pdf.css`), because it zoomed the whole app and one finger could then no
+  longer move over the page. `tests/e2e-pdf-touch.cjs` checks it with real
+  touch input.
 - **Mail attachments** (2026-12-05, simplified 2026-12-07) are cards
   (`apps/attachments.jsx`, the only attachment code in `mail.jsx` is one
   `<Attachments>` line): fixed width, fixed-height thumbnail (picture, PDF
