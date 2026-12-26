@@ -15,6 +15,7 @@ import { IconButton, Empty, keepFocus } from '../ui.jsx'
 const UNIT = 96 / 72 // CSS pixels per PDF point: zoom 1 is the page at its printed size
 const AUTO_MAX = 1.25 // "fit" never enlarges a page past this
 const ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4]
+const MAX_ZOOM = ZOOMS[ZOOMS.length - 1]
 const MAX_PIXELS = 16e6 // per canvas; a deep zoom draws at a lower resolution
 
 const options = {
@@ -216,8 +217,12 @@ class Pages {
     requestAnimationFrame(() => setTimeout(() => this.stopped || this.watch()))
   }
 
+  fit() {
+    return fitZoom(this.base, this.scroller.clientWidth)
+  }
+
   scaleFor() {
-    return (this.zoom ?? fitZoom(this.base, this.scroller.clientWidth)) * UNIT
+    return (this.zoom ?? this.fit()) * UNIT
   }
 
   // size gives every page box its size at the current scale; pages not yet
@@ -285,9 +290,105 @@ class Pages {
     }
     this.scroller.addEventListener('scroll', this.onScroll, { passive: true })
     this.ro = new ResizeObserver(() => {
-      if (this.zoom === null && Math.abs(this.scaleFor() - this.scale) > 0.01) this.rescale()
+      if (this.zoom === null && !this.pinch && Math.abs(this.scaleFor() - this.scale) > 0.01) this.rescale()
     })
     this.ro.observe(this.scroller)
+    this.touch()
+  }
+
+  // touch zooms with two fingers and with a double tap. The browser's own
+  // pinch is off here (pdf.css): it enlarges the whole app, tools included,
+  // and dragging then scrolls the document instead of moving the view.
+  // While the fingers move, the drawn pages are only stretched; they are laid
+  // out and drawn sharp once, when the fingers lift. One finger scrolls
+  // natively in both directions.
+  touch() {
+    this.touching = new AbortController()
+    const on = (type, fn) => this.scroller.addEventListener(type, fn, { passive: false, signal: this.touching.signal })
+    const point = (t) => {
+      const r = this.scroller.getBoundingClientRect()
+      return { x: t.clientX - r.left, y: t.clientY - r.top }
+    }
+    const fingers = (e) => {
+      const a = point(e.touches[0])
+      const b = point(e.touches[1])
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, apart: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) }
+    }
+    const stop = (e) => e.cancelable && e.preventDefault()
+    let drag = null // the finger still down after a pinch: it goes on moving the page
+    let press = null // one finger down, perhaps a tap
+    let tapped = null // the last tap
+
+    on('touchstart', (e) => {
+      press = e.touches.length === 1 ? { ...point(e.touches[0]), t: e.timeStamp } : null
+      if (e.touches.length < 2) return
+      stop(e)
+      tapped = null
+      if (!this.pinch) this.startPinch(fingers(e))
+    })
+    on('touchmove', (e) => {
+      if (this.pinch && e.touches.length > 1) {
+        stop(e)
+        this.movePinch(fingers(e))
+        return
+      }
+      const p = point(e.touches[0])
+      if (press && Math.hypot(p.x - press.x, p.y - press.y) > 10) press = null
+      if (drag && e.cancelable) {
+        e.preventDefault()
+        this.scroller.scrollBy(drag.x - p.x, drag.y - p.y)
+        drag = p
+      }
+    })
+    on('touchend', (e) => {
+      if (this.pinch) {
+        if (e.touches.length < 2) this.endPinch()
+        drag = e.touches.length === 1 ? point(e.touches[0]) : null
+        return
+      }
+      drag = null
+      const tap = press && e.timeStamp - press.t < 250 ? press : null
+      press = null
+      if (tap && tapped && tap.t - tapped.t < 350 && Math.hypot(tap.x - tapped.x, tap.y - tapped.y) < 30) {
+        stop(e)
+        tapped = null
+        const fit = this.fit()
+        this.zoom = this.scale / UNIT > fit * 1.04 ? null : Math.min(MAX_ZOOM, fit * 2.5)
+        this.rescale(tap)
+      } else tapped = tap
+    })
+    on('touchcancel', () => {
+      if (this.pinch) this.endPinch()
+      drag = press = tapped = null
+    })
+  }
+
+  startPinch(f) {
+    const { scrollLeft, scrollTop } = this.scroller
+    this.pinch = {
+      from: f, at: f, by: 1, zoom: this.scale / UNIT,
+      held: this.hold(f), // what is under the fingers stays under them
+      x: f.x + scrollLeft, y: f.y + scrollTop,
+    }
+    this.host.style.transformOrigin = '0 0'
+  }
+
+  movePinch(f) {
+    const p = this.pinch
+    const zoom = Math.max(Math.min(this.fit(), ZOOMS[0]), Math.min(MAX_ZOOM, p.zoom * f.apart / p.from.apart))
+    p.by = zoom / p.zoom
+    p.at = f
+    const { scrollLeft, scrollTop } = this.scroller
+    this.host.style.transform = `translate(${f.x + scrollLeft - p.x * p.by}px, ${f.y + scrollTop - p.y * p.by}px) scale(${p.by})`
+  }
+
+  endPinch() {
+    const p = this.pinch
+    this.pinch = null
+    this.host.style.transform = this.host.style.transformOrigin = ''
+    const zoom = p.zoom * p.by
+    this.zoom = Math.abs(zoom / this.fit() - 1) < 0.04 ? null : zoom
+    this.rescale(p.at, p.held)
   }
 
   // track works out which page is being read: the one across the upper third.
@@ -304,12 +405,23 @@ class Pages {
     }
   }
 
-  rescale() {
-    const el = this.els[this.at]
-    const into = el ? (this.scroller.scrollTop - el.offsetTop) / el.offsetHeight : 0
+  // hold names the spot of the document at a point of the view: a page and
+  // how far across and down it, which survives a change of scale.
+  hold({ x, y }) {
+    const left = this.scroller.scrollLeft + x
+    const top = this.scroller.scrollTop + y
+    const el = this.els.findLast((p) => p.offsetTop <= top) || this.els[0]
+    return { el, x: (left - el.offsetLeft) / el.offsetWidth, y: (top - el.offsetTop) / el.offsetHeight }
+  }
+
+  // rescale lays the pages out at the current zoom with the spot `held` at
+  // the point `at` of the view: unless told otherwise, the top middle stays.
+  rescale(at = { x: this.scroller.clientWidth / 2, y: 0 }, held = this.hold(at)) {
     this.scale = this.scaleFor()
     this.size()
-    if (el) this.scroller.scrollTop = el.offsetTop + into * el.offsetHeight
+    const { el } = held
+    this.scroller.scrollLeft = el.offsetLeft + held.x * el.offsetWidth - at.x
+    this.scroller.scrollTop = el.offsetTop + held.y * el.offsetHeight - at.y
     for (const i of this.near) this.draw(i).catch(() => {})
     this.onChange()
   }
@@ -369,6 +481,7 @@ class Pages {
     if (canvas && this.zoom === null) keepAhead(key, { scale: this.scale, canvas: Promise.resolve(canvas) })
     this.io?.disconnect()
     this.ro?.disconnect()
+    this.touching?.abort()
     this.scroller.removeEventListener('scroll', this.onScroll)
     cancelAnimationFrame(this.ticking)
     this.els.forEach((el) => el.task?.cancel())
@@ -462,7 +575,7 @@ export function PdfPages({ src, cacheKey, name, download, turnPages = true }) {
   return (
     <div class="pdf-view">
       <div class="pdf-scroll" ref={scroller}>
-        <div class="pdf-pages" ref={host} aria-label={name} />
+        <div class="pdf-sheet"><div class="pdf-pages" ref={host} aria-label={name} /></div>
       </div>
       {v && (
         <div class="pdf-tools" onMouseDown={keepFocus}>
