@@ -5,7 +5,7 @@ import {
   Inbox, Send, FileEdit, Archive, Trash2, ShieldAlert, Folder, PenSquare, Search, Reply, ReplyAll, Forward, Star,
   MailOpen, Paperclip, ArrowLeft, Image as ImageIcon, Mail as MailIcon,
   Users, UserRound, Settings2, Eye, CornerUpLeft, CircleCheck, Clock, MailX,
-  SlidersHorizontal, PanelRight, PanelBottom, Square, Rows3, Rows4, ChevronDown, Download, FileCode,
+  BookOpen, SlidersHorizontal, PanelRight, PanelBottom, Square, Rows3, Rows4, ChevronDown, Download, FileCode,
 } from 'lucide-preact'
 import { pdfOpen } from '../lib/pdf.js'
 import { Attachments } from './attachments.jsx'
@@ -16,7 +16,7 @@ import { query, navigate, path, layer, openLayer, closeLayer, useKeepScroll } fr
 import { own, boxFor, allBoxes, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled, STARRED, notCalendar, isLocal, addrText } from '../lib/mail.js'
 import { mayManage, shortName } from '../lib/groups.js'
 import { cx, when, whenFull, escapeHtml, idle } from '../lib/util.js'
-import { mailHtml } from '../lib/mail-html.js'
+import { mailHtml, readerHtml } from '../lib/mail-html.js'
 import { Avatar, Button, Empty, IconButton, Menu, Modal } from '../ui.jsx'
 import { Invitation } from './agenda.jsx'
 import { addressBook } from '../lib/contacts.js'
@@ -40,14 +40,20 @@ const topic = (s) => (s || '').replace(/^\s*((re|fwd?|aw|wg|sv)\s*:\s*)+/i, '') 
 // buildFrame turns a message into a self-contained page for a script-less
 // frame: only the markup lib/mail-html.js lets through, inline images wired
 // to their attachments, and remote images loaded only when the reader asks.
-function buildFrame(email, showRemote, group) {
+// reader: only its text and structure, in the app's own type (readerHtml).
+const htmlOf = (email) => {
   const part = email.htmlBody?.[0]
-  const html = part && email.bodyValues?.[part.partId]?.value
+  return part?.type === 'text/html' ? email.bodyValues?.[part.partId]?.value || '' : ''
+}
+const LOOK = 'body{margin:0;padding:12px 4px;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#102033;background:#fff;overflow-wrap:break-word}img{max-width:100%;height:auto}a{color:#1269e8}blockquote{margin:8px 0;padding-left:12px;border-left:3px solid #cbd5e0;color:#617385}table{max-width:100%}pre{white-space:pre-wrap}'
+const READER = LOOK + 'body{max-width:680px;font-size:16px;line-height:1.6;overflow-wrap:anywhere}p,ul,ol,.wide,.part{margin:.8em 0}li ul,li ol{margin:0}h1,h2,h3,h4,h5,h6{margin:1.2em 0 .5em;font-size:18px;line-height:1.35}h1{font-size:21px}ul,ol{padding-left:22px}hr{border:0;border-top:1px solid #dde3ea;margin:1.2em 0}blockquote blockquote{padding-left:0;border-left:0;border-top:1px solid #cbd5e0;padding-top:8px}.wide{overflow-x:auto}table{max-width:none;border-collapse:collapse;font-size:15px;overflow-wrap:normal}th,td{padding:6px 14px 6px 0;border-bottom:1px solid #dde3ea;text-align:left;vertical-align:top}'
+function buildFrame(email, showRemote, group, reader) {
+  const html = htmlOf(email)
   let body
   let blocked = 0
-  if (html && part.type === 'text/html') {
+  if (html) {
     const cids = Object.fromEntries((email.attachments || []).filter((a) => a.cid).map((a) => [a.cid, a]))
-    body = mailHtml(html, (src) => {
+    body = (reader ? readerHtml : mailHtml)(html, (src) => {
       if (src.startsWith('cid:')) {
         const a = cids[src.slice(4)]
         return a ? blobURL({ ...a, name: a.name || 'image' }, group) : ''
@@ -66,9 +72,51 @@ function buildFrame(email, showRemote, group) {
   }
   const csp = `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:${showRemote ? ' https: http:' : ''}`
   const page = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
-<style>html{color-scheme:light}body{margin:0;padding:12px 4px;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#102033;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}a{color:#1269e8}blockquote{margin:8px 0;padding-left:12px;border-left:3px solid #cbd5e0;color:#617385}table{max-width:100%}pre{white-space:pre-wrap}</style>
+<style>html{color-scheme:light}${reader ? READER : LOOK}</style>
 </head><body>${body}</body></html>`
   return { page, blocked }
+}
+
+// fitFrame lays a message out and gives its frame the size that takes. Mail
+// is often made for a wide window: where it runs past the frame, or squeezes
+// its text into slivers on a phone, it is laid out wider and shown smaller,
+// its design left alone. Never under SMALLEST; past that it scrolls.
+const DESIGNED = 600 // the width mail is usually made for
+const SMALLEST = 0.4 // what that takes on a small phone
+function fitFrame(f, room) {
+  const root = f.contentDocument.documentElement
+  Object.assign(f.style, { width: '', height: '', transform: '', marginBottom: '' })
+  let width = room
+  if (root.scrollWidth > room + 1) {
+    // A long address or code in a table holds its column open: it may break.
+    for (const n of texts(f.contentDocument)) if (/\S{25}/.test(n.data)) n.parentElement.style.overflowWrap = 'anywhere'
+    width = Math.max(room, root.scrollWidth)
+  }
+  if (room < DESIGNED && width < DESIGNED && squeezed(f.contentDocument)) width = DESIGNED
+  if (width > room + 1) {
+    f.style.width = width + 'px'
+    width = Math.max(width, root.scrollWidth)
+  } else width = room
+  const scale = Math.max(SMALLEST, room / width)
+  if (scale < 1) Object.assign(f.style, { width: room / scale + 'px', transform: `scale(${scale})` })
+  return scale
+}
+function* texts(d) {
+  const walk = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT)
+  for (let n = walk.nextNode(), i = 0; n && i < 3000; n = walk.nextNode(), i++) if (n.data.trim()) yield n
+}
+// squeezed: a good part of the text stands in columns of a word or two.
+function squeezed(d) {
+  let all = 0
+  let tight = 0
+  for (const n of texts(d)) {
+    const { width } = n.parentElement.getBoundingClientRect()
+    const size = n.data.trim().length
+    if (!width || n.parentElement.localName === 'style') continue
+    all += size
+    if (width < 100 && size * 6 > width * 2) tight += size
+  }
+  return tight > all * 0.3
 }
 
 // MessageBody writes the message into its frame before the first paint and
@@ -76,21 +124,31 @@ function buildFrame(email, showRemote, group) {
 // (a srcdoc frame loads a task later, blank and at a default height until
 // then). The frame stays sandboxed: no scripts run in it, and the page's own
 // Content-Security-Policy applies as it is parsed.
-function MessageBody({ email, group }) {
+function MessageBody({ email, group, reader }) {
   const [remote, setRemote] = useState(false)
   const host = useRef()
-  const { page, blocked } = useMemo(() => buildFrame(email, remote, group), [email.id, !!email.bodyValues, remote])
+  const { page, blocked } = useMemo(() => buildFrame(email, remote, group, reader), [email.id, !!email.bodyValues, remote, reader])
   useLayoutEffect(() => {
     const f = takeFrame(host.current, remote)
     const d = f.contentDocument
     d.open()
     d.write(page)
     d.close()
-    const fit = () => (f.style.height = Math.max(40, d.documentElement.scrollHeight) + 'px')
+    let room = 0
+    let scale = 1
+    const fit = () => {
+      const now = f.parentElement.clientWidth - 32 // .msg-body's padding
+      if (now !== room) scale = fitFrame(f, (room = now))
+      const height = Math.max(40, d.documentElement.scrollHeight)
+      f.style.height = height + 'px'
+      f.style.marginBottom = scale < 1 ? height * (scale - 1) + 'px' : ''
+    }
     fit()
-    // Pictures arriving later make it taller.
+    // Pictures arriving later make it taller; a turned phone, or a dragged
+    // edge, another width.
     const ro = new ResizeObserver(fit)
     ro.observe(d.body)
+    ro.observe(host.current)
     return () => {
       ro.disconnect()
       giveBack(f, remote)
@@ -98,7 +156,7 @@ function MessageBody({ email, group }) {
   }, [page])
   return (
     <>
-      {blocked > 0 && (
+      {blocked > 0 && !reader && (
         <div class="msg-note">
           <ImageIcon size={15} />
           <span class="grow">Remote images are hidden to protect your privacy.</span>
@@ -146,7 +204,7 @@ function giveBack(f, remote) {
     document.body.append(parking)
   }
   parking.moveBefore(f, null)
-  f.style.height = ''
+  Object.assign(f.style, { width: '', height: '', transform: '', marginBottom: '' })
   kept.push(f)
   // A parked frame keeps nothing of the message it showed.
   idle(() => {
@@ -229,6 +287,7 @@ function Message({ email, open, onToggle, group, delivery }) {
   const from = email.from?.[0]
   const files = shownFiles(email)
   const [details, setDetails] = useState(false)
+  const [reader, setReader] = useState(false)
   const recipients = [...(email.to || []), ...(email.cc || []), ...(email.bcc || [])]
   return (
     <article class="msg">
@@ -246,6 +305,7 @@ function Message({ email, open, onToggle, group, delivery }) {
         {!open && failed && <span class="dl-badge"><MailX size={13} />Not delivered</span>}
         {!open && delivery?.state === 'delayed' && <span class="dl-badge dl-badge-wait"><Clock size={13} />Retrying</span>}
         <div class="date" title={whenFull(new Date(email.receivedAt).getTime())}>{when(new Date(email.receivedAt).getTime())}</div>
+        {open && htmlOf(email) && <IconButton icon={BookOpen} label="Reader view" active={reader} class="msg-reader" onClick={(e) => { e.stopPropagation(); setReader(!reader) }} />}
       </div>
       {open && details && (
         <div class="msg-more">
@@ -260,7 +320,7 @@ function Message({ email, open, onToggle, group, delivery }) {
       )}
       {open && <Delivery email={email} delivery={delivery} />}
       {open && !group && <Invitation email={email} />}
-      {open && (email.bodyValues ? <MessageBody email={email} group={group} /> : <div class="msg-body muted">{email.preview}</div>)}
+      {open && (email.bodyValues ? <MessageBody email={email} group={group} reader={reader} /> : <div class="msg-body muted">{email.preview}</div>)}
       {open && files.length > 0 && <Attachments list={files} email={email.id} group={group} from={person(from)} subject={email.subject} />}
     </article>
   )

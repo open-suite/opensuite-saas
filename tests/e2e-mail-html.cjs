@@ -112,6 +112,12 @@ const READ = `<div dir="ltr"><p>Hello <b>bold</b>, <i>italic</i>, <u>under</u>, 
   `<table border="1" cellpadding="4" width="100%" style="border-collapse:collapse"><thead><tr><th align="left">Item</th><th>Cost</th></tr></thead><tbody><tr><td colspan="2" bgcolor="#eeeeee">Total</td></tr></tbody></table>` +
   `<blockquote type="cite">earlier<br>lines<blockquote>deeper</blockquote></blockquote><pre>code  kept</pre><h2>Heading</h2><font color="#ff0000" face="Arial" size="2">red</font><img src="/pic.png" alt="Logo" width="20"></div>`
 
+const READER = `<div dir="ltr"><p>Hello <b>bold</b>, <i>italic</i>, <u>under</u>, <strong>strong</strong> and <em>em</em>.</p>` +
+  `<ul><li>one</li><li>two</li></ul><ol start="3" type="a"><li>three</li></ol>` +
+  `<p><a href="https://example.com/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">a link</a> <a href="mailto:someone@example.com" target="_blank" rel="noopener noreferrer">write</a></p>` +
+  `<div class="part">Item Cost</div><div class="part">Total</div>` +
+  `<blockquote>earlier<br>lines<blockquote>deeper</blockquote></blockquote><pre>code  kept</pre><h2>Heading</h2>red<img src="/pic.png" alt="Logo" width="20"></div>`
+
 const problems = []
 const check = (ok, what) => {
   if (ok) console.log('  ok  ' + what)
@@ -127,8 +133,8 @@ const hits = []
 const PAGE = `<!doctype html><meta charset="utf-8"><title>clean</title>
 <div id="compose" contenteditable></div><div id="again"></div><div id="frames"></div>
 <script type="module" nonce="${NONCE}">
-import { mailNodes, mailHtml } from '/mail-html.js'
-window.mail = { mailNodes, mailHtml }
+import { mailNodes, mailHtml, readerHtml } from '/mail-html.js'
+window.mail = { mailNodes, mailHtml, readerHtml }
 </script>`
 
 const server = http.createServer((req, res) => {
@@ -158,7 +164,7 @@ const server = http.createServer((req, res) => {
 
 // In the page: one message through every way the app uses the file.
 function through({ html, n }) {
-  const { mailNodes, mailHtml } = window.mail
+  const { mailNodes, mailHtml, readerHtml } = window.mail
   const at = (way) => html.replaceAll('?@', `?n=${n}&way=${way}`)
   const picture = (src) => (src.startsWith('cid:') ? '/pic.png' : /^data:image\//i.test(src) ? src : '')
   // Each use gets a box of its own that stays in the page, so whatever it
@@ -181,6 +187,10 @@ function through({ html, n }) {
   again = box('again')
   again.innerHTML = out.readHtml = mailHtml(at('read-again'), picture)
   out.readAgain = window.audit(again, true)
+  // Reader view, read by the page's own parser.
+  again = box('again')
+  again.innerHTML = out.readerHtml = readerHtml(at('reader'), picture)
+  out.reader = window.audit(again, true).concat(again.querySelector('style,[style],[id]') ? ['a style or an id'] : [])
   // Read, as MessageBody shows it: a sandboxed frame the page is written into.
   const f = document.createElement('iframe')
   f.setAttribute('sandbox', 'allow-same-origin allow-popups allow-popups-to-escape-sandbox')
@@ -212,7 +222,7 @@ async function alone(b) {
   })
   hits.length = 0
 
-  const ways = { quote: 'quoted in a reply', draft: 'taken up as a draft', quoteAgain: 'its quote read again by the page', readAgain: 'its reading copy read again by the page', frame: 'read in its frame' }
+  const ways = { quote: 'quoted in a reply', draft: 'taken up as a draft', quoteAgain: 'its quote read again by the page', readAgain: 'its reading copy read again by the page', reader: 'in reader view', frame: 'read in its frame' }
   for (const [n, [name, html]] of HOSTILE.entries()) {
     const out = await page.evaluate(through, { html, n }).catch((e) => ({ threw: e.message }))
     const bad = out.threw ? [out.threw] : Object.keys(ways).flatMap((w) => out[w].map((x) => `${ways[w]}: ${x}`))
@@ -240,6 +250,7 @@ async function alone(b) {
   const looks = await page.evaluate(through, { html: LOOKS, n: 'looks' })
   check(looks.quoted === QUOTED, 'a quote keeps paragraphs, lists, links, tables, quotes and inline formatting' + (looks.quoted === QUOTED ? '' : `\n       got  ${looks.quoted}\n       want ${QUOTED}`))
   check(looks.readHtml === READ, 'a message being read also keeps its styles and its own pictures' + (looks.readHtml === READ ? '' : `\n       got  ${looks.readHtml}\n       want ${READ}`))
+  check(looks.readerHtml === READER, 'reader view keeps its text, links, lists, tables, quotes and pictures' + (looks.readerHtml === READER ? '' : `\n       got  ${looks.readerHtml}\n       want ${READER}`))
   check(![...looks.quote, ...looks.draft, ...looks.quoteAgain, ...looks.readAgain, ...looks.frame].length, 'and holds nothing else')
 
   // The page of the app never parses a message's HTML itself.
