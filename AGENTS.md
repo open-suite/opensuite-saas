@@ -417,6 +417,12 @@ quick reconnect are not offline.
   `moveTo` returns an undo.
 - Search text goes through `textFilter`: the engine reads a lone "-" as an
   operator and then finds nothing.
+- A search, in Mail and in the suite's search, is of every mailbox the person
+  can open (`allBoxes`); in Mail the tabs above the results narrow it and All
+  undoes that. So the open conversation's mailbox (`box`) can differ from the
+  one whose folder is listed (`home`). Message and thread ids repeat between
+  mailboxes: key anything by mailbox and id (`threadKey`), and give a link to
+  a group's conversation its `&group=`. `tests/e2e-search-groups.cjs` checks it.
 
 ## A message's HTML (added 2026-12-22)
 

@@ -188,16 +188,18 @@ function makeBox(group) {
     box.lists.value = { ...box.lists.value, [key]: { ids, total: q.total ?? ids.length, at: Date.now() } }
     if (opened.has(key) && !more) warmTop(ids)
   }
-  const warmTop = (ids) => idle(() => ids.slice(0, 8).map((id) => box.emails.value[id]).forEach((e) => e && box.loadThread(e.threadId, true).then(() => keepThreadFiles(e.threadId))))
+  const warmTop = box.warm = (ids) => idle(() => ids.slice(0, 8).map((id) => box.emails.value[id]).forEach((e) => e && box.loadThread(e.threadId, true).then(() => keepThreadFiles(e.threadId))))
 
   // loadList fetches one page of conversations for a folder or a search.
-  box.loadList = async (mailboxId, { search = '', more = false } = {}) => {
+  // warm: false leaves the conversations at its top to the caller (a search
+  // across mailboxes shows only some of them).
+  box.loadList = async (mailboxId, { search = '', more = false, warm = true } = {}) => {
     const key = listKey(mailboxId, search)
     const cur = box.lists.value[key]
-    opened.add(key)
+    if (warm) opened.add(key)
     // A folder fetched ahead has its conversations warmed as it is opened,
     // not only once the refreshed list is back.
-    if (cur && !more) warmTop(cur.ids)
+    if (cur && !more && warm) warmTop(cur.ids)
     const since = Date.now()
     if (!more) listAsked.set(key, since)
     const res = await call([...listCalls(key, 0, more && cur ? cur.ids.length : 0), ['Mailbox/get', { properties: BOXES }, 'm']])
@@ -241,9 +243,7 @@ function makeBox(group) {
     const all = Object.values(box.emails.value).sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : -1))
     for (const e of all) {
       if (seen.has(e.threadId)) continue
-      const people = [...(e.from || []), ...(e.to || []), ...(e.cc || [])].map((a) => (a.name || '') + ' ' + a.email).join(' ')
-      const body = Object.values(e.bodyValues || {}).map((v) => v.value.replace(/<[^>]*>/g, ' ')).join(' ')
-      const text = (people + ' ' + (e.subject || '') + ' ' + (e.preview || '') + ' ' + body).toLowerCase()
+      const text = searchText(e)
       if (terms.every((w) => text.includes(w))) {
         seen.add(e.threadId)
         out.push(e)
@@ -367,12 +367,6 @@ function makeBox(group) {
   // markUnread is its opposite, for the people who may write here: in a
   // group the conversation stops saying that they read it.
   box.markUnread = (ids) => box.setKeywords(ids, box.group ? { $seen: false, [readMark(user.value.id)]: false } : { $seen: false })
-
-  // countMatches says how many conversations here a search finds.
-  box.countMatches = async (search) => {
-    const [q] = await call([['Email/query', { filter: textFilter(search), collapseThreads: true, limit: 1, calculateTotal: true }]])
-    return q.total || 0
-  }
 
   // moveTo files messages into a folder and drops them from lists, on screen
   // first. The caller picks the messages (those in the folder on screen, so
@@ -767,6 +761,20 @@ export function textFilter(search) {
   return { text: words.join(' ') || search }
 }
 
+// searchText is what localSearch looks through in a message, worked out once
+// for each: a search goes over every mailbox on every key.
+const searchTexts = new WeakMap()
+function searchText(e) {
+  let text = searchTexts.get(e)
+  if (text === undefined) {
+    const people = [...(e.from || []), ...(e.to || []), ...(e.cc || [])].map((a) => (a.name || '') + ' ' + a.email).join(' ')
+    const body = Object.values(e.bodyValues || {}).map((v) => v.value.replace(/<[^>]*>/g, ' ')).join(' ')
+    text = (people + ' ' + (e.subject || '') + ' ' + (e.preview || '') + ' ' + body).toLowerCase()
+    searchTexts.set(e, text)
+  }
+  return text
+}
+
 // --- invitations ---------------------------------------------------------------
 
 const isCalendar = (a) => a.type === 'text/calendar' || a.type === 'application/ics' || /\.ics$/i.test(a.name || '')
@@ -858,6 +866,9 @@ export function boxFor(group) {
   box.group = group
   return box
 }
+
+// allBoxes: every mailbox the person can open, their own first.
+export const allBoxes = () => [own, ...myGroups.value.map(boxFor)]
 
 let events = null
 let stopGroups = null
