@@ -436,6 +436,14 @@ quick reconnect are not offline.
   `replaceChildren`. Never give a message's HTML to the app's page to parse
   (`innerHTML`, `insertAdjacentHTML`, `dangerouslySetInnerHTML`): the check
   fails on any in `mail.jsx` or `mail-compose.jsx`.
+- A message is shown as it was sent. `fitFrame` (`apps/mail.jsx`) only
+  changes its size: one that runs past its frame, or squeezes its text into
+  slivers on a phone, is laid out wider and scaled down, to 40% at most. Do
+  not restyle mail to make it fit; that is what Reader view is for
+  (`readerHtml`, the book in a message's heading): text, links, lists and
+  tables of figures only. The frame breaks words only where one is wider than
+  its line (`break-word`): `anywhere` lets a column shrink to a letter.
+  `tests/e2e-mail-reader.cjs` checks both.
 - To let another element or attribute through, add it to a list in that file
   and to the lists in `tests/e2e-mail-html.cjs`, which runs hostile messages
   through the file in a browser under the app's policy, and with
