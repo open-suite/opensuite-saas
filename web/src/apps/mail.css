@@ -130,6 +130,8 @@
 .compose .mc-demo { margin: 8px 16px 0; }
 .compose-body { flex: 1; overflow: auto; padding: 14px 16px; outline: none; line-height: 1.55; }
 .compose-body blockquote { margin: 8px 0 0; padding-left: 12px; border-left: 3px solid var(--line-strong); color: var(--muted); }
+/* Deep quotes go no further in (deepQuotes in mail.jsx does this for reading). */
+.compose-body blockquote blockquote blockquote blockquote { padding: 8px 0 0; border-left: 0; border-top: 1px solid var(--line-strong); }
 .compose > footer { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
 
 /* Where the conversation shows: below the list, or in its place. */

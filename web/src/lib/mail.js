@@ -276,12 +276,13 @@ function makeBox(group) {
 
   // loadThread fetches every message of a conversation with bodies. quiet
   // (a fetch ahead) drops a failure; the conversation on screen, joining
-  // the same fetch, still hears of it.
-  box.loadThread = (threadId, quiet = false) => {
+  // the same fetch, still hears of it. holding: a message that must be in it;
+  // the device's copy may be from before that one was written.
+  box.loadThread = (threadId, quiet = false, holding = null) => {
     const have = box.threads.value[threadId]
     // A copy kept on the device by an older build may lack headers a reply
     // or forward needs (messageId names the message it answers): fetch again.
-    if (have && have.every((id) => box.emails.value[id]?.bodyValues && 'messageId' in box.emails.value[id])) {
+    if (have && (!holding || have.includes(holding)) && have.every((id) => box.emails.value[id]?.bodyValues && 'messageId' in box.emails.value[id])) {
       keepInvitations(have.map((id) => box.emails.value[id]))
       return Promise.resolve()
     }
@@ -699,8 +700,9 @@ function makeBox(group) {
     if (saved?.user === boot.value.mail.address) {
       box.mailboxes.value = saved.mailboxes || []
       box.lists.value = saved.lists || {}
-      box.emails.value = saved.emails || {}
-      box.threads.value = saved.threads || {}
+      // Under what the server may already have answered (a link's conversation).
+      box.emails.value = { ...saved.emails, ...box.emails.value }
+      box.threads.value = { ...saved.threads, ...box.threads.value }
       box.identity.value = saved.identity || null
       box.deliveries.value = saved.deliveries || {}
       countUnread()

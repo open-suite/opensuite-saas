@@ -45,8 +45,13 @@ const htmlOf = (email) => {
   const part = email.htmlBody?.[0]
   return part?.type === 'text/html' ? email.bodyValues?.[part.partId]?.value || '' : ''
 }
-const LOOK = 'body{margin:0;padding:12px 4px;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#102033;background:#fff;overflow-wrap:break-word}img{max-width:100%;height:auto}a{color:#1269e8}blockquote{margin:8px 0;padding-left:12px;border-left:3px solid #cbd5e0;color:#617385}table{max-width:100%}pre{white-space:pre-wrap}'
-const READER = LOOK + 'body{max-width:680px;font-size:16px;line-height:1.6;overflow-wrap:anywhere}p,ul,ol,.wide,.part{margin:.8em 0}li ul,li ol{margin:0}h1,h2,h3,h4,h5,h6{margin:1.2em 0 .5em;font-size:18px;line-height:1.35}h1{font-size:21px}ul,ol{padding-left:22px}hr{border:0;border-top:1px solid #dde3ea;margin:1.2em 0}blockquote blockquote{padding-left:0;border-left:0;border-top:1px solid #cbd5e0;padding-top:8px}.wide{overflow-x:auto}table{max-width:none;border-collapse:collapse;font-size:15px;overflow-wrap:normal}th,td{padding:6px 14px 6px 0;border-bottom:1px solid #dde3ea;text-align:left;vertical-align:top}'
+// Each reply quotes the one before it, a step further in: a long exchange
+// ended at a word a line. Whatever indent the sender's program wrote, the
+// second and third level take a small step, and from the fourth on a quote
+// keeps its place and has a line above it instead.
+const deepQuotes = 'blockquote blockquote{margin-left:0!important;margin-right:0!important;padding-left:12px!important;padding-right:0!important}blockquote blockquote blockquote blockquote{margin:8px 0 0!important;padding:8px 0 0!important;border:0!important;border-top:1px solid #cbd5e0!important}'
+const LOOK = deepQuotes + 'body{margin:0;padding:12px 4px;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#102033;background:#fff;overflow-wrap:break-word}img{max-width:100%;height:auto}a{color:#1269e8}blockquote{margin:8px 0;padding-left:12px;border-left:3px solid #cbd5e0;color:#617385}table{max-width:100%}pre{white-space:pre-wrap}'
+const READER = LOOK + 'body{max-width:680px;font-size:16px;line-height:1.6;overflow-wrap:anywhere}p,ul,ol,.wide,.part{margin:.8em 0}li ul,li ol{margin:0}h1,h2,h3,h4,h5,h6{margin:1.2em 0 .5em;font-size:18px;line-height:1.35}h1{font-size:21px}ul,ol{padding-left:22px}hr{border:0;border-top:1px solid #dde3ea;margin:1.2em 0}.wide{overflow-x:auto}table{max-width:none;border-collapse:collapse;font-size:15px;overflow-wrap:normal}th,td{padding:6px 14px 6px 0;border-bottom:1px solid #dde3ea;text-align:left;vertical-align:top}'
 function buildFrame(email, showRemote, group, reader) {
   const html = htmlOf(email)
   let body
@@ -996,20 +1001,23 @@ export function ComposeWindow() {
   const box = boxFor(group)
   const [init, setInit] = useState(null)
   const [done, setDone] = useState(false)
+  const [gone, setGone] = useState(false)
   useEffect(() => {
     const id = q.get('draft')
     const thread = q.get('thread')
-    Promise.all([loadParts(), id && thread ? box.loadThread(thread) : null]).then(() => {
+    Promise.all([loadParts(), id && thread ? box.loadThread(thread, false, id) : null]).then(() => {
       const d = id && box.emails.value[id]
+      // Never an empty message in place of one that was written.
+      if (id && !d?.bodyValues) return setGone(true)
       const all = (box.threads.value[thread] || []).map((x) => box.emails.value[x]).filter(Boolean)
-      setInit({ ...(d?.bodyValues ? resumeOf(d, box, all) : blank(group?.id || '')), n: ++composeSeq })
+      setInit({ ...(d ? resumeOf(d, box, all) : blank(group?.id || '')), n: ++composeSeq })
     }, (e) => toast(e.message, 'error'))
   }, [])
   // Drafts is where a save goes: the mailbox's folders come first.
   const ready = init && partsReady.value && box.byRole('drafts')
   return (
     <div class="compose-window">
-      {done ? null : ready ? <Compose key={init.n} init={init} popped onClose={() => setDone(true)} onFail={(next) => { setDone(false); setInit({ ...next, n: ++composeSeq }) }} /> : <p class="muted">Opening the message…</p>}
+      {gone ? <p class="muted">This draft is no longer here. It may have been sent or discarded.</p> : done ? null : ready ? <Compose key={init.n} init={init} popped onClose={() => setDone(true)} onFail={(next) => { setDone(false); setInit({ ...next, n: ++composeSeq }) }} /> : <p class="muted">Opening the message…</p>}
     </div>
   )
 }

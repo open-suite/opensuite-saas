@@ -415,6 +415,10 @@ quick reconnect are not offline.
   in the folder on screen (`here` in `apps/mail.jsx`), so a reply stays in
   Sent; in a search or Starred, on all but those in Sent and Drafts.
   `moveTo` returns an undo.
+- The device's copy of a mailbox can be read after the server has answered:
+  `box.start` puts it under what is there, never over it. A message that must
+  be in a conversation is named to `loadThread` (`holding`).
+  `tests/e2e-popped-draft.cjs` forces that order.
 - Search text goes through `textFilter`: the engine reads a lone "-" as an
   operator and then finds nothing.
 - A search, in Mail and in the suite's search, is of every mailbox the person
@@ -449,6 +453,9 @@ quick reconnect are not offline.
   through the file in a browser under the app's policy, and with
   `OS_E2E_USER`/`OS_E2E_PASS` through the app itself (read, reply, draft,
   forward).
+- Quotes inside quotes are indented three levels and no further, by style
+  only (`deepQuotes` in `mail.jsx`, `.compose-body` in `mail.css`); the
+  message itself is untouched. `tests/e2e-deep-quotes.cjs`.
 
 ## Compose window and mail layout (added 2026-12-09)
 
