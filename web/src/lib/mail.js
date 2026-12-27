@@ -188,16 +188,18 @@ function makeBox(group) {
     box.lists.value = { ...box.lists.value, [key]: { ids, total: q.total ?? ids.length, at: Date.now() } }
     if (opened.has(key) && !more) warmTop(ids)
   }
-  const warmTop = (ids) => idle(() => ids.slice(0, 8).map((id) => box.emails.value[id]).forEach((e) => e && box.loadThread(e.threadId, true).then(() => keepThreadFiles(e.threadId))))
+  const warmTop = box.warm = (ids) => idle(() => ids.slice(0, 8).map((id) => box.emails.value[id]).forEach((e) => e && box.loadThread(e.threadId, true).then(() => keepThreadFiles(e.threadId))))
 
   // loadList fetches one page of conversations for a folder or a search.
-  box.loadList = async (mailboxId, { search = '', more = false } = {}) => {
+  // warm: false leaves the conversations at its top to the caller (a search
+  // across mailboxes shows only some of them).
+  box.loadList = async (mailboxId, { search = '', more = false, warm = true } = {}) => {
     const key = listKey(mailboxId, search)
     const cur = box.lists.value[key]
-    opened.add(key)
+    if (warm) opened.add(key)
     // A folder fetched ahead has its conversations warmed as it is opened,
     // not only once the refreshed list is back.
-    if (cur && !more) warmTop(cur.ids)
+    if (cur && !more && warm) warmTop(cur.ids)
     const since = Date.now()
     if (!more) listAsked.set(key, since)
     const res = await call([...listCalls(key, 0, more && cur ? cur.ids.length : 0), ['Mailbox/get', { properties: BOXES }, 'm']])
@@ -241,9 +243,7 @@ function makeBox(group) {
     const all = Object.values(box.emails.value).sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : -1))
     for (const e of all) {
       if (seen.has(e.threadId)) continue
-      const people = [...(e.from || []), ...(e.to || []), ...(e.cc || [])].map((a) => (a.name || '') + ' ' + a.email).join(' ')
-      const body = Object.values(e.bodyValues || {}).map((v) => v.value.replace(/<[^>]*>/g, ' ')).join(' ')
-      const text = (people + ' ' + (e.subject || '') + ' ' + (e.preview || '') + ' ' + body).toLowerCase()
+      const text = searchText(e)
       if (terms.every((w) => text.includes(w))) {
         seen.add(e.threadId)
         out.push(e)
@@ -276,12 +276,13 @@ function makeBox(group) {
 
   // loadThread fetches every message of a conversation with bodies. quiet
   // (a fetch ahead) drops a failure; the conversation on screen, joining
-  // the same fetch, still hears of it.
-  box.loadThread = (threadId, quiet = false) => {
+  // the same fetch, still hears of it. holding: a message that must be in it;
+  // the device's copy may be from before that one was written.
+  box.loadThread = (threadId, quiet = false, holding = null) => {
     const have = box.threads.value[threadId]
     // A copy kept on the device by an older build may lack headers a reply
     // or forward needs (messageId names the message it answers): fetch again.
-    if (have && have.every((id) => box.emails.value[id]?.bodyValues && 'messageId' in box.emails.value[id])) {
+    if (have && (!holding || have.includes(holding)) && have.every((id) => box.emails.value[id]?.bodyValues && 'messageId' in box.emails.value[id])) {
       keepInvitations(have.map((id) => box.emails.value[id]))
       return Promise.resolve()
     }
@@ -367,12 +368,6 @@ function makeBox(group) {
   // markUnread is its opposite, for the people who may write here: in a
   // group the conversation stops saying that they read it.
   box.markUnread = (ids) => box.setKeywords(ids, box.group ? { $seen: false, [readMark(user.value.id)]: false } : { $seen: false })
-
-  // countMatches says how many conversations here a search finds.
-  box.countMatches = async (search) => {
-    const [q] = await call([['Email/query', { filter: textFilter(search), collapseThreads: true, limit: 1, calculateTotal: true }]])
-    return q.total || 0
-  }
 
   // moveTo files messages into a folder and drops them from lists, on screen
   // first. The caller picks the messages (those in the folder on screen, so
@@ -705,8 +700,9 @@ function makeBox(group) {
     if (saved?.user === boot.value.mail.address) {
       box.mailboxes.value = saved.mailboxes || []
       box.lists.value = saved.lists || {}
-      box.emails.value = saved.emails || {}
-      box.threads.value = saved.threads || {}
+      // Under what the server may already have answered (a link's conversation).
+      box.emails.value = { ...saved.emails, ...box.emails.value }
+      box.threads.value = { ...saved.threads, ...box.threads.value }
       box.identity.value = saved.identity || null
       box.deliveries.value = saved.deliveries || {}
       countUnread()
@@ -765,6 +761,20 @@ export const STARRED = 'starred'
 export function textFilter(search) {
   const words = search.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w))
   return { text: words.join(' ') || search }
+}
+
+// searchText is what localSearch looks through in a message, worked out once
+// for each: a search goes over every mailbox on every key.
+const searchTexts = new WeakMap()
+function searchText(e) {
+  let text = searchTexts.get(e)
+  if (text === undefined) {
+    const people = [...(e.from || []), ...(e.to || []), ...(e.cc || [])].map((a) => (a.name || '') + ' ' + a.email).join(' ')
+    const body = Object.values(e.bodyValues || {}).map((v) => v.value.replace(/<[^>]*>/g, ' ')).join(' ')
+    text = (people + ' ' + (e.subject || '') + ' ' + (e.preview || '') + ' ' + body).toLowerCase()
+    searchTexts.set(e, text)
+  }
+  return text
 }
 
 // --- invitations ---------------------------------------------------------------
@@ -858,6 +868,9 @@ export function boxFor(group) {
   box.group = group
   return box
 }
+
+// allBoxes: every mailbox the person can open, their own first.
+export const allBoxes = () => [own, ...myGroups.value.map(boxFor)]
 
 let events = null
 let stopGroups = null

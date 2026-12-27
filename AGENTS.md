@@ -415,8 +415,18 @@ quick reconnect are not offline.
   in the folder on screen (`here` in `apps/mail.jsx`), so a reply stays in
   Sent; in a search or Starred, on all but those in Sent and Drafts.
   `moveTo` returns an undo.
+- The device's copy of a mailbox can be read after the server has answered:
+  `box.start` puts it under what is there, never over it. A message that must
+  be in a conversation is named to `loadThread` (`holding`).
+  `tests/e2e-popped-draft.cjs` forces that order.
 - Search text goes through `textFilter`: the engine reads a lone "-" as an
   operator and then finds nothing.
+- A search, in Mail and in the suite's search, is of every mailbox the person
+  can open (`allBoxes`); in Mail the tabs above the results narrow it and All
+  undoes that. So the open conversation's mailbox (`box`) can differ from the
+  one whose folder is listed (`home`). Message and thread ids repeat between
+  mailboxes: key anything by mailbox and id (`threadKey`), and give a link to
+  a group's conversation its `&group=`. `tests/e2e-search-groups.cjs` checks it.
 
 ## A message's HTML (added 2026-12-22)
 
@@ -430,6 +440,14 @@ quick reconnect are not offline.
   `replaceChildren`. Never give a message's HTML to the app's page to parse
   (`innerHTML`, `insertAdjacentHTML`, `dangerouslySetInnerHTML`): the check
   fails on any in `mail.jsx` or `mail-compose.jsx`.
+- A message is shown as it was sent. `fitFrame` (`apps/mail.jsx`) only
+  changes its size: one that runs past its frame, or squeezes its text into
+  slivers on a phone, is laid out wider and scaled down, to 40% at most. Do
+  not restyle mail to make it fit; that is what Reader view is for
+  (`readerHtml`, the book in a message's heading): text, links, lists and
+  tables of figures only. The frame breaks words only where one is wider than
+  its line (`break-word`): `anywhere` lets a column shrink to a letter.
+  `tests/e2e-mail-reader.cjs` checks both.
 - To let another element or attribute through, add it to a list in that file
   and to the lists in `tests/e2e-mail-html.cjs`, which runs hostile messages
   through the file in a browser under the app's policy, and with
