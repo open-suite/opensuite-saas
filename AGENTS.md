@@ -435,6 +435,9 @@ quick reconnect are not offline.
   through the file in a browser under the app's policy, and with
   `OS_E2E_USER`/`OS_E2E_PASS` through the app itself (read, reply, draft,
   forward).
+- Quotes inside quotes are indented three levels and no further, by style
+  only (`deepQuotes` in `mail.jsx`, `.compose-body` in `mail.css`); the
+  message itself is untouched. `tests/e2e-deep-quotes.cjs`.
 
 ## Compose window and mail layout (added 2026-12-09)
 

@@ -65,8 +65,13 @@ function buildFrame(email, showRemote, group) {
     body = '<div style="white-space:pre-wrap;word-break:break-word">' + escapeHtml(text).replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]])/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>') + '</div>'
   }
   const csp = `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:${showRemote ? ' https: http:' : ''}`
+  // Each reply quotes the one before it, a step further in: a long exchange
+  // ended at a word a line. Whatever indent the sender's program wrote, the
+  // second and third level take a small step, and from the fourth on a quote
+  // keeps its place and has a line above it instead.
+  const deepQuotes = 'blockquote blockquote{margin-left:0!important;margin-right:0!important;padding-left:12px!important;padding-right:0!important}blockquote blockquote blockquote blockquote{margin:8px 0 0!important;padding:8px 0 0!important;border:0!important;border-top:1px solid #cbd5e0!important}'
   const page = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
-<style>html{color-scheme:light}body{margin:0;padding:12px 4px;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#102033;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}a{color:#1269e8}blockquote{margin:8px 0;padding-left:12px;border-left:3px solid #cbd5e0;color:#617385}table{max-width:100%}pre{white-space:pre-wrap}</style>
+<style>html{color-scheme:light}body{margin:0;padding:12px 4px;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#102033;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}a{color:#1269e8}blockquote{margin:8px 0;padding-left:12px;border-left:3px solid #cbd5e0;color:#617385}${deepQuotes}table{max-width:100%}pre{white-space:pre-wrap}</style>
 </head><body>${body}</body></html>`
   return { page, blocked }
 }
