@@ -1,4 +1,4 @@
-import { FileText, Table2, Presentation, Video, PenSquare, MessageSquare, Mail as MailIcon } from 'lucide-preact'
+import { FileText, Table2, Presentation, Video, PenSquare, MessageSquare, Mail as MailIcon, Search } from 'lucide-preact'
 import { user, org, docs, meetings } from '../lib/store.js'
 import { navigate } from '../lib/router.js'
 import { openNew, docPath, newMeeting } from '../lib/docs.js'
@@ -9,6 +9,7 @@ import { Avatar, Empty } from '../ui.jsx'
 import { KindIcon } from './docs.jsx'
 import { AgendaCard } from './agenda.jsx'
 import { PushPrompt } from './push-prompt.jsx'
+import { openSearch } from './search.jsx'
 
 function greeting() {
   const h = new Date().getHours()
@@ -32,6 +33,7 @@ export function Home() {
             <p class="muted">{org.value.name}</p>
           </div>
         </div>
+        <button type="button" class="home-search" onClick={openSearch}><Search size={17} />Search mail, files, people…</button>
         <div class="quick">
           <button class="quick-btn" onClick={() => openNew('doc')}><span class="kind-icon kind-doc"><FileText size={17} /></span>New document</button>
           <button class="quick-btn" onClick={() => openNew('sheet')}><span class="kind-icon kind-sheet"><Table2 size={17} /></span>New spreadsheet</button>

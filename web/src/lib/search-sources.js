@@ -10,7 +10,8 @@ import { DAY, startOfDay, dateKey, span } from './time.js'
 import { boot, docs, people, peopleById, meetings, user, upsertDoc } from './store.js'
 import { docPath, docKinds } from './docs.js'
 import { navigate } from './router.js'
-import { emails, jmap, own } from './mail.js'
+import { allBoxes, jmap } from './mail.js'
+import { shortName } from './groups.js'
 import { rooms, roomTitle, nameOf, directRoom } from './matrix.js'
 import { searchChatHistory } from './search-chat.js'
 import { addProvider, rank, excerpt } from './search.js'
@@ -154,14 +155,17 @@ addProvider({
 const who = (a) => a?.name || a?.email || ''
 const MAIL_FIELDS = ['id', 'threadId', 'from', 'to', 'subject', 'receivedAt', 'preview', 'keywords']
 
-function mailHit(e, q, snippet, marked) {
-  const from = who(e.from?.[0])
+// A hit in a group's mailbox says which, and opens there. Ids are only
+// unique within a mailbox.
+function mailHit(box, e, q, snippet, marked) {
+  const g = box.group
+  const from = [who(e.from?.[0]), g && 'in ' + shortName(g)].filter(Boolean).join(' · ')
   return {
-    id: e.threadId, title: e.subject || '(no subject)', sub: from,
+    id: (g ? g.id + ':' : '') + e.threadId, title: e.subject || '(no subject)', sub: from,
     snippet: (from ? from + ' — ' : '') + (snippet || ''), marked,
-    when: Date.parse(e.receivedAt) || 0, href: '/mail?open=' + encodeURIComponent(e.threadId), icon: MailIcon, tone: 'mail',
+    when: Date.parse(e.receivedAt) || 0, href: '/mail?open=' + encodeURIComponent(e.threadId) + (g ? '&group=' + encodeURIComponent(g.id) : ''), icon: MailIcon, tone: 'mail',
     // Selected, the conversation is fetched, so Enter opens it whole.
-    warm: () => own.loadThread(e.threadId, true),
+    warm: () => box.loadThread(e.threadId, true),
   }
 }
 
@@ -180,36 +184,43 @@ addProvider({
   order: 30,
   icon: MailIcon,
   local(q) {
-    const list = Object.values(emails.value).filter((e) => e.threadId && !e.keywords?.$draft)
-    const ranked = rank(list, q, (e) => [e.subject, who(e.from?.[0]), e.from?.[0]?.email, e.preview, (e.to || []).map(who).join(' ')], (e) => Date.parse(e.receivedAt))
+    const list = allBoxes().flatMap((box) => Object.values(box.emails.value).filter((e) => e.threadId && !e.keywords?.$draft).map((e) => ({ box, e })))
+    const ranked = rank(list, q, ({ e }) => [e.subject, who(e.from?.[0]), e.from?.[0]?.email, e.preview, (e.to || []).map(who).join(' ')], ({ e }) => Date.parse(e.receivedAt))
     const seen = new Set()
     const out = []
-    for (const { item: e, score } of ranked) {
-      if (seen.has(e.threadId)) continue // one row per conversation
-      seen.add(e.threadId)
-      out.push({ ...mailHit(e, q, excerpt(e.preview, q, 120), false), score })
+    for (const { item: { box, e }, score } of ranked) {
+      const key = (box.group?.id || '') + ':' + e.threadId
+      if (seen.has(key)) continue // one row per conversation
+      seen.add(key)
+      out.push({ ...mailHit(box, e, q, excerpt(e.preview, q, 120), false), score })
     }
     return out
   },
-  // The whole mailbox, searched where it lives. The engine matches whole
+  // Every mailbox the person can open, whole, searched where it lives. The engine matches whole
   // words; a trailing * makes the last one a prefix, as document search does,
   // so a word is found while it is still being typed.
   async remote(q, { limit }) {
     if (!boot.value?.mail?.ready) return []
     const filter = { text: /[\p{L}\p{N}]$/u.test(q.text) ? q.text + '*' : q.text }
-    const [found, got, snips] = await jmap([
-      ['Email/query', { filter, sort: [{ property: 'receivedAt', isAscending: false }], collapseThreads: true, limit }, 'q'],
-      ['Email/get', { '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' }, properties: MAIL_FIELDS }, 'g'],
-      ['SearchSnippet/get', { filter, '#emailIds': { resultOf: 'q', name: 'Email/query', path: '/ids' } }, 's'],
-    ])
-    const byId = Object.fromEntries((got.list || []).map((e) => [e.id, e]))
-    const snip = Object.fromEntries((snips.list || []).map((s) => [s.emailId, s]))
-    return (found.ids || []).map((id) => byId[id]).filter(Boolean).map((e) => {
-      const s = unmark(snip[e.id]?.preview)
-      return s ? mailHit(e, q, s, true) : mailHit(e, q, excerpt(e.preview, q, 120), false)
-    })
+    const each = await Promise.allSettled(allBoxes().map((box) => searchBox(box, q, filter, limit)))
+    if (each.every((r) => r.status === 'rejected')) throw each[0].reason
+    return each.flatMap((r) => r.value || []).sort((a, b) => b.when - a.when).slice(0, limit)
   },
 })
+
+async function searchBox(box, q, filter, limit) {
+  const [found, got, snips] = await jmap([
+    ['Email/query', { filter, sort: [{ property: 'receivedAt', isAscending: false }], collapseThreads: true, limit }, 'q'],
+    ['Email/get', { '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' }, properties: MAIL_FIELDS }, 'g'],
+    ['SearchSnippet/get', { filter, '#emailIds': { resultOf: 'q', name: 'Email/query', path: '/ids' } }, 's'],
+  ], box.group)
+  const byId = Object.fromEntries((got.list || []).map((e) => [e.id, e]))
+  const snip = Object.fromEntries((snips.list || []).map((s) => [s.emailId, s]))
+  return (found.ids || []).map((id) => byId[id]).filter(Boolean).map((e) => {
+    const s = unmark(snip[e.id]?.preview)
+    return s ? mailHit(box, e, q, s, true) : mailHit(box, e, q, excerpt(e.preview, q, 120), false)
+  })
+}
 
 // --- chat -------------------------------------------------------------------------
 
