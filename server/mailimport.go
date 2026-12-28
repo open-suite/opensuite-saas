@@ -662,7 +662,7 @@ func dialSource(ctx context.Context, src importSource, password string, anyHost 
 	defer cancel()
 	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", src.Host)
 	if err != nil || len(ips) == 0 {
-		return nil, permanentError{errf("%s could not be found", src.Host)}
+		return nil, errf("%s could not be found", src.Host)
 	}
 	ip := ips[0]
 	if !anyHost && !publicAddress(ip) {
@@ -709,6 +709,10 @@ func dialSource(ctx context.Context, src importSource, password string, anyHost 
 		c.Close()
 		var ie *imap.Error
 		if errors.As(err, &ie) {
+			switch ie.Code {
+			case imap.ResponseCodeUnavailable, imap.ResponseCodeServerBug, imap.ResponseCodeLimit, imap.ResponseCodeInUse:
+				return nil, err
+			}
 			return nil, permanentError{errImportAuth}
 		}
 		return nil, err
@@ -1025,7 +1029,7 @@ func (r *importRun) folder(ctx context.Context, c *imapclient.Client, bx *boxes,
 	}
 	boxID, err := bx.resolve(ctx, f)
 	if err != nil {
-		return permanentError{errf("%s: %w", f.target(), err)}
+		return errf("%s: %w", f.target(), err)
 	}
 	// What is already here is not imported again: in this folder, or with
 	// labels anywhere in the mailbox (a label's message already here is put
@@ -1309,7 +1313,14 @@ func (s *Server) finishImport(id string, err error, cause error) string {
 		s.w.Exec(`UPDATE mail_imports SET status = CASE WHEN secret IS NULL THEN 'interrupted' ELSE 'queued' END, heartbeat = 0 WHERE id = ?`, id)
 		return status
 	}
-	s.w.Exec(`UPDATE mail_imports SET status = ?, error = ?, secret = NULL, folder = '', finished = ?, heartbeat = 0 WHERE id = ?`, status, msg, now(), id)
+	if status == "stopped" {
+		s.w.Exec(`UPDATE mail_imports SET status = ?, error = ?, secret = NULL, folder = '', finished = ?, heartbeat = 0 WHERE id = ?`, status, msg, now(), id)
+		return status
+	}
+	// One-shot imports erase their sealed password once finished or failed;
+	// following syncs keep it sealed until explicitly stopped so a provider
+	// hiccup never permanently destroys the stored credential.
+	s.w.Exec(`UPDATE mail_imports SET status = ?, error = ?, secret = CASE WHEN follow = 1 THEN secret ELSE NULL END, folder = '', finished = ?, heartbeat = 0 WHERE id = ?`, status, msg, now(), id)
 	return status
 }
 
