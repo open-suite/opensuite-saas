@@ -194,6 +194,14 @@ func validLocalPart(name string, sharedDomain bool) string {
 // organisation can have that domain, with ?username= whether the address on
 // the shared domain is free (when organisations do not get their own).
 func (s *Server) handleSignupCheck(w http.ResponseWriter, r *http.Request) {
+	if !s.lim.allow("signup-check:"+clientIP(r), 60, time.Minute) {
+		fail(w, 429, "Too many requests. Try again shortly.")
+		return
+	}
+	if mode, _ := s.signupRule(); mode == "closed" {
+		fail(w, 403, "Sign-up is closed on this server.")
+		return
+	}
 	answer := func(reason string) {
 		ok(w, map[string]any{"available": reason == "", "reason": reason})
 	}

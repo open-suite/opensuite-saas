@@ -650,10 +650,9 @@ type permanentError struct{ error }
 func isLoopback(ip net.IP) bool { return ip.IsLoopback() }
 
 // publicAddress reports whether an address may be connected to on a
-// person's behalf: not this machine, not a private network.
+// person's behalf: not this machine, not a private or reserved network.
 func publicAddress(ip net.IP) bool {
-	return !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() || ip.IsUnspecified() || ip.IsInterfaceLocalMulticast())
+	return isPublicIP(ip)
 }
 
 // dialSource connects and signs in. With anyHost false (a person's import)

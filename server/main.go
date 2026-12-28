@@ -420,6 +420,7 @@ func (s *Server) janitor(ctx context.Context) {
 			return
 		case <-t.C:
 			s.sessionsExpire()
+			s.tokensJanitor()
 			s.purgeTrashedDocs()
 			s.w.Exec(`DELETE FROM doc_updates WHERE doc_id NOT IN (SELECT id FROM docs)`)
 			s.filesJanitor()

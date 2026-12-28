@@ -145,7 +145,7 @@ func (e *jmapEmail) bodyOf(parts []jmapPart) string {
 }
 
 var (
-	tagRe   = regexp.MustCompile(`(?s)<(script|style|head)\b.*?</(script|style|head)>|<[^>]*>`)
+	tagRe   = regexp.MustCompile(`(?is)<(script|style|head)\b.*?</(script|style|head)>|<[^>]*>`)
 	blockRe = regexp.MustCompile(`(?i)<(br|/p|/div|/li|/tr|/h[1-6]|/blockquote)\b[^>]*>`)
 	blankRe = regexp.MustCompile(`\n{3,}`)
 )

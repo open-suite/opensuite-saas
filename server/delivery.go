@@ -594,6 +594,11 @@ func (s *Server) deliveryStep(ctx context.Context, t int64, u *User, d *delivery
 		}
 		if err := s.noticeNonDelivery(ctx, u, d.account, sub, fresh); err != nil {
 			log.Printf("mail: non-delivery notice for %s: %v", u.Email, err)
+			if t-d.created <= deliveryGiveUp {
+				s.w.Exec(`UPDATE mail_deliveries SET checks = checks + 1, next_check = ? WHERE account = ? AND submission = ?`,
+					t+60, d.account, d.submission)
+				return
+			}
 		}
 		for _, r := range fresh {
 			d.handled = append(d.handled, strings.ToLower(r.Email))

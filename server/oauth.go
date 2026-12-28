@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -276,7 +277,7 @@ var publicDialer = &net.Dialer{Timeout: 5 * time.Second, Control: func(network, 
 		return err
 	}
 	ip := net.ParseIP(host)
-	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast() {
+	if !isPublicIP(ip) {
 		return errors.New("not a public address")
 	}
 	return nil
@@ -591,20 +592,25 @@ func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request, clientID s
 	err := s.r.QueryRow(`SELECT client_id, client_name, user_id, redirect_uri, challenge, read_only, resource, expires FROM oauth_codes WHERE hash = ?`, hash).
 		Scan(&c.client, &c.name, &c.user, &c.redirect, &c.challenge, &c.readOnly, &c.resource, &c.expires)
 	// A code works once.
-	res, _ := s.w.Exec(`DELETE FROM oauth_codes WHERE hash = ?`, hash)
-	if n, _ := res.RowsAffected(); err != nil || n == 0 || c.expires < now() {
+	res, delErr := s.w.Exec(`DELETE FROM oauth_codes WHERE hash = ?`, hash)
+	var n int64
+	if delErr == nil && res != nil {
+		n, _ = res.RowsAffected()
+	}
+	if err != nil || delErr != nil || n == 0 || c.expires < now() {
 		oauthError(w, 400, "invalid_grant", "That authorization code is not valid. Start the connection again.")
 		return
 	}
 	sum := sha256.Sum256([]byte(f.Get("code_verifier")))
+	gotChallenge := base64.RawURLEncoding.EncodeToString(sum[:])
 	switch {
 	case c.client != clientID:
 		oauthError(w, 400, "invalid_grant", "That code was issued to another app.")
 		return
-	case f.Get("redirect_uri") != "" && f.Get("redirect_uri") != c.redirect:
+	case c.redirect != "" && f.Get("redirect_uri") != c.redirect:
 		oauthError(w, 400, "invalid_grant", "The redirect address does not match the authorization request.")
 		return
-	case base64.RawURLEncoding.EncodeToString(sum[:]) != c.challenge:
+	case subtle.ConstantTimeCompare([]byte(gotChallenge), []byte(c.challenge)) != 1:
 		oauthError(w, 400, "invalid_grant", "The code verifier does not match (PKCE).")
 		return
 	case f.Get("resource") != "" && !s.ownResource(r, f.Get("resource")):
