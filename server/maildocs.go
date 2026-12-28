@@ -128,6 +128,10 @@ func (s *Server) handleMailDocCreate(w http.ResponseWriter, r *http.Request, u *
 		fail(w, code, msg)
 		return
 	}
+	if acct.shared() && !acct.maySend() {
+		fail(w, 403, acct.viewerRefused())
+		return
+	}
 	var in struct{ Email, Blob, ID, Kind, Title, Snapshot string }
 	if readJSON(r, &in) != nil || in.Email == "" || in.Blob == "" || len(in.Email) > 200 || len(in.Blob) > 200 || !docKinds[in.Kind] {
 		fail(w, 400, "bad request")

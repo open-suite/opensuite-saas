@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -136,7 +137,11 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		noCookie := (r.Header.Get("Authorization") != "" && strings.HasPrefix(p, "/api/v1/")) ||
 			p == "/mcp" || p == "/oauth/token" || p == "/oauth/register" || p == "/oauth/revoke"
 		if r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS" && !noCookie {
-			if o := r.Header.Get("Origin"); o != "" && !sameHost(o, r.Host) {
+			if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+				fail(w, 403, "cross-site request refused")
+				return
+			}
+			if o := r.Header.Get("Origin"); o != "" && !sameOrigin(o, r) {
 				fail(w, 403, "cross-site request refused")
 				return
 			}
@@ -145,9 +150,45 @@ func (s *Server) guard(next http.Handler) http.Handler {
 	})
 }
 
+func sameOrigin(origin string, r *http.Request) bool {
+	isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	if isHTTPS {
+		o, ok := strings.CutPrefix(origin, "https://")
+		return ok && strings.EqualFold(o, r.Host)
+	}
+	return sameHost(origin, r.Host)
+}
+
 func sameHost(origin, host string) bool {
 	o := strings.TrimPrefix(strings.TrimPrefix(origin, "https://"), "http://")
 	return strings.EqualFold(o, host)
+}
+
+var blockedIPRanges = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),   // CGNAT / Tailscale
+	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved
+	netip.MustParsePrefix("64:ff9b::/96"),    // NAT64
+}
+
+// isPublicIP returns true only for globally routable unicast addresses.
+func isPublicIP(ip net.IP) bool {
+	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast() {
+		return false
+	}
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, p := range blockedIPRanges {
+		if p.Contains(addr) {
+			return false
+		}
+	}
+	return true
 }
 
 func varint(b []byte, v uint64) []byte {

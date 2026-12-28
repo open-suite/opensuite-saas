@@ -954,7 +954,9 @@ func contactOut(card map[string]any) map[string]any {
 		comps, _ := name["components"].([]any)
 		for _, c := range comps {
 			if m, _ := c.(map[string]any); m != nil && (m["kind"] == "given" || m["kind"] == "surname") {
-				parts = append(parts, m["value"].(string))
+				if v, ok := m["value"].(string); ok && v != "" {
+					parts = append(parts, v)
+				}
 			}
 		}
 		full = strings.Join(parts, " ")

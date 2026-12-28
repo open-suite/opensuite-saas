@@ -769,42 +769,44 @@ export function Mail() {
     startCompose(draftFor(mode, end, box, mode === 'forward' ? (now.length ? now : said) : [end]))
   }
 
-  useEffect(() => {
-    const onKey = (e) => {
-      // defaultPrevented: the key was another's, as the viewer's Escape that
-      // closed it a moment ago (and left pdfOpen empty). Escape itself is
-      // lib/router.js's: it closes the conversation like Back.
-      if (e.defaultPrevented || pdfOpen.value || help || forever || e.target.closest('input,textarea,select,[contenteditable],.modal') || e.metaKey || e.ctrlKey || e.altKey) return
-      // g, then a letter: go to a folder (as in Gmail).
-      if (Date.now() - goAt < 1500) {
-        goAt = 0
-        const to = { i: 'inbox', t: 'sent', d: 'drafts', a: 'archive' }[e.key]
-        if (e.key === 's') return choose(null, STARRED)
-        if (to && home.byRole(to)) return choose(home.group, home.byRole(to).id)
-      }
-      const reply = (mode) => { e.preventDefault(); answer(mode) }
-      if (e.key === 'g') goAt = Date.now()
-      else if (e.key === 'c') { e.preventDefault(); startCompose() }
-      else if (e.key === '?') setHelp(true)
-      else if (e.key === 'j') openId ? step(1) : rows[0] && open(rows[0])
-      else if (e.key === 'k') openId && step(-1)
-      else if (e.key === 'o') !openId && rows[0] && open(rows[0])
-      else if (e.key === 'u') openId && read(null)
-      else if (!last) return
-      else if (e.key === 'f') reply('forward')
-      else if (!writer) return
-      else if (e.key === 'r') reply('reply')
-      else if (e.key === 'a') reply('all')
-      else if (e.key === 'e') fileAway('archive', 'Archive')
-      else if (e.key === '#') remove()
-      else if (e.key === '!') fileAway('junk', 'Spam')
-      else if (e.key === 's') box.setKeyword(said.map((x) => x.id), '$flagged', !starred)
-      else if (e.key === 'I') box.markRead(said.map((x) => x.id)).catch(() => {})
-      else if (e.key === 'U') { box.markUnread(said.map((x) => x.id)); read(null) }
+  const onKeyRef = useRef(null)
+  onKeyRef.current = (e) => {
+    // defaultPrevented: the key was another's, as the viewer's Escape that
+    // closed it a moment ago (and left pdfOpen empty). Escape itself is
+    // lib/router.js's: it closes the conversation like Back.
+    if (e.defaultPrevented || pdfOpen.value || help || forever || e.target.closest('input,textarea,select,[contenteditable],.modal') || e.metaKey || e.ctrlKey || e.altKey) return
+    // g, then a letter: go to a folder (as in Gmail).
+    if (Date.now() - goAt < 1500) {
+      goAt = 0
+      const to = { i: 'inbox', t: 'sent', d: 'drafts', a: 'archive' }[e.key]
+      if (e.key === 's') return choose(null, STARRED)
+      if (to && home.byRole(to)) return choose(home.group, home.byRole(to).id)
     }
+    const reply = (mode) => { e.preventDefault(); answer(mode) }
+    if (e.key === 'g') goAt = Date.now()
+    else if (e.key === 'c') { e.preventDefault(); startCompose() }
+    else if (e.key === '?') setHelp(true)
+    else if (e.key === 'j') openId ? step(1) : rows[0] && open(rows[0])
+    else if (e.key === 'k') openId && step(-1)
+    else if (e.key === 'o') !openId && rows[0] && open(rows[0])
+    else if (e.key === 'u') openId && read(null)
+    else if (!last) return
+    else if (e.key === 'f') reply('forward')
+    else if (!writer) return
+    else if (e.key === 'r') reply('reply')
+    else if (e.key === 'a') reply('all')
+    else if (e.key === 'e') fileAway('archive', 'Archive')
+    else if (e.key === '#') remove()
+    else if (e.key === '!') fileAway('junk', 'Spam')
+    else if (e.key === 's') box.setKeyword(said.map((x) => x.id), '$flagged', !starred)
+    else if (e.key === 'I') box.markRead(said.map((x) => x.id)).catch(() => {})
+    else if (e.key === 'U') { box.markUnread(said.map((x) => x.id)); read(null) }
+  }
+  useEffect(() => {
+    const onKey = (e) => onKeyRef.current?.(e)
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
-  })
+  }, [])
 
   if (!boot.value?.mail?.ready && !mailReady.value) {
     return <div class="page"><Empty icon={MailIcon} title="Your mailbox is being prepared" text="This takes a few seconds the first time. It will appear here on its own." /></div>
