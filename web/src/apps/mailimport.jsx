@@ -3,7 +3,7 @@
 // or group's (Admin → Import mail). The server does the work in the
 // background, so this screen only starts, follows and stops imports.
 import { useEffect, useState } from 'preact/hooks'
-import { Download, RotateCcw, Square, Trash2, ChevronDown, ChevronRight } from 'lucide-preact'
+import { Download, RotateCcw, RefreshCw, KeyRound, Square, Trash2, ChevronDown, ChevronRight } from 'lucide-preact'
 import { user, people, toast, stored } from '../lib/store.js'
 import { groups } from '../lib/groups.js'
 import { get, post, del } from '../lib/api.js'
@@ -117,9 +117,53 @@ function Problems({ id }) {
   )
 }
 
-function ImportRow({ i, admin, onAgain, reload }) {
+function UpdatePasswordModal({ item, onClose, onSaved }) {
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async (e) => {
+    e?.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await post(`/api/v1/mail/imports/${item.id}/sync`, { password })
+      onSaved()
+    } catch (err) {
+      setError(err.message)
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal title="Update sync password" onClose={onClose} width={440}
+      footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" busy={busy} onClick={submit}>{busy ? 'Connecting…' : 'Save & resume'}</Button></>}>
+      <form class="mi-form" onSubmit={submit}>
+        <p class="muted">Enter a new password for <b>{item.username}</b> at {item.host}. Existing folder progress is kept.</p>
+        {error && <div class="form-error">{error}</div>}
+        <Field label="Password" hint={isGmail(item.host) ? 'Gmail needs an app password (Google Account → Security → 2-Step Verification → App passwords).' : ''}>
+          <input class="input" type="password" autocomplete="new-password" value={password} onInput={(e) => setPassword(e.target.value)} required />
+        </Field>
+      </form>
+    </Modal>
+  )
+}
+
+function ImportRow({ i, admin, onAgain, onPassword, reload }) {
   const [open, setOpen] = useState(false)
+  const [syncing, setSyncing] = useState(false)
   const pct = i.total ? Math.min(100, Math.round((i.done / i.total) * 100)) : moving(i) ? 0 : 100
+  const stale = i.follow && i.status === 'following' && i.finished > 0 && (Date.now() / 1000 - i.finished > 1800)
+  const syncNow = async () => {
+    setSyncing(true)
+    try {
+      await post(`/api/v1/mail/imports/${i.id}/sync`, {})
+      toast(i.status === 'following' ? 'Checking for new mail…' : 'Sync resumed')
+      reload()
+    } catch (e) {
+      toast(e.message, 'error')
+    } finally {
+      setSyncing(false)
+    }
+  }
   const stop = async () => {
     try {
       await post(`/api/v1/mail/imports/${i.id}/stop`)
@@ -136,6 +180,10 @@ function ImportRow({ i, admin, onAgain, reload }) {
       toast(e.message, 'error')
     }
   }
+  const label = i.follow
+    ? (i.status === 'following' ? (i.error ? 'Retrying' : stale ? 'Stale' : 'Connected') : i.status === 'failed' ? 'Paused' : (statusName[i.status] || i.status))
+    : (statusName[i.status] || i.status)
+  const badge = i.follow && i.status === 'following' && (i.error || stale) ? 'badge-warn' : statusBadge[i.status]
   return (
     <div class="mi-row">
       <div class="row">
@@ -152,8 +200,22 @@ function ImportRow({ i, admin, onAgain, reload }) {
             {!moving(i) && i.finished > 0 && <span>{i.status === 'following' ? 'checked ' : ''}{when(i.finished * 1000)}</span>}
           </div>
         </div>
-        <span class={cx('badge', statusBadge[i.status])}>{statusName[i.status] || i.status}</span>
-        {active(i)
+        <span class={cx('badge', badge)}>{label}</span>
+        {i.follow ? (
+          active(i) ? (
+            <>
+              {i.status === 'following' && <Button icon={RefreshCw} busy={syncing} onClick={syncNow}>Sync now</Button>}
+              <IconButton icon={KeyRound} label="Update password" onClick={() => onPassword(i)} />
+              <Button icon={Square} onClick={stop}>Disconnect</Button>
+            </>
+          ) : (
+            <>
+              {i.hasSecret && <Button icon={RefreshCw} busy={syncing} onClick={syncNow}>Retry</Button>}
+              <Button icon={KeyRound} onClick={() => onPassword(i)}>Update password</Button>
+              <IconButton icon={Trash2} label="Forget this sync" onClick={forget} />
+            </>
+          )
+        ) : active(i)
           ? <Button icon={Square} onClick={stop}>Stop</Button>
           : <>
               <Button icon={RotateCcw} onClick={() => onAgain(i)}>{i.status === 'done' ? 'Run again' : 'Continue'}</Button>
@@ -175,6 +237,7 @@ export const loadImports = () => get('/api/v1/mail/imports').then((r) => (import
 export function MailImport({ admin = false }) {
   const list = imports.value
   const [dialog, setDialog] = useState(null) // { from } while the form is open
+  const [pwItem, setPwItem] = useState(null)
   const reload = loadImports
   useEffect(() => { reload() }, [])
   const running = (list || []).some(moving)
@@ -184,6 +247,8 @@ export function MailImport({ admin = false }) {
     return () => clearInterval(t)
   }, [running])
   const mine = admin ? list : list?.filter((i) => i.mailbox.toLowerCase() === user.value.email.toLowerCase())
+  const synced = mine?.filter((i) => i.follow) || []
+  const oneShot = mine?.filter((i) => !i.follow) || []
   return (
     <div class="card mi-card">
       <div class="card-head">
@@ -191,8 +256,20 @@ export function MailImport({ admin = false }) {
         <Button icon={Download} onClick={() => setDialog({})}>Import from another provider</Button>
       </div>
       {mine && mine.length === 0 && <p class="muted mi-empty">Bring your mail over from your current provider: every folder, with read marks, stars and dates.</p>}
-      {mine?.map((i) => <ImportRow key={i.id} i={i} admin={admin} onAgain={(from) => setDialog({ from })} reload={reload} />)}
+      {synced.length > 0 && (
+        <>
+          <div class="mi-section muted">Connected mailboxes (continuous sync)</div>
+          {synced.map((i) => <ImportRow key={i.id} i={i} admin={admin} onAgain={(from) => setDialog({ from })} onPassword={setPwItem} reload={reload} />)}
+        </>
+      )}
+      {oneShot.length > 0 && (
+        <>
+          {synced.length > 0 && <div class="mi-section muted">One-shot imports</div>}
+          {oneShot.map((i) => <ImportRow key={i.id} i={i} admin={admin} onAgain={(from) => setDialog({ from })} onPassword={setPwItem} reload={reload} />)}
+        </>
+      )}
       {dialog && <StartImport admin={admin} from={dialog.from} onClose={() => setDialog(null)} onStarted={() => { setDialog(null); toast('Import started'); reload() }} />}
+      {pwItem && <UpdatePasswordModal item={pwItem} onClose={() => setPwItem(null)} onSaved={() => { setPwItem(null); toast('Sync password updated'); reload() }} />}
     </div>
   )
 }
