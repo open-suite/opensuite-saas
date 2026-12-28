@@ -34,6 +34,7 @@ import { pictureTray } from '../lib/pictures.js'
 import { blank, applyDiff, replay, loadModel, colName, sheetText, timezone } from './sheet-data.js'
 import { typedCurrency } from './sheet-format.js'
 import { readMeta, refreshPivots, hiddenRows, filterOf, ruleAt, setNote, listItems, valid, describeRule, clipped, setWrapping as wrapMode, cfFor, cfLook, cellValue } from './sheet-meta.js'
+import { copySheet } from './sheet-copy.js'
 
 export { colName }
 
@@ -141,6 +142,7 @@ async function rehearse() {
     () => { m.setSelectedCell(1, 1); m.setSelectedRange(1, 1, 2, 2); const c = m.copyToClipboard(); m.setSelectedCell(6, 1); m.pasteFromClipboard(0, c.range, c.data, false) },
     () => { m.setSelectedCell(9, 1); m.pasteCsvText({ ...a, row: 9 }, 'x,2\ny,3'); m.rangeClearContents(0, 9, 1, 9, 2) },
     () => { m.undo(); m.redo() },
+    () => { copySheet(m, 0, m) },
     () => { const other = blank(); applyDiff(other, m.flushSendQueue()); other.toBytes(); other.free() },
   ]
   try {

@@ -27,7 +27,7 @@ import { findDoc, renameDoc, trashDoc, convert, whenCreated, isFresh } from '../
 import { colorFor, cx, debounce, download as saveFile, pickFile, newId, idle } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu, Modal, Popover, Swatches, inkColors, markColors, keepFocus } from '../ui.jsx'
 import { MenuBar } from '../menubar.jsx'
-import { ShareDialog } from './docs.jsx'
+import { ShareDialog, copyDoc } from './docs.jsx'
 import { suggestKey, isSuggesting, setSuggesting } from './doc-marks.js'
 import { formatExtensions, docText, exportCopy, importCopy, fonts, fontSizes } from './doc-format.js'
 import { setImageLayout, lineHeights } from './doc-layout.js'
@@ -862,6 +862,10 @@ export default function EditorView({ id }) {
     doc, editor, canEdit, canWrite, role, mode, railOpen, showCount, picture,
     share: () => setShare(true),
     history: openHistory,
+    makeCopy: () => {
+      const state = Y.encodeStateAsUpdate(s.ydoc)
+      copyDoc(doc, state, (copy) => keepWarm(copy, state))
+    },
     download,
     print: () => window.print(),
     pageSetup: () => setDialog('page'),

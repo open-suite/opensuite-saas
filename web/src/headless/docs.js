@@ -2,6 +2,7 @@
 // (apps/doc-format.js), the same review marks and comment threads, and every
 // write an edit to the shared document that merges with whoever is typing in
 // it at the same moment.
+import * as Y from 'yjs'
 import { getSchema, createDocument, getHTMLFromFragment } from '@tiptap/core'
 import { Fragment } from '@tiptap/pm/model'
 import { Transform } from '@tiptap/pm/transform'
@@ -12,7 +13,7 @@ import { readThreads, addThread, addReply, setResolved, adoptThreads } from '../
 import { readPage, setPage, adoptPage, pageFromHTML } from '../apps/doc-page.js'
 import { findMatches, replaceMatches, counts } from '../apps/doc-find.js'
 import { newId } from '../lib/util.js'
-import { arg, oneOf, person, frames, openY, change } from './wire.js'
+import { arg, oneOf, person, frames, openY, change, toB64 } from './wire.js'
 import { reuse } from './reuse.js'
 
 const schema = getSchema(formatExtensions(null))
@@ -129,6 +130,17 @@ function threadOf(ydoc, args) {
 }
 
 export const docOps = {
+  // The whole state as one snapshot, for a copy of the document or
+  // presentation (both are kept the same way).
+  'doc.fold': (args) => {
+    const ydoc = openY(frames(args))
+    try {
+      return { snapshot: toB64(Y.encodeStateAsUpdate(ydoc)) }
+    } finally {
+      ydoc.destroy()
+    }
+  },
+
   // With export, the HTML a file is made from (doc-format.js exportCopy).
   'doc.read': (args) => {
     const ex = arg(args, 'export', 'object', true)

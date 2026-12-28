@@ -7,6 +7,7 @@
 import { Model } from '@ironcalc/wasm-xlsx'
 import { loadModel, addSheet, sheetTextNow, colName, extent, timezone } from '../apps/sheet-data.js'
 import { exportXlsx, importXlsx } from '../apps/sheet-xlsx.js'
+import { copySheet } from '../apps/sheet-copy.js'
 import { refreshPivots, readMeta } from '../apps/sheet-meta.js'
 import { applyOp, setupOf, visible, pick, area } from './sheet-ops.js'
 import { parseCsv, toCsv, csvSnapshot } from '../lib/csv.js'
@@ -114,6 +115,21 @@ export const sheetOps = {
     addSheet(m, name)
     return written(m)
   }),
+
+  // Copies a sheet of the workbook in `from` into this one, or (`from` absent)
+  // a sheet of this one beside itself.
+  'sheet.copySheet': (args) => open(args, (m) => {
+    const from = args.from ? loadModel(frames(args, 'from')) : m
+    try {
+      const { name, skipped } = copySheet(from, pick(from, args.sheet).at, m, arg(args, 'name', 'string', true)?.trim())
+      return { ...written(m), name, skipped }
+    } finally {
+      if (from !== m) from.free()
+    }
+  }),
+
+  // The whole workbook as one snapshot, for a copy of the spreadsheet.
+  'sheet.fold': (args) => open(args, (m) => ({ snapshot: toB64(m.toBytes()) })),
 
   // Everything about the sheets beyond their cells: frozen panes, filters,
   // filter views, conditional formatting, data validation, pivot tables.

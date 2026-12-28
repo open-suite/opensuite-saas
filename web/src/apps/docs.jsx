@@ -6,6 +6,7 @@ import { FileText, Table2, Presentation, Lock, Building2, Globe, Copy, Users } f
 import { org, people, peopleById, groups, groupsById, toast } from '../lib/store.js'
 import { navigate } from '../lib/router.js'
 import { createDoc, docPath, shareDoc, convert } from '../lib/docs.js'
+import { post } from '../lib/api.js'
 import { viaFolders } from '../lib/files.js'
 import { fold } from '../lib/search.js'
 import { cx, pickFile, copyText } from '../lib/util.js'
@@ -93,6 +94,15 @@ export function openImport(made, folder = '', create = createDoc) {
   navigate(docPath(out.doc))
   if (made.skipped?.length) toast(`This file has parts that can't be shown here and were left out: ${made.skipped.slice(0, 6).join(', ')}${made.skipped.length > 6 ? ` and ${made.skipped.length - 6} more` : ''}.`)
   return out
+}
+
+// copyDoc opens a copy of a document, made from its state on this device
+// and kept by its app's keep(id).
+export function copyDoc(doc, state, keep) {
+  const title = `Copy of ${doc.title || 'Untitled'}`.slice(0, 200)
+  // Encoding a large one takes longer than opening it, so that comes after.
+  const send = async (body) => post('/api/docs', { ...body, snapshot: await toBase64(new Blob([state])) })
+  openImport({ kind: doc.kind, title, keep }, doc.role === 'owner' ? doc.folder : '', (kind, o) => createDoc(kind, { ...o, send }))
 }
 
 export function toBase64(file) {

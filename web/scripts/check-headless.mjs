@@ -242,6 +242,21 @@ assert.equal((await ok('sheet.write', { state: sheet, start: 'A1', values: [[nul
   await fails('sheet.ops', { state: sheet, ops: [{ ...pic, url: 'https://example.com/a.png' }] }, /uploaded picture/)
 }
 
+// A sheet copied into another workbook and within its own, and the whole
+// workbook folded into one snapshot for a copy of it.
+{
+  const other = plus({ base: (await ok('sheet.fromCsv', { csv: 'mine', name: 'Other' })).snapshot, updates: [] })
+  const c1 = await ok('sheet.copySheet', { state: other, from: sheet, sheet: 'Budget' })
+  assert.deepEqual([c1.name, c1.skipped], ['Budget', []])
+  assert.deepEqual((await ok('sheet.read', { state: plus(other, c1.update), sheet: 'Budget', range: 'B3:C3' })).values, [['Food, drink', '300']])
+  const c2 = await ok('sheet.copySheet', { state: sheet, sheet: 'Sheet1', name: 'Next year' })
+  const two = plus(sheet, c2.update)
+  assert.deepEqual((await ok('sheet.read', { state: two })).sheets.map((x) => x.name), ['Sheet1', 'Next year', 'Budget'])
+  await fails('sheet.copySheet', { state: other, from: sheet, sheet: 'Nope' }, /No sheet "Nope"/)
+  const folded = { base: (await ok('sheet.fold', { state: two })).snapshot, updates: [] }
+  assert.deepEqual(await ok('sheet.read', { state: folded }), await ok('sheet.read', { state: two }))
+}
+
 const xlsx = (await ok('sheet.xlsx', { state: sheet })).xlsx
 assert.equal(Buffer.from(xlsx, 'base64').subarray(0, 2).toString(), 'PK')
 const fromX = await ok('sheet.fromXlsx', { xlsx, name: 'Copy' })

@@ -252,7 +252,10 @@ async function selectRange(page, a, b) {
       await A.keyboard.type(text)
       await A.keyboard.press(key)
     }
-    if ((await A.textContent('.formula-bar .ref')) !== 'A5') throw new Error('Enter after Tab did not go back to column A: ' + (await A.textContent('.formula-bar .ref')))
+    // The box is redrawn on the next frame, which a background tab does late.
+    await until(A, () => document.querySelector('.formula-bar .ref').textContent === 'A5').catch(async () => {
+      throw new Error('Enter after Tab did not go back to column A: ' + (await A.textContent('.formula-bar .ref')))
+    })
     await A.click('.grid-scroll', { position: cell(3, 2) })
     await A.keyboard.type('=B2*2')
     await A.keyboard.press('Enter')
@@ -348,6 +351,33 @@ async function selectRange(page, a, b) {
     await A.keyboard.press('Delete')
     await until(B, () => !document.querySelector('.picture'))
     ok('a note shows beside its cell for both people, help shows without a rule, a picture is added, moved and deleted')
+
+    // A sheet duplicated from its tab, and a copy of the whole spreadsheet,
+    // which opens at once and is the server's too.
+    const tabs = await A.locator('.sheet-tabs .sheet-tab').count()
+    await A.click('.sheet-tab:text-is("' + plain + '")')
+    if (!(await A.$('.menu-item:has-text("Duplicate")'))) await A.click('.sheet-tab.on')
+    await A.click('.menu-item:has-text("Duplicate")')
+    await A.waitForSelector('.sheet-tab.on:text-is("' + plain + ' (2)")')
+    await until(B, (n) => document.querySelectorAll('.sheet-tabs .sheet-tab').length === n, tabs + 1)
+    await until(A, () => window.__sheet.notes.size === 1)
+    await menu(A, 'File', 'Make a copy')
+    await A.waitForURL((u) => u.pathname.startsWith('/s/') && !u.pathname.includes(doc.id))
+    const copied = new URL(A.url()).pathname.split('/').pop()
+    try {
+      await until(A, (n) => document.querySelectorAll('.sheet-tabs .sheet-tab').length === n, tabs + 1)
+      let twin
+      for (let i = 0; i < 40 && !twin; i++) {
+        twin = await A.evaluate(async (id) => { const r = await fetch('/api/v1/documents/' + id); return r.ok ? r.json() : null }, copied)
+        if (!twin) await A.waitForTimeout(100)
+      }
+      if (twin?.title !== 'Copy of E2E sheet tools') throw new Error('the copy on the server: ' + JSON.stringify(twin))
+    } finally {
+      await A.goto(BASE + '/s/' + doc.id)
+      await A.evaluate(async (id) => fetch('/api/docs/' + id, { method: 'DELETE' }), copied)
+    }
+    await until(A, () => window.__sheet?.model && window.__sheet.sock?.online, null, 20000)
+    ok('copies: a sheet from its tab, notes included, and the whole spreadsheet from the File menu')
 
     // With one menu open, clicking another opens it.
     await A.click('.mb-btn:text-is("File")')
