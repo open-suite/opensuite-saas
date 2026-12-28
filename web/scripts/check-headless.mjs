@@ -227,6 +227,21 @@ sheet = plus(sheet, (await ok('sheet.write', { state: sheet, sheet: 'Budget', cl
 assert.deepEqual((await ok('sheet.read', { state: sheet, sheet: 'Budget', range: 'B2:C3' })).values, [['', ''], ['Food, drink', '300']])
 assert.equal((await ok('sheet.write', { state: sheet, start: 'A1', values: [[null]] })).update, '')
 
+// Notes, pictures and page settings, each made and taken away.
+{
+  const pic = { op: 'addPicture', range: 'B2', url: '/api/blobs/' + 'a'.repeat(20), alt: 'Plan' }
+  const e1 = await ok('sheet.ops', { state: sheet, ops: [{ op: 'note', range: 'A1', text: 'Check', author: 'Ada' }, pic, { op: 'pageSetup', orientation: 'landscape', fitToWidth: 1, fitToHeight: 0 }] })
+  const with3 = plus(sheet, e1.update)
+  const [one] = (await ok('sheet.setup', { state: with3 })).sheets
+  assert.deepEqual(one.notes, [{ cell: 'A1', text: 'Check', author: 'Ada' }])
+  assert.equal(one.pictures[0].alt, 'Plan')
+  assert.equal(one.page.orientation, 'landscape')
+  const e2 = await ok('sheet.ops', { state: with3, ops: [{ op: 'note', range: 'A1', text: '' }, { op: 'removePicture', id: one.pictures[0].id }] })
+  const [none] = (await ok('sheet.setup', { state: plus(with3, e2.update) })).sheets
+  assert.ok(!none.notes?.length && !none.pictures?.length)
+  await fails('sheet.ops', { state: sheet, ops: [{ ...pic, url: 'https://example.com/a.png' }] }, /uploaded picture/)
+}
+
 const xlsx = (await ok('sheet.xlsx', { state: sheet })).xlsx
 assert.equal(Buffer.from(xlsx, 'base64').subarray(0, 2).toString(), 'PK')
 const fromX = await ok('sheet.fromXlsx', { xlsx, name: 'Copy' })

@@ -1,5 +1,6 @@
-// Charts on a spreadsheet: the layer that floats them over the grid, and the
-// panel that edits one. Definitions and data come from sheet-charts.js.
+// Charts and pictures on a spreadsheet: the layer that floats them over the
+// grid, and the panel that edits a chart. Charts' definitions and data come
+// from sheet-charts.js; pictures are items in sheet-meta.js.
 import { Component } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { X, Trash2, Crosshair, ChartColumn, ChartBar, ChartLine, ChartArea, ChartPie, ChartScatter } from 'lucide-preact'
@@ -10,6 +11,8 @@ import { Button, IconButton, Field } from '../ui.jsx'
 import { useBack } from '../lib/router.js'
 import { HW, HH } from './sheet-core.js'
 import { Chart, chartTypes } from './chart-draw.jsx'
+import { addMeta, updateMeta, removeMeta, MIN_PICTURE } from './sheet-meta.js'
+import { pictureSrc, pictureTray, imageSize, asPlain } from '../lib/pictures.js'
 import { readCharts, addChart, updateChart, removeChart, chartData, guessChart, parseRange, rangeText } from './sheet-charts.js'
 
 const MIN_W = 220
@@ -38,6 +41,33 @@ export function insertChart(s) {
   return addChart(s, { type: 'column', sheet: s.sheetId, x, y, w: 480, h: 300, headers, labels, legend: 'bottom', title: '' }, ref)
 }
 
+// insertPicture puts a picture at the selected cell and returns its id. It is
+// on screen at once; its upload follows.
+export async function insertPicture(s, file) {
+  const tray = pictureTray()
+  const src = await tray.put(await asPlain(file))
+  tray.send()
+  const size = await imageSize(pictureSrc(src))
+  const k = Math.min(1, 640 / size.w, 480 / size.h)
+  const x = Math.round(s.colX[Math.min(s.sel.col, s.C) - 1])
+  const y = Math.round(s.rowY[Math.min(s.sel.row, s.R) - 1])
+  return s.act((m) => addMeta(m, { kind: 'picture', sheet: s.sheetId, x, y, w: Math.max(MIN_PICTURE, Math.round(size.w * k)), h: Math.max(MIN_PICTURE, Math.round(size.h * k)), src, alt: file.name.replace(/\.[^.]+$/, '') }))
+}
+
+export const readPictures = (s) => s.meta('picture').filter((p) => p.sheet === s.sheetId)
+
+export function removePicture(s, id) {
+  const p = s.meta('picture').find((x) => x.id === id)
+  if (p) s.act((m) => removeMeta(m, p))
+}
+
+// place moves or resizes a chart or picture.
+function place(s, id, box) {
+  const p = s.meta('picture').find((x) => x.id === id)
+  if (p) s.act((m) => updateMeta(m, p, box))
+  else updateChart(s, id, box)
+}
+
 // Redrawn only when the workbook or the chart's size changes, not on every
 // movement of the selection.
 class Drawn extends Component {
@@ -57,21 +87,23 @@ export function ChartLayer({ s, selected, onSelect, onEdit }) {
   const [drag, setDrag] = useState(null) // { id, x, y, w, h } while moving or resizing
   // The layer follows the grid's scrolling directly, without a re-render.
   useLayoutEffect(() => {
-    const place = () => {
+    const follow = () => {
       if (!layer.current) return
       layer.current.style.width = Math.max(0, s.scroll.clientWidth - HW) + 'px'
       layer.current.style.height = Math.max(0, s.scroll.clientHeight - HH) + 'px'
       pan.current.style.transform = `translate(${-s.scroll.scrollLeft}px, ${-s.scroll.scrollTop}px)`
     }
-    s.onView = place
-    place()
+    s.onView = follow
+    follow()
     return () => {
-      if (s.onView === place) s.onView = null
+      if (s.onView === follow) s.onView = null
     }
   })
 
-  const charts = readCharts(s).filter((c) => c.sheet === s.sheetId)
+  const items = [...readPictures(s), ...readCharts(s).filter((c) => c.sheet === s.sheetId)]
   const grab = (e, c, mode) => {
+    const minW = c.src ? MIN_PICTURE : MIN_W
+    const minH = c.src ? MIN_PICTURE : MIN_H
     if (e.button !== 0) return
     e.preventDefault()
     e.stopPropagation()
@@ -89,10 +121,18 @@ export function ChartLayer({ s, selected, onSelect, onEdit }) {
         to.x = Math.max(0, from.x + dx)
         to.y = Math.max(0, from.y + dy)
       } else {
-        if (mode.includes('e')) to.w = Math.max(MIN_W, from.w + dx)
-        if (mode.includes('s')) to.h = Math.max(MIN_H, from.h + dy)
-        if (mode.includes('w')) { to.w = Math.max(MIN_W, from.w - dx); to.x = Math.max(0, from.x + from.w - to.w) }
-        if (mode.includes('n')) { to.h = Math.max(MIN_H, from.h - dy); to.y = Math.max(0, from.y + from.h - to.h) }
+        if (mode.includes('e')) to.w = Math.max(minW, from.w + dx)
+        if (mode.includes('s')) to.h = Math.max(minH, from.h + dy)
+        if (mode.includes('w')) to.w = Math.max(minW, from.w - dx)
+        if (mode.includes('n')) to.h = Math.max(minH, from.h - dy)
+        // A picture keeps its shape when a corner is dragged.
+        if (c.src && mode.length === 2) {
+          const k = Math.max(to.w / from.w, to.h / from.h)
+          to.w = from.w * k
+          to.h = from.h * k
+        }
+        if (mode.includes('w')) to.x = Math.max(0, from.x + from.w - to.w)
+        if (mode.includes('n')) to.y = Math.max(0, from.y + from.h - to.h)
       }
       for (const k in to) to[k] = Math.round(to[k])
       setDrag({ id: c.id, ...to })
@@ -100,7 +140,7 @@ export function ChartLayer({ s, selected, onSelect, onEdit }) {
     const up = () => {
       removeEventListener('pointermove', move)
       removeEventListener('pointerup', up)
-      if (to) updateChart(s, c.id, to)
+      if (to) place(s, c.id, to)
       setDrag(null)
     }
     addEventListener('pointermove', move)
@@ -110,13 +150,13 @@ export function ChartLayer({ s, selected, onSelect, onEdit }) {
   return (
     <div class="chart-layer" ref={layer} style={{ left: HW, top: HH }} onWheel={(e) => { s.scroll.scrollLeft += e.deltaX; s.scroll.scrollTop += e.deltaY }}>
       <div class="chart-pan" ref={pan}>
-        {charts.map((c) => {
+        {items.map((c) => {
           const box = drag?.id === c.id ? drag : c
           const on = selected === c.id
           return (
-            <div key={c.id} class={cx('chart', on && 'on', drag?.id === c.id && 'moving')} data-chart={c.id} style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
-              onPointerDown={(e) => grab(e, c, 'move')} onDblClick={() => s.canEdit && onEdit(c.id)}>
-              <Drawn s={s} chart={c} rev={s.rev} w={box.w - 2} h={box.h - 2} />
+            <div key={c.id} class={cx('chart', c.src && 'picture', on && 'on', drag?.id === c.id && 'moving')} data-chart={c.id} style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+              onPointerDown={(e) => grab(e, c, 'move')} onDblClick={() => s.canEdit && !c.src && onEdit(c.id)}>
+              {c.src ? <img src={pictureSrc(c.src)} alt={c.alt || ''} draggable={false} /> : <Drawn s={s} chart={c} rev={s.rev} w={box.w - 2} h={box.h - 2} />}
               {on && s.canEdit && ['nw', 'ne', 'sw', 'se', 'e', 's'].map((m) => <span key={m} class={'chart-grip grip-' + m} onPointerDown={(e) => grab(e, c, m)} />)}
             </div>
           )

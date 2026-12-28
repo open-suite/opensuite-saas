@@ -186,7 +186,7 @@ export const slideOps = {
     const ydoc = new Y.Doc()
     try {
       buildDeck(ydoc, data)
-      return { snapshot: toB64(Y.encodeStateAsUpdate(ydoc)), text: deckText(ydoc.getMap('slides')), skipped: data.skipped }
+      return { snapshot: toB64(Y.encodeStateAsUpdate(ydoc)), text: deckText(ydoc.getMap('slides')), skipped: data.skipped ? [data.skipped === 1 ? 'a drawing' : `${data.skipped} drawings`] : [] }
     } finally {
       ydoc.destroy()
     }

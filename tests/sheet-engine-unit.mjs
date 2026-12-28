@@ -11,7 +11,7 @@ import { importXlsx } from '../web/src/apps/sheet-xlsx.js'
 initSync({ module: wasm })
 
 const book = () => new Model('Workbook', 'en', 'UTC', 'en')
-const open = async (parts) => Model.fromBytes(await importXlsx(await xlsx(parts), 'Workbook', 'UTC'), 'en')
+const open = async (parts) => Model.fromBytes((await importXlsx(await xlsx(parts), 'Workbook', 'UTC')).bytes, 'en')
 const shown = (m, r, c) => m.getFormattedCellValue(0, r, c)
 const area = (row, column) => ({ sheet: 0, row, column, width: 1, height: 1 })
 

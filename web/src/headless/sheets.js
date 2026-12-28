@@ -47,10 +47,10 @@ function written(m) {
 }
 
 // snapshotted describes a workbook made from a file.
-function snapshotted(bytes) {
+function snapshotted(bytes, skipped = []) {
   const m = Model.fromBytes(bytes, 'en')
   try {
-    return { snapshot: toB64(bytes), text: sheetTextNow(m) }
+    return { snapshot: toB64(bytes), text: sheetTextNow(m), skipped }
   } finally {
     m.free()
   }
@@ -132,9 +132,20 @@ export const sheetOps = {
     return { ...written(m), results }
   }),
 
-  'sheet.xlsx': (args) => open(args, async (m) => ({ xlsx: toB64(await exportXlsx(m)) })),
+  // Pictures come from the server and go to it, which checks that each
+  // belongs to the caller's organisation (as in slides.js).
+  'sheet.xlsx': (args, call) => open(args, async (m) => ({
+    xlsx: toB64(await exportXlsx(m, async (src) => {
+      const got = await call('blob', { src })
+      return got?.data ? { bytes: fromB64(got.data), mime: got.mime } : null
+    })),
+  })),
 
-  'sheet.fromXlsx': async (args) => snapshotted(await importXlsx(fromB64(arg(args, 'xlsx', 'string')), arg(args, 'name', 'string', true) || 'Workbook', timezone)),
+  'sheet.fromXlsx': async (args, call) => {
+    const store = async (pic) => (await call('store', { name: pic.name, mime: pic.type, data: toB64(new Uint8Array(await pic.arrayBuffer())) }))?.url
+    const { bytes, skipped } = await importXlsx(fromB64(arg(args, 'xlsx', 'string')), arg(args, 'name', 'string', true) || 'Workbook', timezone, store)
+    return snapshotted(bytes, skipped)
+  },
 
   'sheet.fromCsv': (args) => snapshotted(csvSnapshot(arg(args, 'csv', 'string'), arg(args, 'name', 'string', true) || 'Workbook')),
 }

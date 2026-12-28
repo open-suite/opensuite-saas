@@ -11,7 +11,7 @@ import { colName } from './sheet-data.js'
 import { parseRange, rangeText } from './sheet-charts.js'
 import { TextField } from './charts.jsx'
 import {
-  readMeta, updateMeta, addMeta, removeMeta, setFilter, sortRange, columnValues, condOps, dataBlock, setValidation, clearValidation,
+  readMeta, updateMeta, addMeta, removeMeta, setFilter, sortRange, columnValues, condOps, dataBlock, setValidation, clearValidation, setNote,
   describeRule, findAll, replaceAll, visibleSheets, addPivot, updatePivot, pivotFns, sheetById, cfConds, cfRule, addCf, describeCf, MAXR, MAXC,
 } from './sheet-meta.js'
 import './sheet-panels.css'
@@ -114,6 +114,72 @@ export function FilterMenu({ s, col, rect, onClose }) {
   )
 }
 
+// --- notes ------------------------------------------------------------------------
+
+// SheetTip shows a note, or a rule's help, beside its cell.
+export function SheetTip({ s }) {
+  const el = useRef()
+  const tip = s.tip()
+  const rect = tip && s.rect(tip.row, tip.col)
+  useLayoutEffect(() => {
+    if (!el.current) return
+    const w = s.wrap.clientWidth
+    const h = s.wrap.clientHeight
+    const { offsetWidth: tw, offsetHeight: th } = el.current
+    const right = rect.x + rect.w + 6
+    const below = !!tip.help && !tip.note
+    el.current.style.left = Math.max(4, below ? Math.min(rect.x, w - tw - 8) : right + tw < w ? right : rect.x - tw - 6) + 'px'
+    el.current.style.top = Math.max(4, Math.min(below ? rect.y + rect.h + 6 : rect.y, h - th - 8)) + 'px'
+  })
+  // Not for a cell scrolled out of sight.
+  if (!tip || rect.x + rect.w < 46 || rect.y + rect.h < 24 || rect.x > s.wrap.clientWidth || rect.y > s.wrap.clientHeight) return null
+  const { note, help } = tip
+  return (
+    <div ref={el} class="sheet-tip" role="note">
+      {note && <p>{note.author && !note.text.startsWith(note.author) && <small>{note.author}</small>}{note.text}</p>}
+      {help && <p>{help}</p>}
+    </div>
+  )
+}
+
+// NoteMenu writes the selected cell's note. Closing it keeps what is there.
+export function NoteMenu({ s, rect, onClose }) {
+  const at = useRef({ sheet: s.sheet, r1: s.sel.row, c1: s.sel.col }).current
+  const old = s.notes.get(at.r1 * 20000 + at.c1)
+  const box = useRef()
+  const [text, setText] = useState(old?.text || '')
+  const save = useRef()
+  save.current = (t = box.current?.value ?? text) => {
+    save.current = () => {}
+    t = t.trim()
+    if (s.model && t !== (old?.text || '')) s.act((m) => setNote(m, at, t, t ? s.me.name : '', at.sheet === s.sheet ? s.notes.get(at.r1 * 20000 + at.c1) || null : undefined))
+  }
+  const close = (t) => {
+    save.current(t)
+    onClose()
+  }
+  useLayoutEffect(() => box.current.focus(), [])
+  useEffect(() => {
+    const flush = () => save.current()
+    s.beforeClose.add(flush)
+    return () => {
+      s.beforeClose.delete(flush)
+      flush()
+    }
+  }, [])
+  return (
+    <Floating rect={rect} onClose={() => close()} label={`Note on ${colName(at.c1)}${at.r1}`}>
+      <div class="sp-sec">
+        <textarea ref={box} class="input sheet-note" aria-label="Note" placeholder="Write a note" value={text} onInput={(e) => setText(e.target.value)} />
+      </div>
+      <div class="sp-foot">
+        {old && <Button onClick={() => close('')}>Delete note</Button>}
+        <Button kind="primary" onClick={() => close()}>Save</Button>
+      </div>
+    </Floating>
+  )
+}
+
 // --- dropdown cell ----------------------------------------------------------------
 
 export function ListMenu({ s, rect, onClose }) {
@@ -206,6 +272,7 @@ const ruleTypes = [
   ['checkbox', 'Checkbox'],
   ['number', 'Number'],
   ['text', 'Text'],
+  ['any', 'Anything (only show help text)'],
 ]
 const numberOps = ['between', 'gt', 'gte', 'lt', 'lte', 'eq', 'ne']
 const textOps = ['contains', 'notContains', 'is']
@@ -273,7 +340,7 @@ export function ValidationPanel({ s, onClose }) {
             {rule.op === 'between' && <input class="input" aria-label="Second value" value={rule.b ?? ''} onInput={(e) => setRule({ ...rule, b: e.target.value })} />}
           </div>
         )}
-        {rule.type !== 'checkbox' && (
+        {rule.type !== 'checkbox' && rule.type !== 'any' && (
           <Field label="If the data is invalid">
             <select class="select" aria-label="If the data is invalid" value={strict ? 'reject' : 'warn'} onChange={(e) => setStrict(e.target.value === 'reject')}>
               <option value="reject">Reject the input</option>
@@ -281,7 +348,7 @@ export function ValidationPanel({ s, onClose }) {
             </select>
           </Field>
         )}
-        {rule.type !== 'checkbox' && <Field label="Help text (optional)"><input class="input" aria-label="Help text" value={help} onInput={(e) => setHelp(e.target.value)} /></Field>}
+        {rule.type !== 'checkbox' && <Field label={rule.type === 'any' ? 'Help text' : 'Help text (optional)'} hint="Shown when the cell is selected"><input class="input" aria-label="Help text" value={help} onInput={(e) => setHelp(e.target.value)} /></Field>}
         <div class="sp-row">
           <Button kind="primary" disabled={!ref} onClick={save}>Save rule</Button>
           <Button onClick={remove} disabled={!ref}>Remove rules in range</Button>

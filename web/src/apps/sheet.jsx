@@ -11,7 +11,8 @@ import { post } from '../lib/api.js'
 import { syncFiles } from '../lib/files.js'
 import { renameDoc, trashDoc, createDoc, docPath } from '../lib/docs.js'
 import { toCsv } from '../lib/csv.js'
-import { cx, debounce, download } from '../lib/util.js'
+import { cx, debounce, download, pickFile } from '../lib/util.js'
+import { imageBytes } from '../lib/pictures.js'
 import { Avatar, Button, Empty, IconButton, Menu, Popover, Swatches, inkColors, markColors, keepFocus } from '../ui.jsx'
 import { MenuBar } from '../menubar.jsx'
 import { ShareDialog, toBase64 } from './docs.jsx'
@@ -20,8 +21,8 @@ import { addSheet as appendSheet, extent, values, sheetNameProblem } from './she
 import { formats, fonts, sizes } from './sheet-format.js'
 import { sheetMenus } from './sheet-menus.jsx'
 import { setFilter, removeFilter, dataBlock, pivotOn } from './sheet-meta.js'
-import { FilterMenu, ListMenu, SortDialog, ViewBar, newView, ValidationPanel, CondPanel, PivotCreate, PivotPanel, FindDialog, SizeDialog } from './sheet-panels.jsx'
-import { ChartLayer, ChartPanel, insertChart, readCharts, removeChart } from './charts.jsx'
+import { FilterMenu, ListMenu, NoteMenu, SheetTip, SortDialog, ViewBar, newView, ValidationPanel, CondPanel, PivotCreate, PivotPanel, FindDialog, SizeDialog } from './sheet-panels.jsx'
+import { ChartLayer, ChartPanel, insertChart, readCharts, removeChart, insertPicture, readPictures, removePicture } from './charts.jsx'
 
 export { xlsxToSnapshot, odsToSnapshot, csvToSnapshot, keepImported, warmSheet as warmOne } from './sheet-core.js'
 
@@ -158,11 +159,11 @@ export default function SheetView({ id }) {
   const [tick, bump] = useState(0)
   const [share, setShare] = useState(false)
   const [renaming, setRenaming] = useState(null)
-  const [chartSel, setChartSel] = useState(null) // the selected chart's id
+  const [chartSel, setChartSel] = useState(null) // the selected chart's or picture's id
   const [chartEdit, setChartEdit] = useState(false) // its options panel is open
   const [history, setHistory] = useState(null) // the version panel, once asked for
   const [past, setPast] = useState(null) // { version, state }: a past version on screen
-  const [floating, setFloating] = useState(null) // a filter menu or dropdown list over the grid
+  const [floating, setFloating] = useState(null) // a filter menu, dropdown list or note being written over the grid
   const [dialog, setDialog] = useState(null) // 'sort' | 'find' | 'replace' | 'pivot' | 'colsize' | 'rowsize'
   const [panel, setPanel] = useState(null) // 'validation' | 'cond' | 'pivot'
 
@@ -274,7 +275,7 @@ export default function SheetView({ id }) {
   const exportXlsx = async () => {
     try {
       const { exportXlsx: toXlsx } = await import('./sheet-xlsx.js')
-      download(new Blob([await toXlsx(live.model)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${doc.title || 'Untitled'}.xlsx`)
+      download(new Blob([await toXlsx(live.model, imageBytes)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${doc.title || 'Untitled'}.xlsx`)
     } catch (e) {
       console.warn(e)
       toast("This spreadsheet couldn't be exported.", 'error')
@@ -324,8 +325,27 @@ export default function SheetView({ id }) {
     setChartSel(insertChart(live))
     setChartEdit(true)
   }
+  const picture = live && chartSel ? readPictures(live).find((p) => p.id === chartSel) : null
+  const newPicture = async () => {
+    const file = await pickFile('image/*')
+    if (!file || !live.model) return
+    if (live.draft !== null) live.commit()
+    try {
+      setChartEdit(false)
+      setChartSel(await insertPicture(live, file))
+      focusGrid()
+    } catch (e) {
+      toast(e.message, 'error')
+    }
+  }
+  const editNote = () => {
+    if (live.draft !== null) live.commit()
+    live.reveal()
+    setFloating({ kind: 'note', rect: live.rect(live.sel.row, live.sel.col) })
+  }
   const dropChart = () => {
-    removeChart(live, chartSel)
+    if (picture) removePicture(live, chartSel)
+    else removeChart(live, chartSel)
     setChartSel(null)
     wrap.current.focus()
   }
@@ -353,12 +373,13 @@ export default function SheetView({ id }) {
   }
   const gridKeys = (e) => {
     if (e.target !== wrap.current || !live) return
-    if (chart && (e.key === 'Delete' || e.key === 'Backspace') && live.canEdit) { e.preventDefault(); return dropChart() }
-    if (chart && e.key === 'Escape') { e.preventDefault(); return setChartSel(null) }
+    if ((chart || picture) && (e.key === 'Delete' || e.key === 'Backspace') && live.canEdit) { e.preventDefault(); return dropChart() }
+    if ((chart || picture) && e.key === 'Escape') { e.preventDefault(); return setChartSel(null) }
     const mod = e.metaKey || e.ctrlKey
     if (mod && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); return setDialog('find') }
     if (mod && !e.shiftKey && e.key.toLowerCase() === 'h') { e.preventDefault(); return setDialog('replace') }
     if (mod && e.shiftKey && e.key.toLowerCase() === 'f' && live.canEdit) { e.preventDefault(); return toggleFilter() }
+    if (e.key === 'F2' && e.shiftKey && live.canEdit) { e.preventDefault(); return editNote() }
     live.onKey(e)
   }
   const openHistory = async () => {
@@ -403,7 +424,7 @@ export default function SheetView({ id }) {
           <MenuBar menus={sheetMenus({
             doc, live, canEdit: !!live?.canEdit, past, me,
             share: () => setShare(true), rename: () => titleInput.current?.select(), history: openHistory, exportXlsx, exportCsv,
-            trash: () => { trashDoc(doc); navigate('/docs') }, chart: newChart, addSheet, focusGrid,
+            trash: () => { trashDoc(doc); navigate('/docs') }, chart: newChart, picture: newPicture, note: editNote, addSheet, focusGrid,
             dialog: setDialog, panel: openPanel, toggleFilter, openView, newView: () => { const v = newView(live); if (v) openView(v) },
           })} />
         </div>
@@ -437,6 +458,8 @@ export default function SheetView({ id }) {
                 onInput={(e) => live.setDraft(e.target.value)}
                 onKeyDown={editKeys} />
             )}
+            {live && !floating && <SheetTip s={live} tick={tick} />}
+            {live && floating?.kind === 'note' && live.canEdit && <NoteMenu s={live} rect={floating.rect} onClose={() => { setFloating(null); focusGrid() }} />}
             {live && floating?.kind === 'filter' && <FilterMenu key={floating.col} s={live} col={floating.col} rect={floating.rect} onClose={() => { setFloating(null); focusGrid() }} />}
             {live && floating?.kind === 'list' && live.canEdit && <ListMenu s={live} rect={floating.rect} onClose={() => { setFloating(null); focusGrid() }} />}
           </div>

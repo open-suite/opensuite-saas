@@ -23,7 +23,8 @@ import {
   W, H, themes, themeIds, fonts, fontKey, layouts, layoutIds, tokenLabels, palette, fontSizes, roleStyle, resolve,
   isLine, isShape, outer, union, shifted, resized, snap, rotate,
 } from './slides-model.js'
-import { Deck, prewarm, warmOne, uploadImage, imageData } from './slides-core.js'
+import { Deck, prewarm, warmOne } from './slides-core.js'
+import { uploadImage, imageData } from '../lib/pictures.js'
 import { isBlank } from './slides-text.js'
 import { SlideView } from './slides-render.jsx'
 import { Show, Presenter } from './slides-show.jsx'

@@ -1,26 +1,23 @@
-// Charts in Excel files. The engine writes no drawings, so a download gets
-// our charts as Excel's own (DrawingML: xl/drawings, xl/charts, their
-// relationships and content types), each series pointing at its cells, and an
-// upload reads Excel's charts back into the hidden charts sheet
-// (sheet-charts.js). Used by sheet-xlsx.js, on a private copy of the workbook.
+// Charts and pictures in Excel files. The engine writes no drawings, so a
+// download gets our charts as Excel's own (DrawingML: xl/drawings, xl/charts,
+// their relationships and content types), each series pointing at its cells,
+// and our pictures beside them (xl/media). An upload reads both back into the
+// hidden sheets that hold them here (sheet-charts.js, sheet-meta.js). Used by
+// sheet-xlsx.js, on a private copy of the workbook.
 import { colName } from './sheet-data.js'
 import { chartsIn, toNumber, parseRange, writeChart, palette } from './sheet-charts.js'
+import { addMeta, readMeta, MIN_PICTURE } from './sheet-meta.js'
+import { HEAD, NS_R, xml, unxml, insertBefore, rels, relsPath, addRel, addTypes, P, attr, relId, child, all, valOf, relTargets } from './xlsx-parts.js'
 
 const EMU = 9525 // per pixel
 const MIN_W = 220 // the smallest chart the grid lets anyone make (charts.jsx)
 const MIN_H = 150
 const NS_C = 'http://schemas.openxmlformats.org/drawingml/2006/chart'
 const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main'
-const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const NS_XDR = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
-const REL_DRAWING = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing'
-const REL_CHART = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart'
 const CT_DRAWING = 'application/vnd.openxmlformats-officedocument.drawing+xml'
 const CT_CHART = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml'
-const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 
-const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-const unxml = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&amp;/g, '&')
 const val = (tag, v) => `<c:${tag} val="${v}"/>`
 
 // --- writing -----------------------------------------------------------------
@@ -169,126 +166,106 @@ function cellAt(size, px) {
   return { i: i - 1, off: Math.round((px - at) * EMU) }
 }
 
-// chartParts prepares every chart of a workbook for an Excel file, while the
-// workbook still has its hidden sheets: sheet name -> [{ anchor, xml }].
-export function chartParts(m) {
+// Where a box { x, y, w, h } on a sheet goes in its drawing.
+function anchorOf(m, sheet, box) {
+  const col = cellAt((c) => m.getColumnWidth(sheet, c), Math.max(0, box.x || 0))
+  const row = cellAt((r) => m.getRowHeight(sheet, r), Math.max(0, box.y || 0))
+  return { col: col.i, colOff: col.off, row: row.i, rowOff: row.off, cx: Math.round(box.w * EMU), cy: Math.round(box.h * EMU) }
+}
+
+// The picture formats browsers show and Excel files hold, by extension.
+const PICTURES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp' }
+
+// drawingParts prepares every chart and picture of a workbook for an Excel
+// file, while the workbook still has its hidden sheets:
+// sheet name -> [{ anchor, xml } or { anchor, src, alt }].
+export function drawingParts(m) {
   const props = m.getWorksheetsProperties()
   const out = new Map()
+  const add = (sheet, item) => {
+    const { name } = props[sheet]
+    out.set(name, [...(out.get(name) || []), item])
+  }
+  for (const pic of readMeta(m, 'picture')) {
+    const sheet = props.findIndex((p) => p.sheet_id === pic.sheet)
+    if (sheet >= 0 && props[sheet].state === 'visible') add(sheet, { anchor: anchorOf(m, sheet, pic), src: pic.src, alt: pic.alt || '' })
+  }
   for (const chart of chartsIn(m)) {
     const sheet = props.findIndex((p) => p.sheet_id === chart.sheet)
     if (sheet < 0 || props[sheet].state !== 'visible' || !chart.ref || props[chart.ref.sheet]?.state !== 'visible') continue
     const part = chartXml(m, chart, props[chart.ref.sheet].name)
     if (!part) continue
-    const col = cellAt((c) => m.getColumnWidth(sheet, c), Math.max(0, chart.x || 0))
-    const row = cellAt((r) => m.getRowHeight(sheet, r), Math.max(0, chart.y || 0))
-    const anchor = { col: col.i, colOff: col.off, row: row.i, rowOff: row.off, cx: Math.round((chart.w || 480) * EMU), cy: Math.round((chart.h || 300) * EMU) }
-    const list = out.get(props[sheet].name) || []
-    list.push({ anchor, xml: part })
-    out.set(props[sheet].name, list)
+    add(sheet, { anchor: anchorOf(m, sheet, { x: chart.x, y: chart.y, w: chart.w || 480, h: chart.h || 300 }), xml: part })
   }
   return out
 }
 
-function drawingXml(charts) {
-  const anchors = charts.map(({ anchor: a }, i) =>
+function drawingXml(items) {
+  const anchors = items.map(({ anchor: a, xml: chart, alt }, i) =>
     '<xdr:oneCellAnchor>' +
     `<xdr:from><xdr:col>${a.col}</xdr:col><xdr:colOff>${a.colOff}</xdr:colOff><xdr:row>${a.row}</xdr:row><xdr:rowOff>${a.rowOff}</xdr:rowOff></xdr:from>` +
     `<xdr:ext cx="${a.cx}" cy="${a.cy}"/>` +
-    `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${i + 2}" name="Chart ${i + 1}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
-    '<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>' +
-    `<a:graphic><a:graphicData uri="${NS_C}"><c:chart xmlns:c="${NS_C}" r:id="rId${i + 1}"/></a:graphicData></a:graphic></xdr:graphicFrame>` +
+    (chart
+      ? `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${i + 2}" name="Chart ${i + 1}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
+        '<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>' +
+        `<a:graphic><a:graphicData uri="${NS_C}"><c:chart xmlns:c="${NS_C}" r:id="rId${i + 1}"/></a:graphicData></a:graphic></xdr:graphicFrame>`
+      : `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${i + 2}" name="Picture ${i + 1}" descr="${xml(alt)}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
+        `<xdr:blipFill><a:blip r:embed="rId${i + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
+        `<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${a.cx}" cy="${a.cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>`) +
     '<xdr:clientData/></xdr:oneCellAnchor>').join('')
   return `${HEAD}<xdr:wsDr xmlns:xdr="${NS_XDR}" xmlns:a="${NS_A}" xmlns:r="${NS_R}">${anchors}</xdr:wsDr>`
 }
 
-const rels = (list) => `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.join('')}</Relationships>`
-const relsPath = (path) => path.replace(/[^/]+$/, (f) => `_rels/${f}.rels`)
-
 // Elements that come after <drawing> in a worksheet.
 const AFTER_DRAWING = /<(legacyDrawing|legacyDrawingHF|drawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b|<\/worksheet>/
 
-// addChartParts writes the charts into the zip of an Excel file. `files`
-// maps sheet names to their parts (sheetFiles in sheet-xlsx.js).
-export async function addChartParts(zip, files, charts) {
+// addDrawings writes the charts and pictures into the zip of an Excel file.
+// `files` maps sheet names to their parts (sheetFiles in sheet-xlsx.js);
+// image(src) resolves a stored picture's { bytes, mime }. One that is gone,
+// or in a format Excel does not take, is left out.
+export async function addDrawings(zip, files, drawings, image) {
   let nd = 0
   let nc = 0
+  let np = 0
   const types = []
-  for (const [name, list] of charts) {
+  for (const [name, wanted] of drawings) {
     const path = files.get(name)
     const file = path && zip.file(path)
     if (!file) continue
+    const list = []
+    for (const item of wanted) {
+      if (item.xml) {
+        const part = `charts/chart${++nc}.xml`
+        zip.file(`xl/${part}`, item.xml)
+        types.push(`<Override PartName="/xl/${part}" ContentType="${CT_CHART}"/>`)
+        list.push({ ...item, type: 'chart', part })
+        continue
+      }
+      const got = await image?.(item.src).catch(() => null)
+      const ext = got && Object.keys(PICTURES).find((e) => PICTURES[e] === got.mime)
+      if (!ext) continue
+      const part = `media/image${++np}.${ext}`
+      zip.file(`xl/${part}`, got.bytes)
+      types.push(`<Default Extension="${ext}" ContentType="${got.mime}"/>`)
+      list.push({ ...item, type: 'image', part })
+    }
+    if (!list.length) continue
     const drawing = `xl/drawings/drawing${++nd}.xml`
-    const chartRels = []
-    list.forEach((c, i) => {
-      const part = `chart${++nc}.xml`
-      zip.file(`xl/charts/${part}`, c.xml)
-      types.push(`<Override PartName="/xl/charts/${part}" ContentType="${CT_CHART}"/>`)
-      chartRels.push(`<Relationship Id="rId${i + 1}" Type="${REL_CHART}" Target="../charts/${part}"/>`)
-    })
     zip.file(drawing, drawingXml(list))
-    zip.file(relsPath(drawing), rels(chartRels))
+    zip.file(relsPath(drawing), rels(list.map((x, i) => `<Relationship Id="rId${i + 1}" Type="${NS_R}/${x.type}" Target="../${x.part}"/>`)))
     types.push(`<Override PartName="/${drawing}" ContentType="${CT_DRAWING}"/>`)
-    // The sheet's own relationships, kept if the engine wrote any.
-    const sheetRels = relsPath(path)
-    const old = await zip.file(sheetRels)?.async('string')
-    const ids = new Set([...(old || '').matchAll(/\bId="([^"]+)"/g)].map((x) => x[1]))
-    let id = 1
-    while (ids.has('rId' + id)) id++
-    const rel = `<Relationship Id="rId${id}" Type="${REL_DRAWING}" Target="../drawings/drawing${nd}.xml"/>`
-    zip.file(sheetRels, old ? old.replace('</Relationships>', rel + '</Relationships>') : rels([rel]))
-    let text = await file.async('string')
-    const ns = /<worksheet\b[^>]*\bxmlns:r=/.test(text) ? '' : ` xmlns:r="${NS_R}"`
-    const at = text.search(AFTER_DRAWING)
-    if (at >= 0) text = text.slice(0, at) + `<drawing${ns} r:id="rId${id}"/>` + text.slice(at)
-    zip.file(path, text)
+    const id = await addRel(zip, path, 'drawing', `../drawings/drawing${nd}.xml`)
+    zip.file(path, insertBefore(await file.async('string'), AFTER_DRAWING, `<drawing r:id="${id}"/>`))
   }
-  if (types.length) {
-    const ct = await zip.file('[Content_Types].xml').async('string')
-    zip.file('[Content_Types].xml', ct.replace('</Types>', types.join('') + '</Types>'))
-  }
+  if (types.length) await addTypes(zip, types)
 }
 
 // --- reading -----------------------------------------------------------------
-//
-// Other programs write the same parts with other namespace prefixes (or
-// none), so elements are matched by local name.
 
-const P = '(?:[A-Za-z_][\\w.-]*:)?'
-const attr = (tag, name) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag || '')?.[1] ?? null
-const relId = (tag) => /\s[\w.-]+:id="([^"]+)"/.exec(tag || '')?.[1] ?? null
-// The first element of that name: [whole, inner] (inner '' when empty).
-function child(text, tag) {
-  const x = new RegExp(`<(${P})${tag}(?=[\\s/>])[^>]*?(?:/>|>([\\s\\S]*?)</\\1${tag}>)`).exec(text || '')
-  return x ? [x[0], x[2] || ''] : null
-}
-const all = (text, tag) => [...(text || '').matchAll(new RegExp(`<(${P})${tag}(?=[\\s/>])[^>]*?(?:/>|>([\\s\\S]*?)</\\1${tag}>)`, 'g'))].map((x) => [x[0], x[2] || ''])
-const valOf = (text, tag) => attr(new RegExp(`<${P}${tag}(?=[\\s/>])[^>]*>`).exec(text || '')?.[0], 'val')
 const textOf = (block) => all(block, 't').map((x) => unxml(x[1])).join('') || unxml(child(block, 'v')?.[1] || '')
 const formulaOf = (block) => {
   const f = child(block, 'f')?.[1]
   return f == null ? null : unxml(f).replace(/\$/g, '')
-}
-
-// Resolves a relationship target against the part that names it.
-function resolve(from, target) {
-  if (target.startsWith('/')) return target.slice(1)
-  const parts = from.split('/').slice(0, -1)
-  for (const p of target.split('/')) {
-    if (p === '..') parts.pop()
-    else if (p !== '.') parts.push(p)
-  }
-  return parts.join('/')
-}
-
-async function relTargets(zip, path) {
-  const text = await zip.file(relsPath(path))?.async('string')
-  const out = new Map()
-  for (const r of (text || '').matchAll(/<Relationship\b[^>]*>/g)) {
-    const id = attr(r[0], 'Id')
-    const t = attr(r[0], 'Target')
-    if (id && t && attr(r[0], 'TargetMode') !== 'External') out.set(id, resolve(path, unxml(t)))
-  }
-  return out
 }
 
 const TYPES = [['barChart', null], ['bar3DChart', null], ['lineChart', 'line'], ['line3DChart', 'line'], ['areaChart', 'area'], ['area3DChart', 'area'], ['pieChart', 'pie'], ['pie3DChart', 'pie'], ['doughnutChart', 'pie'], ['scatterChart', 'scatter']]
@@ -349,15 +326,18 @@ function chartFrom(m, text) {
   }
 }
 
-// readSheetCharts adds the charts drawn on one sheet of an Excel file (its
-// part's path and text) to the workbook just made from it.
-export async function readSheetCharts(m, zip, sheet, path, text) {
+// readDrawing adds the charts and pictures drawn on one sheet of an Excel
+// file (its part's path and text) to the workbook just made from it.
+// store(file) keeps a picture and resolves its address. Returns how many
+// charts, pictures and shapes this app has no place for.
+export async function readDrawing(m, zip, sheet, path, text, store) {
+  const left = { chart: 0, picture: 0, shape: 0 }
   const props = m.getWorksheetsProperties()
   const rid = relId(new RegExp(`<${P}drawing\\s[^>]*>`).exec(text || '')?.[0])
-  if (!rid) return
+  if (!rid) return left
   const drawing = (await relTargets(zip, path)).get(rid)
   const dtext = drawing && (await zip.file(drawing)?.async('string'))
-  if (!dtext) return
+  if (!dtext) return left
   const targets = await relTargets(zip, drawing)
   const colX = (n) => { let x = 0; for (let c = 1; c <= n; c++) x += m.getColumnWidth(sheet, c); return x }
   const rowY = (n) => { let y = 0; for (let r = 1; r <= n; r++) y += m.getRowHeight(sheet, r); return y }
@@ -367,10 +347,24 @@ export async function readSheetCharts(m, zip, sheet, path, text) {
   }
   for (const kind of ['oneCellAnchor', 'twoCellAnchor', 'absoluteAnchor']) {
     for (const [, body] of all(dtext, kind)) {
-      const part = targets.get(relId(new RegExp(`<${P}chart\\s[^>]*>`).exec(body)?.[0]))
-      const ctext = part && (await zip.file(part)?.async('string'))
-      const found = ctext && chartFrom(m, ctext)
-      if (!found) continue
+      const frame = child(body, 'graphicFrame')
+      const pic = !frame && !child(body, 'grpSp') && child(body, 'pic')?.[1]
+      let found = null
+      if (frame) {
+        const part = targets.get(relId(new RegExp(`<${P}chart\\s[^>]*>`).exec(body)?.[0]))
+        const ctext = part && (await zip.file(part)?.async('string'))
+        found = ctext && chartFrom(m, ctext)
+      } else if (pic) {
+        const part = targets.get(/\s[\w.-]+:embed="([^"]+)"/.exec(pic)?.[1])
+        const mime = part && PICTURES[part.split('.').pop().toLowerCase()]
+        const bytes = mime && (await zip.file(part)?.async('uint8array'))
+        found = bytes && store && { src: await store(new File([bytes], part.split('/').pop(), { type: mime })).catch(() => null) }
+        if (!found?.src) found = null
+      }
+      if (!found) {
+        left[frame ? 'chart' : pic ? 'picture' : 'shape']++
+        continue
+      }
       const ext = new RegExp(`<${P}ext\\s[^>]*>`).exec(body)?.[0]
       let box
       if (kind === 'twoCellAnchor') {
@@ -383,7 +377,11 @@ export async function readSheetCharts(m, zip, sheet, path, text) {
         box = { ...from, w: Number(attr(ext, 'cx') || 0) / EMU, h: Number(attr(ext, 'cy') || 0) / EMU }
       }
       const r = Math.round
-      writeChart(m, { ...found.cfg, sheet: props[sheet].sheet_id, x: r(box.x), y: r(box.y), w: Math.max(MIN_W, r(box.w)), h: Math.max(MIN_H, r(box.h)) }, found.ref)
+      if (found.src) {
+        const about = new RegExp(`<${P}cNvPr\\s[^>]*>`).exec(pic)?.[0]
+        addMeta(m, { kind: 'picture', sheet: props[sheet].sheet_id, x: r(box.x), y: r(box.y), w: Math.max(MIN_PICTURE, r(box.w)), h: Math.max(MIN_PICTURE, r(box.h)), src: found.src, alt: unxml(attr(about, 'descr') || '') })
+      } else writeChart(m, { ...found.cfg, sheet: props[sheet].sheet_id, x: r(box.x), y: r(box.y), w: Math.max(MIN_W, r(box.w)), h: Math.max(MIN_H, r(box.h)) }, found.ref)
     }
   }
+  return left
 }

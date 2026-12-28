@@ -8,7 +8,8 @@
 // tab. This takes a few.
 //
 // The subset of JSZip's API that sheet-xlsx.js and xlsx-charts.js use:
-// file(name) (null when absent) with .async('string'), and file(name, text).
+// file(name) (null when absent) with .async('string'), and file(name, text or
+// bytes); bytes (a picture, compressed already) are stored as they are.
 import pako from 'pako'
 
 const table = (() => {
@@ -54,6 +55,10 @@ export class Zip {
   }
 
   file(name, text) {
+    if (text instanceof Uint8Array) {
+      this.parts.set(name, { method: 0, crc: crc32(text), size: text.length, data: text })
+      return this
+    }
     if (text !== undefined) {
       this.parts.set(name, { text: String(text) })
       return this
