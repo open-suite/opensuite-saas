@@ -342,7 +342,7 @@ export default function SheetView({ id }) {
     const url = new URL(location.href)
     if (vid) url.searchParams.set('fv', vid)
     else url.searchParams.delete('fv')
-    window.history.replaceState(window.history.state, '', url)
+    navigate(url.pathname + url.search, { replace: true })
     focusGrid()
   }
   const copyViewLink = (v) => {

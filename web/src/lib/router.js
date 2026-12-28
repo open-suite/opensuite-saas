@@ -68,13 +68,19 @@ function follow() {
   entry.value = w && JSON.stringify(w.state) === JSON.stringify(s) ? w.state : s
 }
 
+let carry = null // { pg, url }: an address the page's own step still has to get
 export function navigate(to, { replace = false } = {}) {
   const url = new URL(to, location.origin)
   const next = url.pathname + url.search
   const same = next === path.value + query.value
   if (replace) {
     // A tidier address for the same step: the step and its data stay.
-    if (!same) later(() => write('replaceState', history.state, next))
+    // Changed from a menu, the step on top is the menu's own and about to
+    // go: the address is written to the page's step as well, on landing there.
+    if (!same) later(() => {
+      if (history.state?.ov) carry = { pg: history.state.pg, url: next }
+      write('replaceState', history.state, next)
+    })
   } else {
     // Leaving closes every overlay; their entries go first, so Back from the
     // new page returns to the page itself, not to a closed dialog.
@@ -225,6 +231,10 @@ export function useBack(open, close) {
 }
 
 addEventListener('popstate', () => {
+  if (carry && !history.state?.ov) {
+    if (history.state?.pg === carry.pg) write('replaceState', history.state, carry.url)
+    carry = null
+  }
   if (pending) {
     // One of the app's own steps back has landed.
     pending--
