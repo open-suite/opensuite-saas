@@ -3,7 +3,8 @@
 // validation, notes, pictures and page settings live in our hidden sheet
 // (sheet-meta.js), and charts in theirs (sheet-charts.js), so they are added
 // to the file's XML on the way out and read from it on the way in
-// (xlsx-charts.js, xlsx-notes.js and here). What a file holds that has no
+// (xlsx-charts.js, xlsx-notes.js, xlsx-links.js for cells of other
+// workbooks, and here). What a file holds that has no
 // place here is counted, and whoever imports it is told. Shared with the
 // server's headless engine.
 import JSZip from 'jszip'
@@ -12,6 +13,7 @@ import { chartSheetsOf } from './sheet-charts.js'
 import { drawingParts, addDrawings, readDrawing } from './xlsx-charts.js'
 import { addNotes, readNotes, readPage, withPage } from './xlsx-notes.js'
 import { xml, unxml, insertBefore, relTargets } from './xlsx-parts.js'
+import { takeLinks, addLinks, linksOut, writeLinks } from './xlsx-links.js'
 import { Zip } from './zip-patch.js'
 import { colName, extent } from './sheet-data.js'
 import { metaSheets, readMeta, hiddenRows, columnValues, setFilter, addMeta, filterRange, engineCf, adoptEngineCf, MAXR } from './sheet-meta.js'
@@ -110,6 +112,7 @@ export async function exportXlsx(model, image) {
   const copy = Model.fromBytes(model.toBytes(), 'en')
   let bytes
   let drawings
+  let links
   const extra = new Map() // sheet name -> { filter, validations, notes, page }
   try {
     drawings = drawingParts(copy)
@@ -133,17 +136,17 @@ export async function exportXlsx(model, image) {
     // Our conditional formatting goes in as Excel's own rules; made here, in
     // one workbook, they keep their colours (see sheet-meta.js).
     engineCf(copy)
+    links = linksOut(copy)
     const drop = [...new Set([...chartSheetsOf(copy), ...metaSheets(copy)])].sort((a, b) => b - a)
     for (const i of drop) copy.deleteSheet(i)
     bytes = copy.toXlsx()
   } finally {
     copy.free()
   }
-  if (!extra.size && !drawings.size) return bytes
-  return addExtras(bytes, extra, drawings, image)
+  return addExtras(bytes, extra, drawings, image, links)
 }
 
-async function addExtras(bytes, extra, drawings, image) {
+async function addExtras(bytes, extra, drawings, image, links) {
   const zip = new Zip(bytes)
   const files = await sheetFiles(zip)
   await addDrawings(zip, files, drawings, image)
@@ -159,7 +162,27 @@ async function addExtras(bytes, extra, drawings, image) {
     zip.file(path, text)
   }
   await addNotes(zip, [...extra].filter(([name, e]) => e.notes.length && files.has(name)).map(([name, e]) => [files.get(name), e.notes]))
+  if (links.length) await writeLinks(zip, links, files)
+  await forgetStrings(zip, files.values())
   return zip.generate()
+}
+
+// The engine never forgets a text: its files keep every one ever typed in
+// the workbook, and those of our hidden sheets, in the list that cells take
+// theirs from. Whoever gets the file could read what was deleted before it
+// was sent, so the ones no cell shows are emptied (the list is numbered).
+async function forgetStrings(zip, paths) {
+  const path = 'xl/sharedStrings.xml'
+  const text = await zip.file(path)?.async('string')
+  if (!text) return
+  const used = new Set()
+  for (const p of paths) {
+    const cells = (await zip.file(p)?.async('string')) || ''
+    for (const c of cells.matchAll(/<c\s[^>]*?\bt="s"[^>]*>\s*<v>(\d+)<\/v>/g)) used.add(+c[1])
+  }
+  let i = 0
+  const next = text.replace(/<si>[\s\S]*?<\/si>|<si\/>/g, (si) => (used.has(i++) ? si : '<si><t></t></si>'))
+  if (next !== text) zip.file(path, next)
 }
 
 // --- reading -----------------------------------------------------------------
@@ -303,17 +326,19 @@ async function unvalued(zip) {
 // importXlsx converts an Excel file to the engine's own format, with its
 // filters, data validation, notes, page settings, charts and pictures.
 // store(file) keeps a picture and resolves its address. Resolves { bytes,
-// skipped: what was left out, in words }. A file it cannot read fails with a
+// skipped: what was left out, in words, linked: whether cells read other
+// workbooks }. A file it cannot read fails with a
 // plain message, never the engine's own.
 export async function importXlsx(bytes, name, tz, store) {
   let m
   let zip
+  let taken
   try {
     zip = await JSZip.loadAsync(bytes)
-    if (!zip.file('xl/styles.xml')) {
-      zip.file('xl/styles.xml', PLAIN_STYLES)
-      bytes = await zip.generateAsync({ type: 'uint8array' })
-    }
+    const plain = !zip.file('xl/styles.xml')
+    if (plain) zip.file('xl/styles.xml', PLAIN_STYLES)
+    taken = await takeLinks(zip, (await sheetFiles(zip)).values())
+    if (plain || taken) bytes = await zip.generateAsync({ type: 'uint8array' })
     try {
       m = Model.fromXlsx(bytes, name, 'en', tz || 'UTC', 'en')
     } catch {
@@ -324,9 +349,16 @@ export async function importXlsx(bytes, name, tz, store) {
     throw new Error("This spreadsheet couldn't be opened. It may be damaged or not an Excel file.")
   }
   try {
-    if (await unvalued(zip)) m.evaluate()
+    if (taken) addLinks(m, taken)
+    else if (await unvalued(zip)) m.evaluate()
+    // Every rule and note is an entry in a hidden sheet; calculating after
+    // each took seconds in a file with a thousand rules.
+    m.pauseEvaluation()
     const skipped = await importExtras(m, zip, store)
-    return { bytes: m.toBytes(), skipped }
+    m.resumeEvaluation()
+    if (metaSheets(m).length || chartSheetsOf(m).length) m.evaluate()
+    if (taken?.lost) skipped.push(many(taken.lost, 'reference to another file', 'references to other files'))
+    return { bytes: m.toBytes(), skipped, linked: !!taken?.links.length }
   } finally {
     m.free()
   }

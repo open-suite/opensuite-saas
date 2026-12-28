@@ -29,3 +29,10 @@
 .tb-font { max-width: 130px; }
 .tb-size { width: 64px !important; }
 .icon-btn.painting { background: var(--accent-soft); color: var(--accent); }
+
+/* Linked spreadsheets (sheet-linked.jsx) */
+.sl-how { margin: 0 0 12px; font-size: 13px; }
+.sl-list { max-height: 50vh; overflow-y: auto; }
+.sl-what { min-width: 0; }
+.sl-what .select { margin-top: 6px; max-width: 100%; }
+@media (max-width: 640px) { .sl-list .list-row { flex-wrap: wrap; } .sl-what { flex-basis: 100%; } }

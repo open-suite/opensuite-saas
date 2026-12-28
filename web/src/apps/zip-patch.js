@@ -8,8 +8,8 @@
 // tab. This takes a few.
 //
 // The subset of JSZip's API that sheet-xlsx.js and xlsx-charts.js use:
-// file(name) (null when absent) with .async('string'), and file(name, text or
-// bytes); bytes (a picture, compressed already) are stored as they are.
+// file(name) (null when absent) with .async('string'), remove(name), and
+// file(name, text or bytes); bytes (a picture, compressed already) are stored as they are.
 import pako from 'pako'
 
 const table = (() => {
@@ -71,6 +71,10 @@ export class Zip {
         return p.text
       },
     }
+  }
+
+  remove(name) {
+    this.parts.delete(name)
   }
 
   // generate is the zip, the changed parts compressed again.

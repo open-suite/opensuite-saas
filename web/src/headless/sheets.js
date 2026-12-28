@@ -9,6 +9,9 @@ import { loadModel, addSheet, sheetTextNow, colName, extent, timezone } from '..
 import { exportXlsx, importXlsx } from '../apps/sheet-xlsx.js'
 import { copySheet } from '../apps/sheet-copy.js'
 import { refreshPivots, readMeta } from '../apps/sheet-meta.js'
+import {
+  linksOf, linkFor, shownFormula, namesOther, typedNames, typedFormula, areasOf, usedAreas, usedLinks, addedAreas, firstValues, refreshLinks, linkedSpreadsheets,
+} from '../apps/sheet-links.js'
 import { applyOp, setupOf, visible, pick, area } from './sheet-ops.js'
 import { parseCsv, toCsv, csvSnapshot } from '../lib/csv.js'
 import { arg, frames, fromB64, toB64 } from './wire.js'
@@ -47,6 +50,25 @@ function written(m) {
   return { update: diff.length > 1 ? toB64(diff) : '', text: sheetTextNow(m) }
 }
 
+// find asks the server for a spreadsheet by its name or id: { doc, title }
+// of the one that the caller can open.
+async function find(name, call) {
+  const got = await call('linkFind', { name })
+  if (got?.problem === 'many') throw new Error(`More than one spreadsheet is called ${JSON.stringify(name)}; put the id of the one you mean in the brackets instead`)
+  if (got?.problem === 'self') throw new Error(`${JSON.stringify(name)} is this spreadsheet itself; leave its name out`)
+  if (!got?.doc) throw new Error(`There is no spreadsheet called ${JSON.stringify(name)} that you can open`)
+  return got
+}
+
+// reads names what a write made the workbook read from other spreadsheets,
+// for the server to allow and fetch.
+const reads = (added) => (Object.keys(added).length ? { reads: added } : {})
+
+function merge(all, more) {
+  for (const [key, areas] of Object.entries(more)) all[key] = [...new Set([...(all[key] || []), ...areas])]
+  return all
+}
+
 // snapshotted describes a workbook made from a file.
 function snapshotted(bytes, skipped = []) {
   const m = Model.fromBytes(bytes, 'en')
@@ -72,12 +94,13 @@ export const sheetOps = {
     if (cells > MAX_CELLS) throw new Error(`${rangeText(ref)} has ${cells} cells; read at most ${MAX_CELLS} at a time`)
     const values = []
     const formulas = []
+    const links = linksOf(m)
     for (let r = ref.r1; r <= ref.r2; r++) {
       const v = []
       const f = []
       for (let c = ref.c1; c <= ref.c2; c++) {
         v.push(m.getFormattedCellValue(ref.sh.at, r, c))
-        f.push(m.getCellContent(ref.sh.at, r, c))
+        f.push(shownFormula(m.getCellContent(ref.sh.at, r, c), links))
       }
       values.push(v)
       formulas.push(f)
@@ -87,7 +110,8 @@ export const sheetOps = {
 
   // Values are typed into cells as a person would type them: "=SUM(A1:A3)"
   // is a formula, "12" a number. null leaves a cell as it is, "" empties it.
-  'sheet.write': (args) => open(args, (m) => {
+  // "='[Rates]Jan'!A1" reads another spreadsheet; see sheet-links.js.
+  'sheet.write': (args, call) => open(args, async (m) => {
     const sh = pick(m, args.sheet)
     if (args.clear != null) {
       const ref = area(m, arg(args, 'clear', 'string'), sh, 'clear')
@@ -98,14 +122,22 @@ export const sheetOps = {
     const rows = args.csv != null ? parseCsv(arg(args, 'csv', 'string')) : arg(args, 'values', 'array')
     if (rows.some((row) => !Array.isArray(row))) throw new Error('values must be an array of rows, each an array')
     if (at.r1 + rows.length - 1 > 1048576 || at.c1 + Math.max(0, ...rows.map((row) => row.length)) - 1 > 16384) throw new Error('Those values run past the edge of the sheet')
+    const found = new Map()
+    for (const name of new Set(rows.flat().filter(namesOther).flatMap(typedNames))) if (!linkFor(m, name)) found.set(name, await find(name, call))
+    const added = {}
     rows.forEach((row, i) => row.forEach((v, j) => {
       const r = at.r1 + i
       const c = at.c1 + j
       if (v === null) return
       if (v === '') m.rangeClearContents(at.sh.at, r, c, r, c)
-      else m.setUserInput(at.sh.at, r, c, cellInput(v, r, c))
+      else if (namesOther(v)) {
+        const formula = typedFormula(m, v, found)
+        merge(added, areasOf(formula))
+        firstValues(m, areasOf(formula))
+        m.setUserInput(at.sh.at, r, c, formula)
+      } else m.setUserInput(at.sh.at, r, c, cellInput(v, r, c))
     }))
-    return written(m)
+    return { ...written(m), ...reads(added) }
   }),
 
   'sheet.addSheet': (args) => open(args, (m) => {
@@ -121,31 +153,63 @@ export const sheetOps = {
   'sheet.copySheet': (args) => open(args, (m) => {
     const from = args.from ? loadModel(frames(args, 'from')) : m
     try {
+      const before = usedAreas(m)
       const { name, skipped } = copySheet(from, pick(from, args.sheet).at, m, arg(args, 'name', 'string', true)?.trim())
-      return { ...written(m), name, skipped }
+      return { ...written(m), ...reads(addedAreas(before, usedAreas(m))), name, skipped }
     } finally {
       if (from !== m) from.free()
     }
   }),
 
   // The whole workbook as one snapshot, for a copy of the spreadsheet.
-  'sheet.fold': (args) => open(args, (m) => ({ snapshot: toB64(m.toBytes()) })),
+  'sheet.fold': (args) => open(args, (m) => ({ snapshot: toB64(m.toBytes()), linked: linksOf(m).length > 0 })),
 
   // Everything about the sheets beyond their cells: frozen panes, filters,
   // filter views, conditional formatting, data validation, pivot tables.
-  'sheet.setup': (args) => open(args, (m) => ({ sheets: setupOf(m) })),
+  'sheet.setup': (args) => open(args, (m) => ({ sheets: setupOf(m), linkedSpreadsheets: linkedSpreadsheets(usedLinks(m)) })),
 
   // A list of changes made as one edit; see sheet-ops.js for what each does.
-  'sheet.ops': (args) => open(args, (m) => {
+  'sheet.ops': (args, call) => open(args, async (m) => {
     const ops = arg(args, 'ops', 'array')
+    const before = usedAreas(m)
+    const connected = []
+    for (const op of ops) {
+      if (op?.op === 'connectLink') op.found = await find(arg(op, 'to', 'string'), call)
+    }
     const results = ops.map((op, i) => {
       try {
-        return applyOp(m, op, args.sheet == null ? undefined : args.sheet)
+        const res = applyOp(m, op, args.sheet == null ? undefined : args.sheet)
+        if (op.op === 'connectLink') connected.push(op.found.doc)
+        return res
       } catch (e) {
         throw new Error(`ops[${i}] (${op?.op || 'no op'}): ${e.message}`)
       }
     })
-    return { ...written(m), results }
+    const after = usedAreas(m)
+    const added = addedAreas(before, after)
+    // Connecting is saying that all of it may be read.
+    for (const l of linksOf(m)) if (connected.includes(l.doc) && after.has(l.key)) added[l.key] = [...after.get(l.key).keys()]
+    return { ...written(m), ...reads(added), results }
+  }),
+
+  // Brings the values read from other spreadsheets up to date. The server
+  // finds each and decides what may be read (server/links.go).
+  'sheet.refreshLinks': (args, call) => open(args, async (m) => {
+    const models = new Map()
+    try {
+      const links = await refreshLinks(m, async (link, areas) => {
+        const { key, doc, title, file, tab } = link
+        const got = await call('linkSource', { key, doc, title, file, tab, areas })
+        if (!got?.state) return { problem: got?.problem || 'gone' }
+        // The engine writes on it to read whole numbers, so each link has its own.
+        const model = loadModel(frames(got))
+        models.set(key, model)
+        return { doc: got.doc, title: got.title, model }
+      }, async (link, doc, tab, areas) => (await call('linkAllow', { key: link.key, title: link.title, file: link.file, doc, tab, areas }))?.refused || [])
+      return { ...written(m), links }
+    } finally {
+      for (const model of models.values()) model.free()
+    }
   }),
 
   // Pictures come from the server and go to it, which checks that each
@@ -159,8 +223,8 @@ export const sheetOps = {
 
   'sheet.fromXlsx': async (args, call) => {
     const store = async (pic) => (await call('store', { name: pic.name, mime: pic.type, data: toB64(new Uint8Array(await pic.arrayBuffer())) }))?.url
-    const { bytes, skipped } = await importXlsx(fromB64(arg(args, 'xlsx', 'string')), arg(args, 'name', 'string', true) || 'Workbook', timezone, store)
-    return snapshotted(bytes, skipped)
+    const { bytes, skipped, linked } = await importXlsx(fromB64(arg(args, 'xlsx', 'string')), arg(args, 'name', 'string', true) || 'Workbook', timezone, store)
+    return { ...snapshotted(bytes, skipped), linked }
   },
 
   'sheet.fromCsv': (args) => snapshotted(csvSnapshot(arg(args, 'csv', 'string'), arg(args, 'name', 'string', true) || 'Workbook')),

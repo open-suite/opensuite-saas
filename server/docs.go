@@ -149,6 +149,9 @@ func (s *Server) createDoc(u *User, id, kind, title, folder string, snap []byte)
 		return nil, 409, "That document already exists."
 	}
 	s.driveChanged(u.OrgID, docChange(id))
+	if kind == "sheet" {
+		s.linksWanted(u.OrgID, title)
+	}
 	return &Doc{ID: id, Kind: kind, Title: title, Folder: folder, Access: "private", Owner: u.ID, Role: "owner", Created: t, Updated: t, Shares: []Share{}}, 0, ""
 }
 
@@ -196,6 +199,7 @@ func (s *Server) handleDocUpdate(w http.ResponseWriter, r *http.Request, u *User
 		}
 		s.w.Exec(`UPDATE docs SET title = ?, updated = ? WHERE id = ?`, title, now(), id)
 		s.hub.notify(id, append([]byte{msgTitle}, title...))
+		s.linksWanted(u.OrgID, title)
 	}
 	if role == "owner" {
 		if in.Access != nil && (*in.Access == "private" || *in.Access == "org") {
@@ -219,6 +223,7 @@ func (s *Server) handleDocUpdate(w http.ResponseWriter, r *http.Request, u *User
 			s.hub.rejoin(id, u.ID)
 		}
 	}
+	s.linksChanged(id)
 	s.driveChanged(u.OrgID, change)
 	ok(w, map[string]bool{"ok": true})
 }
@@ -234,6 +239,7 @@ func (s *Server) handleDocDelete(w http.ResponseWriter, r *http.Request, u *User
 	s.w.Exec(`DELETE FROM doc_updates WHERE doc_id = ?`, id)
 	s.w.Exec(`DELETE FROM doc_versions WHERE doc_id = ?`, id)
 	s.w.Exec(`DELETE FROM doc_editors WHERE doc_id = ?`, id)
+	s.linksChanged(id)
 	s.driveChanged(u.OrgID, change)
 	ok(w, map[string]bool{"ok": true})
 }
@@ -650,6 +656,9 @@ func (s *Server) put(rm *room, from *peer, user string, payload []byte) bool {
 	rm.seq = seq
 	rm.updated = t
 	s.noteEditor(rm, user, t)
+	if rm.ordered {
+		s.linksChanged(rm.id)
+	}
 	out := append(varint([]byte{msgUpdate}, uint64(seq)), payload...)
 	for o := range rm.peers {
 		if o == from {

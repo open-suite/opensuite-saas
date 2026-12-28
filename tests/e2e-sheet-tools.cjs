@@ -5,7 +5,8 @@
 // fonts and wrapping, a pivot table that follows its data, find and replace,
 // an Excel download that keeps the filter and validation, and typing a
 // table (the sheet tab's menu, Enter after Tab, paste into a taller
-// selection, fill down, £ amounts). Fails on any console error or failed
+// selection, fill down, £ amounts), and cells that read another
+// spreadsheet. Fails on any console error or failed
 // request.
 //
 //   OS_BASE=... OS_E2E_USER=ada OS_E2E_PASS=... node tests/e2e-sheet-tools.cjs
@@ -378,6 +379,48 @@ async function selectRange(page, a, b) {
     }
     await until(A, () => window.__sheet?.model && window.__sheet.sock?.online, null, 20000)
     ok('copies: a sheet from its tab, notes included, and the whole spreadsheet from the File menu')
+
+    // A formula that reads another spreadsheet, which then follows it, for a
+    // colleague who cannot open that one too; undone, redone, and let go of.
+    const rates = await A.evaluate(async () => (await fetch('/api/v1/documents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'sheet', title: 'E2E rates', content: 'Name,Rate\nAda,50\nBo,60' }) })).json())
+    try {
+      await A.goto(BASE + '/s/' + doc.id)
+      await until(A, () => window.__sheet?.model && window.__sheet.sock?.online && window.__sheet.spreadsheets().some((d) => d.title === 'E2E rates'), null, 20000)
+      await A.click('.sheet-tabs button[aria-label="Add sheet"]')
+      await A.click('.grid-scroll', { position: cell(1, 1) })
+      await A.keyboard.type("='[Nothing here]Sheet1'!A1")
+      await A.keyboard.press('Enter')
+      await A.waitForSelector('.toast:has-text("You have no spreadsheet called")')
+      await A.keyboard.press('Escape')
+      const tab = await A.evaluate(() => window.__sheet.sheets[window.__sheet.sheet].name)
+      const inB = (r, c, want) => until(B, ([tab, r, c, want]) => { const m = window.__sheet.model; const s = m.getWorksheetsProperties().findIndex((x) => x.name === tab); return s >= 0 && m.getFormattedCellValue(s, r, c) === want }, [tab, r, c, want])
+      await A.keyboard.type("='[e2e rates]Sheet1'!B2*2")
+      await A.keyboard.press('Enter')
+      await until(A, () => window.__sheet.model.getFormattedCellValue(window.__sheet.sheet, 1, 1) === '100')
+      await inB(1, 1, '100')
+      await A.click('.grid-scroll', { position: cell(1, 1) })
+      await until(A, () => document.querySelector('input[aria-label="Cell contents"]').value === "='[E2E rates]Sheet1'!B2*2")
+      // Filled down it reads the next row, which is let through as well.
+      await selectRange(A, [1, 1], [1, 2])
+      await A.keyboard.press(mod + '+d')
+      await inB(2, 1, '120')
+      await A.keyboard.press(mod + '+z')
+      await until(A, () => window.__sheet.model.getFormattedCellValue(window.__sheet.sheet, 2, 1) === '')
+      await A.keyboard.press(mod + '+Shift+z')
+      await inB(2, 1, '120')
+      await A.evaluate(async (id) => fetch(`/api/v1/documents/${id}/cells`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ start: 'B2', values: [[70], [80]] }) }), rates.id)
+      await inB(1, 1, '140')
+      await inB(2, 1, '160')
+      await menu(A, 'Data', 'Linked spreadsheets…')
+      await A.waitForSelector('.sl-list .list-row:has-text("E2E rates")')
+      await A.click('.sl-list button:has-text("Keep values only")')
+      await until(A, () => !document.querySelector('.sl-list') && window.__sheet.model.getCellContent(window.__sheet.sheet, 1, 1) === '140')
+      await A.keyboard.press('Escape')
+      await inB(1, 1, '140')
+    } finally {
+      await A.evaluate(async (id) => fetch('/api/docs/' + id, { method: 'DELETE' }), rates.id)
+    }
+    ok('links: a formula reads another spreadsheet and follows it, for a colleague too; filled, undone, and kept as values')
 
     // With one menu open, clicking another opens it.
     await A.click('.mb-btn:text-is("File")')

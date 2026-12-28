@@ -631,6 +631,9 @@ export function matcher({ find, matchCase, wholeCell, regex }) {
 
 // findAll lists matching cells: in what was typed when `formulas` is set,
 // otherwise in what is shown (formulas are then skipped for replacing).
+// opts.shown(formula) is a formula as people type it, and opts.typed(m,
+// formula) the engine's again, or null when it names something that is not
+// there (links to other spreadsheets, sheet-links.js).
 export function findAll(m, opts, sheets) {
   const re = matcher(opts)
   if (!re) return []
@@ -640,8 +643,9 @@ export function findAll(m, opts, sheets) {
     for (let r = 1; r <= e.rows; r++) {
       const cols = m.getColumnsWithData(sheet, r)
       for (const c of [...cols].sort((a, b) => a - b)) {
-        const content = m.getCellContent(sheet, r, c)
-        const formula = content.startsWith('=')
+        const raw = m.getCellContent(sheet, r, c)
+        const formula = raw.startsWith('=')
+        const content = formula && opts.shown ? opts.shown(raw) : raw
         const text = opts.formulas ? content : m.getFormattedCellValue(sheet, r, c)
         re.lastIndex = 0
         if (re.test(text)) out.push({ sheet, r, c, formula, content })
@@ -660,8 +664,10 @@ export function replaceAll(m, opts, sheets) {
   for (const hit of findAll(m, opts, sheets)) {
     if (hit.formula && !opts.formulas) continue
     re.lastIndex = 0
-    const next = hit.content.replace(re, opts.replace ?? '')
-    if (next !== hit.content) {
+    const text = hit.content.replace(re, opts.replace ?? '')
+    if (text !== hit.content) {
+      const next = opts.typed ? opts.typed(m, text) : text
+      if (next === null) continue
       m.setUserInput(hit.sheet, hit.r, hit.c, next)
       n++
     }

@@ -390,6 +390,8 @@ func (s *Server) handleVersionRestore(w http.ResponseWriter, r *http.Request, u 
 	rm.verAt, rm.verSeq = t, last
 	rm.floor = floor
 	s.noteEditor(rm, u.ID, t)
+	s.linksChanged(id)
+	s.linksRestored(id)
 	for p := range rm.peers {
 		p.base = first // what it sends from here on is built on the restored state
 		p.send(append(varint([]byte{msgBase}, uint64(first)), base...))

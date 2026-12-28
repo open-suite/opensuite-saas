@@ -81,6 +81,11 @@ func (s *Server) docState(id string) (st engineState, at int64, found bool) {
 func (s *Server) content(w http.ResponseWriter, r *http.Request, u *User, op string, args any, out any) bool {
 	res, err := s.engine.run(r.Context(), op, args, func(call string, raw json.RawMessage) any {
 		switch call {
+		case "linkFind":
+			var a struct{ Name string }
+			json.Unmarshal(raw, &a)
+			doc, title, problem := s.findSheet(u, a.Name, r.PathValue("id"))
+			return map[string]string{"doc": doc, "title": title, "problem": problem}
 		case "blob":
 			var a struct{ Src string }
 			json.Unmarshal(raw, &a)
@@ -176,6 +181,8 @@ const writeTries = 6
 type engineWrite struct {
 	Update string `json:"update"`
 	Text   string `json:"text"`
+	// What the write made a spreadsheet read from others: link -> areas.
+	Reads map[string][]string `json:"reads"`
 }
 
 // docFor checks access for content operations; need is what the caller wants
@@ -297,7 +304,9 @@ func (s *Server) contentOps() []*apiOp {
 	sheetOp := object(js{
 		"op": enum("What to do.", "format", "clearFormatting", "merge", "unmerge", "freeze", "resize", "insertRows", "deleteRows", "insertColumns", "deleteColumns",
 			"addSheet", "renameSheet", "deleteSheet", "sort", "filter", "removeFilter", "addFilterView", "removeFilterView", "conditionalFormat", "removeConditionalFormat",
-			"validation", "clearValidation", "note", "clearNotes", "addPicture", "removePicture", "pageSetup", "pivot", "updatePivot", "removePivot", "replace"),
+			"validation", "clearValidation", "note", "clearNotes", "addPicture", "removePicture", "pageSetup", "pivot", "updatePivot", "removePivot", "replace", "connectLink", "breakLink"),
+		"link":          str("connectLink, breakLink: the title of a linked spreadsheet (get_sheet_setup). breakLink turns the formulas that read it into the values they show."),
+		"to":            str("connectLink: title or id of the spreadsheet to read instead, which you can open."),
 		"sheet":         str("The sheet this op works on (name or 0-based index); default the request's sheet."),
 		"range":         str("Cells it applies to (format, clearFormatting, merge, unmerge, sort, filter, addFilterView, conditionalFormat, validation, clearValidation, note, clearNotes); addPicture: the cell its corner goes to."),
 		"bold":          boolean("format"),
@@ -381,7 +390,7 @@ func (s *Server) contentOps() []*apiOp {
 			Desc: "Word (.docx), OpenDocument (.odt), Markdown, HTML or text become a document; Excel (.xlsx) or CSV a spreadsheet; PowerPoint (.pptx) a presentation. The request body is the file, or JSON {\"fileId\"} for one in Files or {\"blobId\"} for a mail attachment. " +
 				"`skipped` in the answer lists what the file holds that has no place here and was left out.",
 			Params: []apiParam{query("name", str("The file's name; its extension decides the kind. Default, for a file in Files, its own.")), query("folder", str("Folder to file it in."))},
-			Raw:    "The file's bytes, or JSON {\"fileId\": \"...\"} or {\"blobId\": \"...\", \"group\": \"...\"}.", Result: js{"allOf": []any{ref("Doc"), object(js{"skipped": array(str(""), "What was left out, in words.")})}}, H: s.handleImport},
+			Raw:    "The file's bytes, or JSON {\"fileId\": \"...\"} or {\"blobId\": \"...\", \"group\": \"...\"}.", Result: js{"allOf": []any{ref("Doc"), object(js{"skipped": array(str(""), "What was left out, in words."), "links": array(linkSchema, "For an Excel file with cells that read other files: what each now reads. Those files' spreadsheets are found by name; a link whose problem is unconnected keeps its last values and connects by itself when a spreadsheet of that name is made.")})}}, H: s.handleImport},
 		{Method: "POST", Path: "/api/v1/documents/{id}/copy", ID: "copy_document", Tag: "Documents", Summary: "Make a copy of a document, spreadsheet or presentation", Write: true,
 			Desc:   "A new one of your own with everything in it, comments included; later changes to either do not reach the other. It is shared with no one and has no version history.",
 			Params: []apiParam{id},
@@ -446,7 +455,8 @@ func (s *Server) contentOps() []*apiOp {
 				"csv":      str("The range as CSV."),
 			}), H: s.handleReadCells},
 		{Method: "PUT", Path: "/api/v1/documents/{id}/cells", ID: "write_cells", Tag: "Spreadsheet content", Summary: "Write cells", Write: true,
-			Desc:   "Write a block of values starting at a cell (text starting with = is a formula; null leaves a cell as it is), or paste CSV, or clear a range. Recalculates as typing would, and merges with anyone editing.",
+			Desc: "Write a block of values starting at a cell (text starting with = is a formula; null leaves a cell as it is), or paste CSV, or clear a range. Recalculates as typing would, and merges with anyone editing. " +
+				"A formula reads a cell of another spreadsheet that you can open as ='[Rates]Jan'!C9: its title (or id) in brackets, then the sheet. It then follows that spreadsheet by itself, for everyone who opens this one, as long as you can open the other. `links` in the answer lists those that could not be read, and why.",
 			Params: []apiParam{id},
 			Body: object(js{
 				"sheet":  str("Sheet name or 0-based index; default the first."),
@@ -455,7 +465,7 @@ func (s *Server) contentOps() []*apiOp {
 				"csv":    str("Or CSV to paste at start."),
 				"clear":  str("Or a range to empty, like A1:C9."),
 			}),
-			Result: okResult, H: s.handleWriteCells},
+			Result: linkedResult, H: s.handleWriteCells},
 		{Method: "POST", Path: "/api/v1/documents/{id}/sheets", ID: "add_sheet", Tag: "Spreadsheet content", Summary: "Add a sheet", Write: true,
 			Params: []apiParam{id}, Body: object(js{"name": str("")}, "name"), Result: okResult, H: s.handleAddSheet},
 		{Method: "POST", Path: "/api/v1/documents/{id}/sheets/copy", ID: "copy_sheet", Tag: "Spreadsheet content", Summary: "Copy a sheet, to another spreadsheet or within this one", Write: true,
@@ -470,13 +480,19 @@ func (s *Server) contentOps() []*apiOp {
 			Result: object(js{"name": str("The new sheet's name."), "skipped": array(str(""), "")}), H: s.handleCopySheet},
 		{Method: "GET", Path: "/api/v1/documents/{id}/sheet-setup", ID: "get_sheet_setup", Tag: "Spreadsheet content", Summary: "Read a spreadsheet's filters, rules and pivot tables",
 			Desc:   "Per visible sheet: frozen rows and columns, the filter and its criteria, filter views, conditional formatting rules (with their index for edit_sheet), data validation rules, notes, pictures, page settings and the pivot table the sheet holds, if any.",
-			Params: []apiParam{id}, Result: object(js{"sheets": array(anyObject("{name, frozenRows, frozenColumns, filter, filterViews, conditionalFormats, validation, notes, pictures, page, pivotTable}"), "")}), H: s.handleSheetSetup},
+			Params: []apiParam{id}, Result: object(js{"sheets": array(anyObject("{name, frozenRows, frozenColumns, filter, filterViews, conditionalFormats, validation, notes, pictures, page, pivotTable}"), ""),
+				"linkedSpreadsheets": array(object(js{"title": str(""), "doc": str("Its id; empty when not connected."), "file": str("The file name it had in an Excel file."), "tabs": array(str(""), "Sheets read from it."), "problem": str(linkProblem)}), "Other spreadsheets that formulas here read.")}), H: s.handleSheetSetup},
+		{Method: "POST", Path: "/api/v1/documents/{id}/links/refresh", ID: "refresh_links", Tag: "Spreadsheet content", Summary: "Bring values from linked spreadsheets up to date", Write: true,
+			Desc:   "Formulas that read other spreadsheets follow them by themselves; this does it now and says how each link is.",
+			Params: []apiParam{id},
+			Body:   object(js{"all": boolean("Let this spreadsheet read, with your access, everything its formulas ask for, and connect links by name. Whoever can open it sees those values. Default false: only what has been let through before.")}),
+			Result: object(js{"links": array(linkSchema, "")}), H: s.handleLinksRefresh},
 		{Method: "POST", Path: "/api/v1/documents/{id}/sheet-ops", ID: "edit_sheet", Tag: "Spreadsheet content", Summary: "Format, sort, filter and summarise a spreadsheet", Write: true,
-			Desc: "Applies operations in order, as one change that merges with anyone editing: formatting (font, size, colours, alignment, wrapping, borders, number format), merging, freezing, row and column sizes, inserting and deleting rows and columns, sheets, sorting, filters and filter views, conditional formatting, data validation (dropdowns, checkboxes, number and text rules, help text), notes, pictures, page setup, pivot tables, and find and replace. " +
+			Desc: "Applies operations in order, as one change that merges with anyone editing: formatting (font, size, colours, alignment, wrapping, borders, number format), merging, freezing, row and column sizes, links to other spreadsheets, inserting and deleting rows and columns, sheets, sorting, filters and filter views, conditional formatting, data validation (dropdowns, checkboxes, number and text rules, help text), notes, pictures, page setup, pivot tables, and find and replace. " +
 				"Ranges are A1 notation (\"B2:D9\", \"Sheet2!A1:C5\", \"A:C\", \"2:5\"); columns are letters. Answers with one result per op (a new id, a count, or null).",
 			Params: []apiParam{id},
 			Body:   object(js{"sheet": str("Default sheet for every op: name or 0-based index; default the first."), "ops": array(sheetOp, "")}, "ops"),
-			Result: object(js{"ok": boolean(""), "results": array(anyObject("Per op: null, {id}, {moved}, {replaced} or {id, sheet}."), "")}), H: s.handleEditSheet},
+			Result: object(js{"ok": boolean(""), "results": array(anyObject("Per op: null, {id}, {moved}, {replaced}, {cells} or {id, sheet}."), ""), "links": array(linkSchema, "Links that could not be read, if any.")}), H: s.handleEditSheet},
 		{Method: "GET", Path: "/api/v1/documents/{id}/slides", ID: "read_slides", Tag: "Presentation content", Summary: "Read a presentation",
 			Desc:   "Every slide in order with its layout, notes and elements (text boxes with their text, pictures, lines), and the theme.",
 			Params: []apiParam{id}, Result: anyObject("{theme, slides:[{id, position, layout, notes, elements:[{id, type, role, text, html, x, y, w, h, ...}]}]}"), H: s.handleReadSlides},
@@ -638,6 +654,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *User) {
 	author := map[string]string{"id": u.ID, "name": u.Name}
 	kind, text, update := "doc", "", ""
 	var snap []byte
+	linked := false
 	skipped := []string{}
 	switch ext {
 	case "docx", "odt", "md", "markdown", "html", "htm", "txt":
@@ -670,6 +687,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *User) {
 		var res struct {
 			Snapshot, Text string
 			Skipped        []string
+			Linked         bool
 		}
 		op, args := "sheet.fromXlsx", map[string]any{"xlsx": base64.StdEncoding.EncodeToString(body), "name": title}
 		kind = "sheet"
@@ -684,6 +702,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *User) {
 		snap, _ = base64.StdEncoding.DecodeString(res.Snapshot)
 		text = res.Text
 		skipped = append(skipped, res.Skipped...)
+		linked = res.Linked
 	default:
 		fail(w, 415, "Import .docx, .odt, .md, .html, .txt, .xlsx, .csv or .pptx files.")
 		return
@@ -694,6 +713,14 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *User) {
 		return
 	}
 	s.writeUpdate(u, d.ID, update, &text, 0)
+	links := []sheetLink{}
+	if linked {
+		// The file's cells that read other files read the spreadsheets made
+		// from those, as far as the caller has them.
+		if got, err := s.refreshLinks(r.Context(), u, d.ID, linkGrant{All: true}); err == nil {
+			links = got
+		}
+	}
 	made := s.docFor(r, u, d.ID)
 	if made == nil {
 		fail(w, 500, "storage error")
@@ -701,8 +728,9 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *User) {
 	}
 	ok(w, struct {
 		*docOut
-		Skipped []string `json:"skipped"`
-	}{made, skipped})
+		Skipped []string    `json:"skipped"`
+		Links   []sheetLink `json:"links"`
+	}{made, skipped, links})
 }
 
 // handleDocumentCopy makes a new document of the caller's with everything an
@@ -723,16 +751,21 @@ func (s *Server) handleDocumentCopy(w http.ResponseWriter, r *http.Request, u *U
 		return
 	}
 	var snap []byte
+	linked := false
 	if st.Base != "" || len(st.Updates) > 0 {
 		op := "doc.fold"
 		if kind == "sheet" {
 			op = "sheet.fold"
 		}
-		var res struct{ Snapshot string }
+		var res struct {
+			Snapshot string
+			Linked   bool
+		}
 		if !s.content(w, r, u, op, map[string]any{"state": st}, &res) {
 			return
 		}
 		snap, _ = base64.StdEncoding.DecodeString(res.Snapshot)
+		linked = res.Linked
 	}
 	if strings.TrimSpace(in.Title) == "" {
 		var title string
@@ -751,6 +784,10 @@ func (s *Server) handleDocumentCopy(w http.ResponseWriter, r *http.Request, u *U
 	var words string
 	s.r.QueryRow(`SELECT coalesce(group_concat(body, char(10)), '') FROM doc_text WHERE doc_id = ?`, id).Scan(&words)
 	s.writeUpdate(u, d.ID, "", &words, 0)
+	if linked {
+		s.keepReads(u, id, d.ID)
+		s.refreshLinks(r.Context(), u, d.ID, linkGrant{})
+	}
 	ok(w, s.docFor(r, u, d.ID))
 }
 
@@ -929,7 +966,7 @@ func (s *Server) edit(w http.ResponseWriter, r *http.Request, u *User, op string
 			return
 		}
 		if s.writeUpdate(u, id, res.Update, &res.Text, at) {
-			ok(w, map[string]bool{"ok": true})
+			ok(w, s.withLinks(r, u, id, res.Reads, res.Reads, map[string]any{"ok": true}))
 			return
 		}
 	}
@@ -1161,7 +1198,7 @@ func (s *Server) handleEditSheet(w http.ResponseWriter, r *http.Request, u *User
 			return
 		}
 		if s.writeUpdate(u, id, res.Update, &res.Text, at) {
-			ok(w, map[string]any{"ok": true, "results": res.Results})
+			ok(w, s.withLinks(r, u, id, res.Reads, res.Reads, map[string]any{"ok": true, "results": res.Results}))
 			return
 		}
 	}
@@ -1216,7 +1253,8 @@ func (s *Server) handleCopySheet(w http.ResponseWriter, r *http.Request, u *User
 			return
 		}
 		if s.writeUpdate(u, in.To, res.Update, &res.Text, at) {
-			ok(w, map[string]any{"name": res.Name, "skipped": res.Skipped})
+			s.keepReads(u, id, in.To)
+			ok(w, s.withLinks(r, u, in.To, res.Reads, nil, map[string]any{"name": res.Name, "skipped": res.Skipped}))
 			return
 		}
 	}

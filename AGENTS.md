@@ -1394,6 +1394,20 @@ in its header. What must stay true:
   `skipped`, the parts with no place here in plain words, which the app shows
   and the API returns. A new gap must be counted there, and a new feature that
   reads such a part must stop counting it (`tests/sheet-xlsx-unit.mjs`).
+- A formula that reads another spreadsheet (`='[Rates]Jan'!C9`) is kept as one
+  that reads a hidden `_link_` sheet holding the last values of just the cells
+  used (`web/src/apps/sheet-links.js`), so formulas shown or typed anywhere go
+  through `shownFormula`/`typedFormula` (`Sheet.content`, not
+  `getCellContent`). The server brings the values and decides what may be read
+  (`server/links.go`). Never let the workbook's own data decide that, and
+  never let opening a spreadsheet let anything through: an editor can plant a
+  link to a colleague's private file and wait. A person lets through only the
+  areas they add themselves (`Sheet.bring`, `reads` in the headless answers),
+  kept in `sheet_links` and good while they can still open the source.
+- The engine keeps every text ever typed and writes them all to an .xlsx;
+  `forgetStrings` in `sheet-xlsx.js` empties those no cell shows.
+- Many engine calls in one action go inside `together` (one recalculation):
+  200 linked values took 330 ms without it and 2 with.
 - Within a workbook a sheet is copied with the engine's `duplicateSheet`
   (10 ms for 2,000 rows, and an 8-byte diff); the clipboard copy in
   `sheet-copy.js` takes over 100 ms and is only for the server, which copies
