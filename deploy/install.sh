@@ -85,6 +85,8 @@ put() {
   cat > "$tmp"
   if [ -f "$1" ] && cmp -s "$tmp" "$1"; then
     rm -f "$tmp"
+    chown "$3" "$1"
+    chmod "$2" "$1"
     return 1
   fi
   install -m "$2" -o "${3%%:*}" -g "${3##*:}" "$tmp" "$1"
