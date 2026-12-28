@@ -6,7 +6,7 @@ import {
   Strikethrough, AlignLeft, AlignCenter, AlignRight, Merge, Grid2x2, ChartColumn, Plus, Rows3, Columns3, TableProperties, Search,
   Replace, Snowflake, ArrowDownAZ, ArrowUpZA, ListFilter, Filter, Eye, ShieldCheck, Palette, Table2, SquareCheck, ChevronDownSquare,
   Paintbrush, WrapText, ArrowDownToLine, ArrowRightToLine, MoveHorizontal, MoveVertical, Type, AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
-  ImagePlus, StickyNote,
+  ImagePlus, StickyNote, CopyPlus,
 } from 'lucide-preact'
 import { keys } from '../menubar.jsx'
 import { colName } from './sheet-data.js'
@@ -43,6 +43,7 @@ export function sheetMenus(a) {
     { label: 'File', items: [
       { label: 'Share', icon: Users, onSelect: a.share },
       { divider: true },
+      { label: 'Make a copy', icon: CopyPlus, disabled: off, onSelect: a.makeCopy },
       { label: 'Download', icon: FileDown, disabled: off, items: [
         { label: 'Microsoft Excel (.xlsx)', onSelect: a.exportXlsx },
         { label: 'Comma-separated values (.csv, this sheet)', onSelect: a.exportCsv },

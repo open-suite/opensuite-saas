@@ -226,6 +226,17 @@ var rawInput = js{
 	"contentType":   str("Its content type, like application/pdf. Default from the file name."),
 }
 
+// byRef is what a tool takes instead of a raw body: a file that is already
+// here, by id. It reaches the operation as a JSON body.
+var byRef = map[string]js{
+	"send_chat_file": {"fileId": str("Or share a file from Files by its id.")},
+	"import_document": {
+		"fileId": str("Or import a file from Files by its id. For a file on someone's computer, create_upload_link gets it there."),
+		"blobId": str("Or import a mail attachment by its blobId; give its name too."),
+		"group":  str("With blobId: the group whose mailbox the attachment is in; absent for your own."),
+	},
+}
+
 func toolSchema(op *apiOp) js {
 	props := js{}
 	var required []string
@@ -253,8 +264,8 @@ func toolSchema(op *apiOp) js {
 		for k, v := range rawInput {
 			props[k] = v
 		}
-		if op.ID == "send_chat_file" {
-			props["fileId"] = str("Or share a file from Files by its id.")
+		for k, v := range byRef[op.ID] {
+			props[k] = v
 		}
 	}
 	schema := js{"type": "object", "properties": props}
@@ -355,11 +366,16 @@ func (s *Server) runOp(r *http.Request, u *User, g *Grant, op *apiOp, args map[s
 	case op.Raw != "":
 		text, isText := args["text"].(string)
 		enc, isB64 := args["contentBase64"].(string)
-		fileID, isFile := args["fileId"].(string)
+		refs := map[string]any{}
+		for k := range byRef[op.ID] {
+			if v, given := args[k].(string); given && v != "" {
+				refs[k] = v
+			}
+		}
 		switch {
-		case isFile && op.ID == "send_chat_file":
-			b, _ := json.Marshal(map[string]string{"fileId": fileID})
-			body, ctype = bytes.NewReader(b), "application/json"
+		case len(refs) > 0:
+			b, _ := json.Marshal(refs)
+			body = bytes.NewReader(b)
 		case isB64:
 			data, err := base64.StdEncoding.DecodeString(enc)
 			if err != nil {
@@ -369,10 +385,13 @@ func (s *Server) runOp(r *http.Request, u *User, g *Grant, op *apiOp, args map[s
 		case isText:
 			body = strings.NewReader(text)
 		default:
-			return nil, "Give the content as text or contentBase64."
+			if byRef[op.ID] != nil {
+				return nil, "Give the content as text or contentBase64, or a file by its fileId."
+			}
+			return nil, "Give the content as text or contentBase64. For a file too large for that, use create_upload_link."
 		}
 		ctype, _ = args["contentType"].(string)
-		if ctype == "" && isFile {
+		if len(refs) > 0 {
 			ctype = "application/json"
 		}
 	}

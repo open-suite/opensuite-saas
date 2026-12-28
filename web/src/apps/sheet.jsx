@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import {
   ArrowLeft, Undo2, Redo2, Bold, Italic, Underline, Strikethrough, Baseline, PaintBucket, AlignLeft, AlignCenter, AlignRight,
   Grid2x2, Users, Trash2, Plus, FileX2, Merge, Pencil, ChartColumn, Paintbrush, WrapText, Filter, AlignVerticalJustifyStart,
-  AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
+  AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, CopyPlus,
 } from 'lucide-preact'
 import './sheet.css'
 import { user, docs, upsertDoc, toast, docsKnown } from '../lib/store.js'
@@ -15,11 +15,12 @@ import { cx, debounce, download, pickFile } from '../lib/util.js'
 import { imageBytes } from '../lib/pictures.js'
 import { Avatar, Button, Empty, IconButton, Menu, Popover, Swatches, inkColors, markColors, keepFocus } from '../ui.jsx'
 import { MenuBar } from '../menubar.jsx'
-import { ShareDialog, toBase64 } from './docs.jsx'
+import { ShareDialog, copyDoc, toBase64 } from './docs.jsx'
 import { Sheet, colName, prewarmSheets, keepImported } from './sheet-core.js'
 import { addSheet as appendSheet, extent, values, sheetNameProblem } from './sheet-data.js'
 import { formats, fonts, sizes } from './sheet-format.js'
 import { sheetMenus } from './sheet-menus.jsx'
+import { copySheet } from './sheet-copy.js'
 import { setFilter, removeFilter, dataBlock, pivotOn } from './sheet-meta.js'
 import { FilterMenu, ListMenu, NoteMenu, SheetTip, SortDialog, ViewBar, newView, ValidationPanel, CondPanel, PivotCreate, PivotPanel, FindDialog, SizeDialog } from './sheet-panels.jsx'
 import { ChartLayer, ChartPanel, insertChart, readCharts, removeChart, insertPicture, readPictures, removePicture } from './charts.jsx'
@@ -350,6 +351,17 @@ export default function SheetView({ id }) {
     wrap.current.focus()
   }
   const focusGrid = () => wrap.current?.focus()
+  const makeCopy = () => {
+    if (live.draft !== null) live.commit()
+    const bytes = live.model.toBytes()
+    copyDoc(doc, bytes, (copy) => keepImported(copy, bytes))
+  }
+  const duplicateSheet = (i) => {
+    const made = live.act((m) => copySheet(m, i, m))
+    if (!made) return
+    live.useSheet(made.sheet)
+    if (made.skipped.length) toast(`Not copied: ${made.skipped.join(', ')}.`)
+  }
   // The toolbar's filter button: on with the data around the selection, or off.
   const toggleFilter = () => {
     if (live.view) return openView(null)
@@ -424,7 +436,7 @@ export default function SheetView({ id }) {
           <MenuBar menus={sheetMenus({
             doc, live, canEdit: !!live?.canEdit, past, me,
             share: () => setShare(true), rename: () => titleInput.current?.select(), history: openHistory, exportXlsx, exportCsv,
-            trash: () => { trashDoc(doc); navigate('/docs') }, chart: newChart, picture: newPicture, note: editNote, addSheet, focusGrid,
+            trash: () => { trashDoc(doc); navigate('/docs') }, makeCopy, chart: newChart, picture: newPicture, note: editNote, addSheet, focusGrid,
             dialog: setDialog, panel: openPanel, toggleFilter, openView, newView: () => { const v = newView(live); if (v) openView(v) },
           })} />
         </div>
@@ -480,6 +492,7 @@ export default function SheetView({ id }) {
                   onDblClick={() => live.canEdit && setRenaming({ i, name: sh.name })}>{sh.name}</button>
               } items={[
                 { label: 'Rename', icon: Pencil, onSelect: () => setRenaming({ i, name: sh.name }) },
+                { label: 'Duplicate', icon: CopyPlus, onSelect: () => duplicateSheet(i) },
                 { label: 'Delete sheet', icon: Trash2, danger: true, disabled: shown.length < 2, onSelect: () => dropSheet(i) },
               ]} />
             )))}

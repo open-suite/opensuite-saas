@@ -378,10 +378,15 @@ func (s *Server) contentOps() []*apiOp {
 			}, "kind"),
 			Result: ref("Doc"), H: s.handleDocumentCreate},
 		{Method: "POST", Path: "/api/v1/documents/import", ID: "import_document", Tag: "Documents", Summary: "Import a file as a new document", Write: true,
-			Desc: "Word (.docx), OpenDocument (.odt), Markdown, HTML or text become a document; Excel (.xlsx) or CSV a spreadsheet; PowerPoint (.pptx) a presentation. The request body is the file. " +
+			Desc: "Word (.docx), OpenDocument (.odt), Markdown, HTML or text become a document; Excel (.xlsx) or CSV a spreadsheet; PowerPoint (.pptx) a presentation. The request body is the file, or JSON {\"fileId\"} for one in Files or {\"blobId\"} for a mail attachment. " +
 				"`skipped` in the answer lists what the file holds that has no place here and was left out.",
-			Params: []apiParam{query("name", str("The file's name; its extension decides the kind.")), query("folder", str("Folder to file it in."))},
-			Raw:    "The file's bytes.", Result: js{"allOf": []any{ref("Doc"), object(js{"skipped": array(str(""), "What was left out, in words.")})}}, H: s.handleImport},
+			Params: []apiParam{query("name", str("The file's name; its extension decides the kind. Default, for a file in Files, its own.")), query("folder", str("Folder to file it in."))},
+			Raw:    "The file's bytes, or JSON {\"fileId\": \"...\"} or {\"blobId\": \"...\", \"group\": \"...\"}.", Result: js{"allOf": []any{ref("Doc"), object(js{"skipped": array(str(""), "What was left out, in words.")})}}, H: s.handleImport},
+		{Method: "POST", Path: "/api/v1/documents/{id}/copy", ID: "copy_document", Tag: "Documents", Summary: "Make a copy of a document, spreadsheet or presentation", Write: true,
+			Desc:   "A new one of your own with everything in it, comments included; later changes to either do not reach the other. It is shared with no one and has no version history.",
+			Params: []apiParam{id},
+			Body:   object(js{"title": str("Default \"Copy of\" and its title."), "folder": str("Folder to file it in; absent for your top level.")}),
+			Result: ref("Doc"), H: s.handleDocumentCopy},
 		{Method: "GET", Path: "/api/v1/documents/{id}/export", ID: "export_document", Tag: "Documents", Summary: "Download a document as a file",
 			Desc:   "Documents: docx, odt, md, html or txt. Spreadsheets: xlsx or csv (one sheet). Presentations: pptx.",
 			Params: []apiParam{id, query("format", enum("File format.", "docx", "odt", "md", "html", "txt", "xlsx", "csv", "pptx")), query("sheet", str("For csv: the sheet's name or 0-based index."))},
@@ -453,6 +458,16 @@ func (s *Server) contentOps() []*apiOp {
 			Result: okResult, H: s.handleWriteCells},
 		{Method: "POST", Path: "/api/v1/documents/{id}/sheets", ID: "add_sheet", Tag: "Spreadsheet content", Summary: "Add a sheet", Write: true,
 			Params: []apiParam{id}, Body: object(js{"name": str("")}, "name"), Result: okResult, H: s.handleAddSheet},
+		{Method: "POST", Path: "/api/v1/documents/{id}/sheets/copy", ID: "copy_sheet", Tag: "Spreadsheet content", Summary: "Copy a sheet, to another spreadsheet or within this one", Write: true,
+			Desc: "Copies the sheet whole: values, formulas, formatting, sizes, filters, rules, notes, pictures and charts. Formulas that read another sheet work once the other spreadsheet has a sheet of that name, so copy those too. " +
+				"`skipped` in the answer lists what could not come along.",
+			Params: []apiParam{id},
+			Body: object(js{
+				"sheet": js{"type": []string{"string", "integer"}, "description": "The sheet's name or 0-based index; default the first."},
+				"to":    str("Id of the spreadsheet to copy it to, which you can edit; it goes at the end. Default this one, just after the original."),
+				"name":  str("What to call the copy; default its own name, numbered if that is taken."),
+			}),
+			Result: object(js{"name": str("The new sheet's name."), "skipped": array(str(""), "")}), H: s.handleCopySheet},
 		{Method: "GET", Path: "/api/v1/documents/{id}/sheet-setup", ID: "get_sheet_setup", Tag: "Spreadsheet content", Summary: "Read a spreadsheet's filters, rules and pivot tables",
 			Desc:   "Per visible sheet: frozen rows and columns, the filter and its criteria, filter views, conditional formatting rules (with their index for edit_sheet), data validation rules, notes, pictures, page settings and the pivot table the sheet holds, if any.",
 			Params: []apiParam{id}, Result: object(js{"sheets": array(anyObject("{name, frozenRows, frozenColumns, filter, filterViews, conditionalFormats, validation, notes, pictures, page, pivotTable}"), "")}), H: s.handleSheetSetup},
@@ -540,15 +555,82 @@ func (s *Server) handleDocCreated(w http.ResponseWriter, r *http.Request, u *Use
 	fail(w, 500, "storage error")
 }
 
-func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *User) {
-	name := cleanName(r.URL.Query().Get("name"))
-	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
-	title := strings.TrimSuffix(name, filepath.Ext(name))
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 40<<20))
-	if err != nil {
+const maxImport = 40 << 20
+
+// importSource is the file to import: the request's body, a file in Files
+// or a mail attachment. It answers the request itself when there is none.
+func (s *Server) importSource(w http.ResponseWriter, r *http.Request, u *User) (name string, body []byte, found bool) {
+	name = r.URL.Query().Get("name")
+	var from io.Reader = r.Body
+	if mt, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";"); strings.TrimSpace(mt) == "application/json" {
+		var in struct{ FileID, BlobID, Group string }
+		if readJSON(r, &in) != nil || (in.FileID == "") == (in.BlobID == "") {
+			fail(w, 400, "Send the file's bytes, or one of fileId and blobId.")
+			return "", nil, false
+		}
+		if in.FileID != "" {
+			role, n, trashed := s.nodeRole(u, in.FileID)
+			if n == nil || role == "" || trashed || n.Kind != "file" {
+				fail(w, 404, "That file doesn't exist.")
+				return "", nil, false
+			}
+			f, err := os.Open(s.filePath(n.ID))
+			if err != nil {
+				fail(w, 404, "That file doesn't exist.")
+				return "", nil, false
+			}
+			defer f.Close()
+			if from = f; name == "" {
+				name = n.Name
+			}
+		} else {
+			if !u.MailReady || s.cfg.MailURL == "" {
+				fail(w, 503, "Your mailbox is being set up.")
+				return "", nil, false
+			}
+			if name == "" {
+				fail(w, 400, "Give the attachment's name too.")
+				return "", nil, false
+			}
+			r.URL.RawQuery = url.Values{"name": {name}, "folder": {r.URL.Query().Get("folder")}, "group": {in.Group}}.Encode()
+			acct, code, msg := s.mailAccount(r, u)
+			if code != 0 {
+				fail(w, code, msg)
+				return "", nil, false
+			}
+			res, err := s.mailBlob(r.Context(), u, acct, in.BlobID)
+			if err != nil {
+				fail(w, 502, "The mail service is not responding.")
+				return "", nil, false
+			}
+			defer res.Body.Close()
+			if res.StatusCode != 200 {
+				fail(w, 404, "That attachment is no longer available.")
+				return "", nil, false
+			}
+			from = res.Body
+		}
+	}
+	body, err := io.ReadAll(io.LimitReader(from, maxImport+1))
+	switch {
+	case err != nil:
+		fail(w, 400, "The file could not be read to its end.")
+	case len(body) > maxImport:
 		fail(w, 413, "That file is too large (40 MB limit).")
+	default:
+		return cleanName(name), body, true
+	}
+	return "", nil, false
+}
+
+func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *User) {
+	name, body, found := s.importSource(w, r, u)
+	if !found {
 		return
 	}
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
+	title := strings.TrimSuffix(name, filepath.Ext(name))
+	var err error
 	if !s.lim.allow("convert:"+u.ID, 30, time.Minute) {
 		fail(w, 429, "Too many conversions. Try again in a minute.")
 		return
@@ -621,6 +703,55 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *User) {
 		*docOut
 		Skipped []string `json:"skipped"`
 	}{made, skipped})
+}
+
+// handleDocumentCopy makes a new document of the caller's with everything an
+// existing one holds.
+func (s *Server) handleDocumentCopy(w http.ResponseWriter, r *http.Request, u *User) {
+	kind, allowed := s.contentDoc(w, r, u, "", "read")
+	if !allowed {
+		return
+	}
+	var in struct{ Title, Folder string }
+	if readJSON(r, &in) != nil {
+		fail(w, 400, "bad request")
+		return
+	}
+	id := r.PathValue("id")
+	st, found := s.stateOf(w, id)
+	if !found {
+		return
+	}
+	var snap []byte
+	if st.Base != "" || len(st.Updates) > 0 {
+		op := "doc.fold"
+		if kind == "sheet" {
+			op = "sheet.fold"
+		}
+		var res struct{ Snapshot string }
+		if !s.content(w, r, u, op, map[string]any{"state": st}, &res) {
+			return
+		}
+		snap, _ = base64.StdEncoding.DecodeString(res.Snapshot)
+	}
+	if strings.TrimSpace(in.Title) == "" {
+		var title string
+		s.r.QueryRow(`SELECT title FROM docs WHERE id = ?`, id).Scan(&title)
+		if title == "" {
+			title = "Untitled"
+		}
+		in.Title = "Copy of " + title
+	}
+	d, code, msg := s.createDoc(u, "", kind, in.Title, in.Folder, snap)
+	if code != 0 {
+		fail(w, code, msg)
+		return
+	}
+	// It is found by the same words as the original.
+	var words string
+	s.r.QueryRow(`SELECT coalesce(group_concat(body, char(10)), '') FROM doc_text WHERE doc_id = ?`, id).Scan(&words)
+	s.writeUpdate(u, d.ID, "", &words, 0)
+	ok(w, s.docFor(r, u, d.ID))
 }
 
 // readText returns a text document in a format; inline puts pictures inside
@@ -1031,6 +1162,61 @@ func (s *Server) handleEditSheet(w http.ResponseWriter, r *http.Request, u *User
 		}
 		if s.writeUpdate(u, id, res.Update, &res.Text, at) {
 			ok(w, map[string]any{"ok": true, "results": res.Results})
+			return
+		}
+	}
+	busy(w)
+}
+
+// handleCopySheet copies one sheet to the end of another spreadsheet, or of
+// its own.
+func (s *Server) handleCopySheet(w http.ResponseWriter, r *http.Request, u *User) {
+	var in struct {
+		Sheet    json.RawMessage
+		To, Name string
+	}
+	if readJSON(r, &in) != nil {
+		fail(w, 400, "bad request")
+		return
+	}
+	id := r.PathValue("id")
+	if _, allowed := s.contentDoc(w, r, u, "sheet", "read"); !allowed {
+		return
+	}
+	args := map[string]any{"name": in.Name}
+	if len(in.Sheet) > 0 {
+		args["sheet"] = in.Sheet
+	}
+	if in.To == "" {
+		in.To = id
+	}
+	if in.To != id {
+		from, found := s.stateOf(w, id)
+		if !found {
+			return
+		}
+		args["from"] = from
+	}
+	r.SetPathValue("id", in.To)
+	if _, allowed := s.contentDoc(w, r, u, "sheet", "edit"); !allowed {
+		return
+	}
+	for range writeTries {
+		st, at, found := s.stateAt(w, in.To)
+		if !found {
+			return
+		}
+		args["state"] = st
+		var res struct {
+			engineWrite
+			Name    string   `json:"name"`
+			Skipped []string `json:"skipped"`
+		}
+		if !s.content(w, r, u, "sheet.copySheet", args, &res) {
+			return
+		}
+		if s.writeUpdate(u, in.To, res.Update, &res.Text, at) {
+			ok(w, map[string]any{"name": res.Name, "skipped": res.Skipped})
 			return
 		}
 	}

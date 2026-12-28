@@ -389,6 +389,13 @@ func (s *Server) routes() http.Handler {
 	s.routesOAuth(m)
 	m.HandleFunc("/mcp", s.handleMCP)
 
+	// upload links are open to whoever holds one (uploadlink.go)
+	for _, path := range []string{"/api/upload/{token}", "/api/upload/{token}/{name}"} {
+		m.HandleFunc("GET "+path, s.handleUploadLinkUse)
+		m.HandleFunc("POST "+path, s.handleUploadLinkUse)
+		m.HandleFunc("PUT "+path, s.handleUploadLinkUse)
+	}
+
 	// ACME HTTP-01 and nginx on-demand hooks
 	m.HandleFunc("GET /.well-known/acme-challenge/{token}", s.tls.handleChallenge)
 	m.HandleFunc("GET /.well-known/matrix/client", s.handleWellKnownClient)

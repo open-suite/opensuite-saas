@@ -3,7 +3,7 @@
 import {
   Users, FileDown, FileUp, Printer, Pencil, Trash2, Undo2, Redo2, Scissors, Copy, ClipboardPaste, Files, Play, AppWindow, StickyNote,
   Plus, Type, Square, Squircle, Circle, Minus, MoveRight, ImagePlus, Bold, Italic, Underline, List, ListOrdered, BringToFront, SendToBack,
-  ArrowUp, ArrowDown, LayoutTemplate, Sparkles, Palette,
+  ArrowUp, ArrowDown, LayoutTemplate, Sparkles, Palette, CopyPlus,
 } from 'lucide-preact'
 import { keys } from '../menubar.jsx'
 import { layouts, layoutIds, themes, themeIds } from './slides-model.js'
@@ -21,6 +21,7 @@ export function slideMenus(a) {
     { label: 'File', items: [
       { label: 'Share', icon: Users, onSelect: a.share },
       { divider: true },
+      { label: 'Make a copy', icon: CopyPlus, disabled: !deck, onSelect: a.makeCopy },
       { label: 'Download', icon: FileDown, disabled: !deck, items: [
         { label: 'Microsoft PowerPoint (.pptx)', onSelect: a.exportPptx },
         { label: 'PDF (print and save as PDF)', onSelect: a.print },

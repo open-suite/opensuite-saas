@@ -18,12 +18,12 @@ import { syncFiles } from '../lib/files.js'
 import { renameDoc, trashDoc } from '../lib/docs.js'
 import { cx, debounce, download, pickFile, idle } from '../lib/util.js'
 import { Avatar, Button, Empty, IconButton, Menu, Modal, keepFocus } from '../ui.jsx'
-import { ShareDialog } from './docs.jsx'
+import { ShareDialog, copyDoc } from './docs.jsx'
 import {
   W, H, themes, themeIds, fonts, fontKey, layouts, layoutIds, tokenLabels, palette, fontSizes, roleStyle, resolve,
   isLine, isShape, outer, union, shifted, resized, snap, rotate,
 } from './slides-model.js'
-import { Deck, prewarm, warmOne } from './slides-core.js'
+import { Deck, prewarm, warmOne, keepWarm } from './slides-core.js'
 import { uploadImage, imageData } from '../lib/pictures.js'
 import { isBlank } from './slides-text.js'
 import { SlideView } from './slides-render.jsx'
@@ -931,7 +931,10 @@ export default function SlidesView({ id }) {
           </div>
           <MenuBar menus={slideMenus({
             doc, deck, canEdit, notes, clip,
-            share: () => setShare(true), rename: () => titleInput.current?.select(), print: () => printDeck(deck), exportPptx, importPptx,
+            share: () => setShare(true), rename: () => titleInput.current?.select(), print: () => printDeck(deck), makeCopy: () => {
+              const state = deck.whole()
+              copyDoc(doc, state, (copy) => keepWarm(copy, state))
+            }, exportPptx, importPptx,
             trash: () => { trashDoc(doc); navigate('/docs') }, present, toggleNotes: () => setNotes(!notes), image: () => pickImage(), copy: copyNow,
           })} />
         </div>

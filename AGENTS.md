@@ -871,6 +871,11 @@ the boundary (`server/chat.go`, `chatgate.go`; tests in `chat_test.go`).
   pushed. OAuth follows the same revision: protected resource metadata,
   RFC 8414 metadata, Client ID Metadata Documents (fetched only from public
   addresses), dynamic registration, PKCE S256 only, `iss` in the response.
+- **Files over MCP**: an assistant can rarely put a whole file in a call, so
+  a tool that takes one also takes it by id (`byRef` in `mcp.go`), and
+  `create_upload_link` (`uploadlink.go`) makes a signed 30-minute address
+  anyone can add files at, as the person who made it. nginx caps those at
+  50 MB on servers whose `opensuite.conf` predates 28 December 2026.
 - **Demo reset** revokes every token and connection of the demo
   organisation's seed people and removes agents with the other members.
 - **Tests**: `server/api_test.go`, `content_test.go` (needs Node and the
@@ -1389,6 +1394,11 @@ in its header. What must stay true:
   `skipped`, the parts with no place here in plain words, which the app shows
   and the API returns. A new gap must be counted there, and a new feature that
   reads such a part must stop counting it (`tests/sheet-xlsx-unit.mjs`).
+- Within a workbook a sheet is copied with the engine's `duplicateSheet`
+  (10 ms for 2,000 rows, and an 8-byte diff); the clipboard copy in
+  `sheet-copy.js` takes over 100 ms and is only for the server, which copies
+  between workbooks. What is kept in the hidden sheets is copied there for
+  both, so a new kind of item must work in `copySheet`.
 - The engine keeps one undo step per call; `Sheet.act` counts calls through a
   proxy so Undo takes back a whole action (a sort is one paste per row).
   New read-only engine methods must match `READS` in `sheet-core.js`, or

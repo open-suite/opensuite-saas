@@ -17,6 +17,12 @@ import (
 // `npm --prefix web run build` into web/dist-headless. It needs Node.
 func withEngine(t *testing.T) (*httptest.Server, *client, string) {
 	t.Helper()
+	_, ts, a, tok := withEngineServer(t)
+	return ts, a, tok
+}
+
+func withEngineServer(t *testing.T) (*Server, *httptest.Server, *client, string) {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("content engine tests need node on PATH")
@@ -29,7 +35,7 @@ func withEngine(t *testing.T) (*httptest.Server, *client, string) {
 	t.Cleanup(func() { s.engine.mu.Lock(); s.engine.stop(); s.engine.mu.Unlock() })
 	a := newClient(t, ts)
 	a.signup("Alpha", "alice")
-	return ts, a, a.token("content", false)
+	return s, ts, a, a.token("content", false)
 }
 
 // A text document written through the API merges with a live editor: an

@@ -316,6 +316,12 @@ export class Deck {
     return this.sock.pending.size === 0 && this.queue.length === 0
   }
 
+  // whole is all of the presentation as one state, with what is being typed.
+  whole() {
+    this.stopEdit()
+    return Y.encodeStateAsUpdate(this.ydoc)
+  }
+
   close() {
     this.stopEdit()
     this.closed = true

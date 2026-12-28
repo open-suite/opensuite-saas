@@ -5,7 +5,7 @@ import {
   MessageSquare, Hash, ImagePlus, Table, Link2, Minus, FileText, Superscript, ListTree, MessageSquarePlus, Bold, Italic, Underline,
   Strikethrough, Code, Pilcrow, Heading1, Heading2, Heading3, Quote, Code2, Type, AlignLeft, AlignCenter, AlignRight, AlignJustify,
   IndentIncrease, IndentDecrease, List, ListOrdered, ListChecks, RemoveFormatting, Rows3, Columns3, Image as ImageIcon, LayoutPanelTop,
-  Baseline, Highlighter,
+  Baseline, Highlighter, CopyPlus,
 } from 'lucide-preact'
 import { keys } from '../menubar.jsx'
 import { fonts, fontSizes } from './doc-format.js'
@@ -32,6 +32,7 @@ export function docMenus(a) {
       { label: 'Share', icon: Users, onSelect: a.share },
       { divider: true },
       a.canEdit && { label: 'Version history', icon: History, hint: keys('Mod+Alt+Shift+H'), onSelect: a.history },
+      { label: 'Make a copy', icon: CopyPlus, disabled: !e, onSelect: a.makeCopy },
       { label: 'Download', icon: FileDown, disabled: !e, items: [
         { label: 'Microsoft Word (.docx)', onSelect: () => a.download('docx') },
         { label: 'OpenDocument (.odt)', onSelect: () => a.download('odt') },

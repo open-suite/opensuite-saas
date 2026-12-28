@@ -269,7 +269,7 @@ func (s *Server) adminOps() []*apiOp {
 	return []*apiOp{
 		{Method: "GET", Path: "/api/v1/admin/overview", ID: "admin_overview", Tag: "Administration", Summary: "Organisation overview", Admin: true,
 			Desc:   "People, removals still completing, members without a mailbox yet, custom domains, storage used and the plan's limits.",
-			Result: object(js{"people": array(ref("Person"), ""), "removing": array(ref("Removal"), "People and agents whose removal is not finished."), "noMailbox": array(str(""), "Ids of members the mail service has not made a mailbox for yet. It is tried again by itself."),"domains": array(ref("Domain"), ""), "usage": anyObject("Bytes used."), "limits": anyObject("The plan's limits."), "plan": str("")}),
+			Result: object(js{"people": array(ref("Person"), ""), "removing": array(ref("Removal"), "People and agents whose removal is not finished."), "noMailbox": array(str(""), "Ids of members the mail service has not made a mailbox for yet. It is tried again by itself."), "domains": array(ref("Domain"), ""), "usage": anyObject("Bytes used."), "limits": anyObject("The plan's limits."), "plan": str("")}),
 			H:      s.handleAdminOverview},
 		{Method: "POST", Path: "/api/v1/admin/people", ID: "admin_add_person", Tag: "Administration", Summary: "Add a person or an agent", Admin: true, Write: true,
 			Desc: "Adds a person (who gets a temporary password to change at first sign-in) or, with `agent`, an agent: a member without a password that acts only through API tokens. " +
@@ -379,6 +379,11 @@ func (s *Server) fileOps() []*apiOp {
 				query("folder", str("Folder id; absent for your top level.")),
 			},
 			Raw: "The file's bytes.", Result: ref("Node"), H: s.handleUploadV1},
+		{Method: "POST", Path: "/api/v1/files/upload-links", ID: "create_upload_link", Tag: "Files", Summary: "Make a link files can be uploaded with", Write: true,
+			Desc: "For files too large to put in a call. The link works for 30 minutes without signing in, only to add files, as you: a person opens it and picks files, or a program sends one with `curl -T report.xlsx <url>/` (the answer has the file's id). " +
+				"Then use the file by its id, for example with import_document. After a person has used it, list_files shows what arrived.",
+			Body:   object(js{"folder": str("Folder id the files go in; absent for your top level.")}),
+			Result: object(js{"url": str(""), "expires": integer("Unix time it stops working.")}), H: s.handleUploadLink},
 		{Method: "POST", Path: "/api/v1/files/folders", ID: "create_folder", Tag: "Files", Summary: "Create a folder", Write: true,
 			Body: object(js{"name": str(""), "parent": str("Parent folder id; absent for your top level.")}, "name"), Result: ref("Node"), H: s.handleFolderCreate},
 		{Method: "PATCH", Path: "/api/v1/files/{id}", ID: "update_file", Tag: "Files", Summary: "Rename, move, trash, share or publish a file or folder", Write: true,
