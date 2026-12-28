@@ -228,7 +228,7 @@ func senderName(org, group string) string {
 // uses its calendars: those are not part of a shared inbox.
 var (
 	groupReading = []string{"Mailbox/get", "Mailbox/changes", "Mailbox/query", "Mailbox/queryChanges", "Email/get", "Email/changes",
-		"Email/query", "Email/queryChanges", "Thread/get", "Thread/changes", "SearchSnippet/get", "Core/echo"}
+		"Email/query", "Email/queryChanges", "Thread/get", "Thread/changes", "SearchSnippet/get"}
 	groupWriting = []string{"Email/set", "Identity/get", "EmailSubmission/get", "EmailSubmission/changes", "EmailSubmission/query",
 		"EmailSubmission/queryChanges", "EmailSubmission/set"}
 )
