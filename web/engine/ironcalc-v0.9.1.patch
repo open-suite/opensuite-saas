@@ -1,0 +1,676 @@
+diff --git a/base/src/formatter/format.rs b/base/src/formatter/format.rs
+index 9da3a79..c7f7820 100644
+--- a/base/src/formatter/format.rs
++++ b/base/src/formatter/format.rs
+@@ -10,6 +10,8 @@ use super::{
+     parser::{ParsePart, Parser, TextToken},
+ };
+ 
++const MILLISECONDS_PER_DAY: f64 = 86_400_000.0;
++
+ pub struct Formatted {
+     pub color: Option<i32>,
+     pub text: String,
+@@ -170,11 +172,49 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
+         ParsePart::Date(p) => {
+             let tokens = &p.tokens;
+             let mut text = "".to_string();
+-            let time_fract = value.fract();
+-            let hours = (time_fract * 24.0).floor();
+-            let minutes = ((time_fract * 24.0 - hours) * 60.0).floor();
+-            let seconds = ((((time_fract * 24.0 - hours) * 60.0) - minutes) * 60.0).round();
+-            let date = from_excel_date(value as i64).ok();
++            // The time is taken apart from whole milliseconds, as Excel does:
++            // 11:54 is stored as 0.49583333333333335 or a hair less, and
++            // cutting that down would show 11:53. A format with seconds
++            // shows the nearest one.
++            let has_seconds = tokens.iter().any(|t| {
++                matches!(
++                    t,
++                    TextToken::Second
++                        | TextToken::SecondPadded
++                        | TextToken::ElapsedSecond
++                        | TextToken::ElapsedSecondPadded
++                )
++            });
++            let has_date = tokens.iter().any(|t| {
++                matches!(
++                    t,
++                    TextToken::Day
++                        | TextToken::DayPadded
++                        | TextToken::DayNameShort
++                        | TextToken::DayName
++                        | TextToken::Month
++                        | TextToken::MonthPadded
++                        | TextToken::MonthNameShort
++                        | TextToken::MonthName
++                        | TextToken::MonthLetter
++                        | TextToken::YearShort
++                        | TextToken::Year
++                )
++            });
++            let mut total_ms = (value.abs() * MILLISECONDS_PER_DAY).round();
++            if has_seconds {
++                total_ms = (total_ms / 1000.0).round() * 1000.0;
++            }
++            let days = (total_ms / MILLISECONDS_PER_DAY).floor();
++            let day_ms = total_ms - days * MILLISECONDS_PER_DAY;
++            let hours = (day_ms / 3_600_000.0).floor();
++            let minutes = (day_ms / 60_000.0).floor() % 60.0;
++            let seconds = (day_ms / 1000.0).floor() % 60.0;
++            if value < 0.0 && !has_date && total_ms > 0.0 {
++                text.push('-');
++            }
++            let day_number = if value < 0.0 { value } else { days };
++            let date = from_excel_date(day_number as i64).ok();
+             for token in tokens {
+                 match token {
+                     TextToken::Literal(c) => {
+@@ -399,27 +439,27 @@ pub fn format_number(value_original: f64, format: &str, locale: &Locale) -> Form
+                         text = format!("{text}{minute:02}");
+                     }
+                     TextToken::ElapsedHour => {
+-                        let hour = (value * 24.0).floor() as i32;
++                        let hour = (total_ms / 3_600_000.0).floor() as i32;
+                         text = format!("{text}{hour}");
+                     }
+                     TextToken::ElapsedHourPadded => {
+-                        let hour = (value * 24.0).floor() as i32;
++                        let hour = (total_ms / 3_600_000.0).floor() as i32;
+                         text = format!("{text}{hour:02}");
+                     }
+                     TextToken::ElapsedMinute => {
+-                        let minute = (value * 24.0 * 60.0).floor() as i32;
++                        let minute = (total_ms / 60_000.0).floor() as i32;
+                         text = format!("{text}{minute}");
+                     }
+                     TextToken::ElapsedMinutePadded => {
+-                        let minute = (value * 24.0 * 60.0).floor() as i32;
++                        let minute = (total_ms / 60_000.0).floor() as i32;
+                         text = format!("{text}{minute:02}");
+                     }
+                     TextToken::ElapsedSecond => {
+-                        let second = (value * 24.0 * 60.0 * 60.0).floor() as i32;
++                        let second = (total_ms / 1000.0).floor() as i32;
+                         text = format!("{text}{second}");
+                     }
+                     TextToken::ElapsedSecondPadded => {
+-                        let second = (value * 24.0 * 60.0 * 60.0).floor() as i32;
++                        let second = (total_ms / 1000.0).floor() as i32;
+                         text = format!("{text}{second:02}");
+                     }
+                 }
+@@ -676,6 +716,10 @@ fn parse_day(day_str: &str) -> Result<(u32, String), String> {
+     Err("Not a valid day".to_string())
+ }
+ 
++fn same_name(name: &str, typed: &str) -> bool {
++    name.to_lowercase() == typed.to_lowercase()
++}
++
+ fn parse_month(month_str: &str, locale: &Locale) -> Result<(u32, String), String> {
+     let bytes = month_str.bytes();
+     let bytes_len = bytes.len();
+@@ -694,10 +738,16 @@ fn parse_month(month_str: &str, locale: &Locale) -> Result<(u32, String), String
+ 
+     let month_names_short = &locale.dates.months_short;
+     let month_names_long = &locale.dates.months;
+-    if let Some(m) = month_names_short.iter().position(|r| r == month_str) {
++    if let Some(m) = month_names_short
++        .iter()
++        .position(|r| same_name(r, month_str))
++    {
+         return Ok((m as u32 + 1, "mmm".to_string()));
+     }
+-    if let Some(m) = month_names_long.iter().position(|r| r == month_str) {
++    if let Some(m) = month_names_long
++        .iter()
++        .position(|r| same_name(r, month_str))
++    {
+         return Ok((m as u32 + 1, "mmmm".to_string()));
+     }
+     Err("Not a valid month".to_string())
+@@ -748,13 +798,28 @@ fn parse_year(year_str: &str) -> Result<(i32, String), String> {
+ // NOTE 1: The separator has to be the same
+ // NOTE 2: In some engines "2/3" is implemented ad "2/March of the present year"
+ // NOTE 3: I did not implement the "short date"
++//
++// "15-Jan-26" and "15 Jan 2026" have the day first in every locale: a month's
++// name leaves no doubt.
+ pub(crate) fn parse_date(value: &str, locale: &Locale) -> Result<(i32, String), String> {
++    let day_first = locale.dates.date_formats.short.starts_with('d');
++    parse_date_in_order(value, locale, day_first)
++}
++
++/// [`parse_date`] with the order of day and month given by the caller.
++fn parse_date_in_order(
++    value: &str,
++    locale: &Locale,
++    day_first_order: bool,
++) -> Result<(i32, String), String> {
+     let separator = if value.contains('/') {
+         '/'
+     } else if value.contains('-') {
+         '-'
+     } else if value.contains('.') {
+         '.'
++    } else if value.contains(' ') {
++        ' '
+     } else {
+         return Err("Not a valid date".to_string());
+     };
+@@ -775,8 +840,11 @@ pub(crate) fn parse_date(value: &str, locale: &Locale) -> Result<(i32, String),
+             (parts[2], parts[1], parts[0])
+         } else {
+             //  localized date dd-mm-yyyy or mm-dd-yyyy
+-            // TODO: A bit hacky, but works for now
+-            if locale.dates.date_formats.short.starts_with('d') {
++            let named_month = parts[1].chars().any(char::is_alphabetic);
++            if separator == ' ' && !named_month {
++                return Err("Not a valid date".to_string());
++            }
++            if day_first_order || named_month {
+                 (parts[0], parts[1], parts[2])
+             } else {
+                 day_first = false;
+@@ -811,6 +879,83 @@ pub(crate) fn parse_date(value: &str, locale: &Locale) -> Result<(i32, String),
+     }
+ }
+ 
++/// "2026-01-15 11:54" => ("2026-01-15", "11:54"). The time starts after the last
++/// space before its first colon.
++fn split_date_and_time(value: &str) -> Option<(&str, &str)> {
++    let colon = value.find(':')?;
++    let space = value[..colon].rfind(' ')?;
++    Some((value[..space].trim_end(), &value[space + 1..]))
++}
++
++/// Reads a date, or a date and a time ("2026-01-15 11:54"), as it is typed.
++pub(crate) fn parse_typed_date(
++    value: &str,
++    locale: &Locale,
++    day_first_order: bool,
++) -> Option<(f64, String)> {
++    if let Ok((serial_number, format)) = parse_date_in_order(value, locale, day_first_order) {
++        return Some((serial_number as f64, format));
++    }
++    let (date_text, time_text) = split_date_and_time(value)?;
++    let (serial_number, date_format) =
++        parse_date_in_order(date_text, locale, day_first_order).ok()?;
++    let (time, time_format) = parse_typed_time(time_text)?;
++    if time >= 1.0 {
++        return None;
++    }
++    Some((
++        serial_number as f64 + time,
++        format!("{date_format} {time_format}"),
++    ))
++}
++
++/// Reads a time as it is typed: "11:54", "8:05:30", "3:30 PM", "5 pm". Returns
++/// the fraction of the day and the format that shows it as typed. From 24 hours
++/// on it is a length of time ("30:15"), shown as one.
++pub(crate) fn parse_typed_time(text: &str) -> Option<(f64, String)> {
++    let text = text.trim();
++    let upper = text.to_ascii_uppercase();
++    let (clock, half) = if let Some(clock) = upper.strip_suffix("AM") {
++        (clock.trim_end(), Some(0))
++    } else if let Some(clock) = upper.strip_suffix("PM") {
++        (clock.trim_end(), Some(12))
++    } else {
++        (upper.as_str(), None)
++    };
++    let parts: Vec<&str> = clock.split(':').collect();
++    if parts.len() > 3 || (parts.len() == 1 && half.is_none()) {
++        return None;
++    }
++    let mut numbers = [0u32; 3];
++    for (i, part) in parts.iter().enumerate() {
++        let longest = if i == 0 { 4 } else { 2 };
++        if part.is_empty() || part.len() > longest || !part.bytes().all(|b| b.is_ascii_digit()) {
++            return None;
++        }
++        numbers[i] = part.parse().ok()?;
++    }
++    let [mut hour, minute, second] = numbers;
++    if minute > 59 || second > 59 {
++        return None;
++    }
++    if let Some(half) = half {
++        if !(1..=12).contains(&hour) {
++            return None;
++        }
++        hour = hour % 12 + half;
++    }
++    let seconds = if parts.len() == 3 { ":ss" } else { "" };
++    let format = if half.is_some() {
++        format!("h:mm{seconds} AM/PM")
++    } else if hour >= 24 {
++        format!("[h]:mm{seconds}")
++    } else {
++        format!("h:mm{seconds}")
++    };
++    let total = f64::from(hour * 3600 + minute * 60 + second);
++    Some((total / 86_400.0, format))
++}
++
+ /// Parses a formatted number, returning the numeric value together with the format
+ /// Uses heuristics to guess the format string
+ /// "$ 123,345.678" => (123345.678, "$#,##0.00")
+@@ -878,8 +1023,14 @@ pub(crate) fn parse_formatted_number(
+     }
+ 
+     // check if it is a date. NOTE: we don't trim the original here
+-    if let Ok((serial_number, format)) = parse_date(original, locale) {
+-        return Ok((serial_number as f64, Some(format)));
++    let day_first = locale.dates.date_formats.short.starts_with('d');
++    if let Some((serial_number, format)) = parse_typed_date(original, locale, day_first) {
++        return Ok((serial_number, Some(format)));
++    }
++
++    // or a time
++    if let Some((time, format)) = parse_typed_time(value) {
++        return Ok((time, Some(format)));
+     }
+ 
+     // Lastly we check if it is a number
+diff --git a/base/src/formatter/lexer.rs b/base/src/formatter/lexer.rs
+index ce9278b..2e94ea3 100644
+--- a/base/src/formatter/lexer.rs
++++ b/base/src/formatter/lexer.rs
+@@ -82,6 +82,23 @@ impl Token {
+             || self == &Token::YearShort
+             || self == &Token::Year
+     }
++
++    pub fn is_time(&self) -> bool {
++        matches!(
++            self,
++            Token::Hour
++                | Token::HourPadded
++                | Token::Second
++                | Token::SecondPadded
++                | Token::ElapsedHour
++                | Token::ElapsedMinute
++                | Token::ElapsedSecond
++                | Token::ElapsedHourPadded
++                | Token::ElapsedMinutePadded
++                | Token::ElapsedSecondPadded
++                | Token::AMPM
++        )
++    }
+ }
+ 
+ impl Lexer {
+@@ -359,6 +376,17 @@ impl Lexer {
+                             //      Like [$$-409] (=1033 for en-US) or
+                             //           [$$-40C] (=1036 for fr-FR)
+                             self.read_next_char();
++                            if self.peek_char() == Some('-') {
++                                // [$-409]: a locale with no symbol, as Excel writes in
++                                // front of its date formats. It draws nothing.
++                                while let Some(c) = self.read_next_char() {
++                                    if c == ']' {
++                                        return self.next_token();
++                                    }
++                                }
++                                self.set_error("Failed to parse locale");
++                                return Token::ILLEGAL;
++                            }
+                             if let Some(currency) = self.read_next_char() {
+                                 // ignore the locale part for now, just check if it ends with ']'
+                                 if Some('-') == self.peek_char() {
+@@ -578,6 +606,36 @@ impl Lexer {
+     }
+ }
+ 
++/// Whether a format shows a time of day or a length of time.
++pub fn is_likely_time_number_format(format: &str) -> bool {
++    let mut lexer = Lexer::new(format);
++    loop {
++        let token = lexer.next_token();
++        if token == Token::EOF {
++            return false;
++        }
++        if token.is_time() {
++            return true;
++        }
++    }
++}
++
++/// Whether a format shows dates as numbers with the day before the month
++/// (dd/mm/yyyy), so that a date typed in such a cell is read the way it shows.
++pub fn is_day_first_number_format(format: &str) -> bool {
++    let mut lexer = Lexer::new(format);
++    let mut day = false;
++    loop {
++        match lexer.next_token() {
++            Token::EOF | Token::Separator => return false,
++            Token::Day | Token::DayPadded => day = true,
++            Token::Month | Token::MonthPadded => return day,
++            token if token.is_date() => return false,
++            _ => {}
++        }
++    }
++}
++
+ pub fn is_likely_date_number_format(format: &str) -> bool {
+     let mut lexer = Lexer::new(format);
+     loop {
+diff --git a/base/src/functions/date_and_time.rs b/base/src/functions/date_and_time.rs
+index ac3da79..b656919 100644
+--- a/base/src/functions/date_and_time.rs
++++ b/base/src/functions/date_and_time.rs
+@@ -1407,7 +1407,11 @@ impl<'a> Model<'a> {
+     // Auto-generated TIME part helpers (HOUR / MINUTE / SECOND)
+     // -----------------------------------------------------------------------
+ 
+-    time_part_fn!(fn_hour, |v: f64| (v.rem_euclid(1.0) * 24.0).floor());
++    // HOUR allows for the noise of adding times up (8:05 + 2:55 is a hair under
++    // 11:00) by rounding to the microsecond.
++    time_part_fn!(fn_hour, |v: f64| {
++        ((v.rem_euclid(1.0) * 86_400_000_000.0).round() / 3_600_000_000.0).floor() % 24.0
++    });
+     // MINUTE and SECOND round the time of day to the nearest millisecond
+     // before taking it apart, as Excel does: MINUTE(0.520833333) is 30
+     // (12:29:59.99997 is 12:30:00.000), SECOND(TIME(14,30,45.999)) stays 45.
+diff --git a/base/src/model.rs b/base/src/model.rs
+index a69aad7..f638744 100644
+--- a/base/src/model.rs
++++ b/base/src/model.rs
+@@ -27,8 +27,10 @@ use crate::{
+         utils::{self, is_valid_column_number, is_valid_identifier, is_valid_row},
+     },
+     formatter::{
+-        format::{format_number, parse_formatted_number},
+-        lexer::is_likely_date_number_format,
++        format::{format_number, parse_formatted_number, parse_typed_date},
++        lexer::{
++            is_day_first_number_format, is_likely_date_number_format, is_likely_time_number_format,
++        },
+     },
+     implicit_intersection::implicit_intersection,
+     language::{get_default_language, get_language, Language},
+@@ -43,6 +45,18 @@ use crate::{cf_types::CfCellResult, tz::Tz};
+ #[cfg(any(test, feature = "mock_time"))]
+ pub use crate::mock_time::get_milliseconds_since_epoch;
+ 
++/// Adds two numbers. Where they cancel to nothing but rounding noise the result
++/// is 0, as in Excel: 0.3-0.1-0.2 is 0 and not -2.8E-17, which would show as -0.00.
++fn add(a: f64, b: f64) -> f64 {
++    // 2^-48: the last few of the 53 bits of either number
++    const NOISE: f64 = 1.0 / (1u64 << 48) as f64;
++    let sum = a + b;
++    if a != 0.0 && b != 0.0 && sum.abs() < a.abs().max(b.abs()) * NOISE {
++        return 0.0;
++    }
++    sum
++}
++
+ /// Number of milliseconds since January 1, 1970
+ /// Used by time and date functions. It takes the value from the environment:
+ /// * The Operative System
+@@ -665,8 +679,10 @@ impl<'a> Model<'a> {
+         use Node::*;
+         match node {
+             OpSumKind { kind, left, right } => match kind {
+-                OpSum::Add => self.handle_arithmetic(left, right, cell, &|f1, f2| Ok(f1 + f2)),
+-                OpSum::Minus => self.handle_arithmetic(left, right, cell, &|f1, f2| Ok(f1 - f2)),
++                OpSum::Add => self.handle_arithmetic(left, right, cell, &|f1, f2| Ok(add(f1, f2))),
++                OpSum::Minus => {
++                    self.handle_arithmetic(left, right, cell, &|f1, f2| Ok(add(f1, -f2)))
++                }
+             },
+             NumberKind(value) => CalcResult::Number(*value),
+             StringKind(value) => CalcResult::String(value.replace(r#""""#, r#"""#)),
+@@ -2566,15 +2582,27 @@ impl<'a> Model<'a> {
+                 }
+ 
+                 //  We try to parse as number
+-                if let Ok((v, number_format)) =
+-                    parse_formatted_number(&value, &currencies, self.locale)
+-                {
++                let current_format = self.workbook.styles.get_style(new_style_index)?.num_fmt;
++                let day_first_date = if is_day_first_number_format(&current_format) {
++                    parse_typed_date(&value, self.locale, true)
++                        .map(|(number, format)| (number, Some(format)))
++                } else {
++                    None
++                };
++                let number = match day_first_date {
++                    Some(date) => Ok(date),
++                    None => parse_formatted_number(&value, &currencies, self.locale),
++                };
++                if let Ok((v, number_format)) = number {
+                     if let Some(num_fmt) = number_format {
+                         // Should not apply the format in the following cases:
+                         // - we assign a date to already date-formatted cell
+-                        let should_apply_format = !(is_likely_date_number_format(
+-                            &self.workbook.styles.get_style(new_style_index)?.num_fmt,
+-                        ) && is_likely_date_number_format(&num_fmt));
++                        // - we assign a time to already time-formatted cell
++                        let should_apply_format =
++                            !((is_likely_date_number_format(&current_format)
++                                && is_likely_date_number_format(&num_fmt))
++                                || (is_likely_time_number_format(&current_format)
++                                    && is_likely_time_number_format(&num_fmt)));
+                         if should_apply_format {
+                             new_style_index = self
+                                 .workbook
+diff --git a/base/src/test/mod.rs b/base/src/test/mod.rs
+index b0f38d3..5348fdf 100644
+--- a/base/src/test/mod.rs
++++ b/base/src/test/mod.rs
+@@ -16,6 +16,7 @@ mod test_days_days360;
+ mod test_degrees_radians;
+ mod test_ecma_ceiling;
+ mod test_error_propagation;
++mod test_excel_fidelity;
+ mod test_fact_factdouble;
+ mod test_fn_accrint;
+ mod test_fn_accrintm;
+diff --git a/base/src/test/test_excel_fidelity.rs b/base/src/test/test_excel_fidelity.rs
+new file mode 100644
+index 0000000..297da96
+--- /dev/null
++++ b/base/src/test/test_excel_fidelity.rs
+@@ -0,0 +1,152 @@
++#![allow(clippy::unwrap_used)]
++
++use crate::{formatter::format::format_number, locale::get_locale, test::util::new_empty_model};
++
++fn show(value: f64, format: &str) -> String {
++    format_number(value, format, get_locale("en").unwrap()).text
++}
++
++#[test]
++fn locale_prefix_without_a_symbol() {
++    // 15 January 2026
++    assert_eq!(show(46037.0, "[$-409]d/mmm/yy;@"), "15/Jan/26");
++    assert_eq!(show(46037.0, "[$-409]d\\-mmm\\-yy;@"), "15-Jan-26");
++    assert_eq!(
++        show(46037.0, "[$-F800]dddd, mmmm dd, yyyy"),
++        "Thursday, January 15, 2026"
++    );
++    assert_eq!(show(1.5, "[$R-1C09]0.00"), "R1.50");
++}
++
++#[test]
++fn every_minute_of_a_day() {
++    for n in 0..1440 {
++        let value = n as f64 / 1440.0;
++        let expected = format!("{}:{:02}", n / 60, n % 60);
++        assert_eq!(show(value, "h:mm"), expected);
++        assert_eq!(show(value, "[h]:mm"), expected);
++        assert_eq!(show(value, "h:mm:ss"), format!("{expected}:00"));
++        // the same time on a date
++        assert_eq!(show(46037.0 + value, "h:mm"), expected);
++    }
++}
++
++#[test]
++fn seconds_are_cut_from_minutes_and_rounded_when_shown() {
++    let almost_a_minute = 59.6 / 86400.0;
++    assert_eq!(show(almost_a_minute, "h:mm"), "0:00");
++    assert_eq!(show(almost_a_minute, "h:mm:ss"), "0:01:00");
++    // a hair before midnight is the next day
++    assert_eq!(
++        show(45999.99999999999, "yyyy-mm-dd h:mm"),
++        "2025-12-09 0:00"
++    );
++    assert_eq!(show(-0.25, "h:mm"), "-6:00");
++}
++
++#[test]
++fn typed_times_and_dates() {
++    let mut model = new_empty_model();
++    for (cell, typed, shown) in [
++        ("A1", "11:54", "11:54"),
++        ("A2", "8:05:30", "8:05:30"),
++        ("A3", "3:30 PM", "3:30 PM"),
++        ("A4", "30:15", "30:15"),
++        ("A5", "15-Jan-26", "15-Jan-26"),
++        ("A6", "15 jan 2026", "15 Jan 2026"),
++        ("A7", "2026-01-15 11:54", "2026-01-15 11:54"),
++    ] {
++        model._set(cell, typed);
++        let row = cell[1..].parse::<i32>().unwrap();
++        model._set(&format!("B{row}"), &format!("=ISNUMBER({cell})"));
++        model.evaluate();
++        assert_eq!(model._get_text(cell), shown);
++        assert_eq!(model._get_text(&format!("B{row}")), "TRUE", "{typed}");
++    }
++    // not times or dates
++    for typed in [
++        "11:75",
++        "1:2:3:4",
++        "a:b",
++        "12 34 56",
++        "15/1/2026",
++        "2 of 3",
++        "13:00 PM",
++    ] {
++        model._set("C1", typed);
++        model._set("D1", "=ISTEXT(C1)");
++        model.evaluate();
++        assert_eq!(model._get_text("D1"), "TRUE", "{typed}");
++    }
++    model._set("E1", "11:54");
++    model._set("E2", "16:30");
++    model._set("E3", "=ROUND(SUM(E1:E2)*24,2)");
++    model.evaluate();
++    assert_eq!(model._get_text("E3"), "28.4");
++}
++
++#[test]
++fn a_typed_date_is_read_as_the_cell_shows_dates() {
++    let mut model = new_empty_model();
++    let mut style = model.get_style_for_cell(0, 1, 1).unwrap();
++    style.num_fmt = "dd/mm/yyyy".to_string();
++    model.set_cell_style(0, 1, 1, &style).unwrap();
++    model._set("A1", "5/1/2026");
++    model._set("B1", "5/1/2026");
++    model._set("A2", "=MONTH(A1)");
++    model._set("B2", "=MONTH(B1)");
++    model.evaluate();
++    assert_eq!(model._get_text("A1"), "05/01/2026");
++    assert_eq!(model._get_text("A2"), "1");
++    assert_eq!(model._get_text("B2"), "5");
++
++    style.num_fmt = "dd/mm/yyyy hh:mm".to_string();
++    model.set_cell_style(0, 1, 3, &style).unwrap();
++    model._set("C1", "5/1/2026 11:54");
++    model._set("C2", "=MONTH(C1)*100+HOUR(C1)");
++    model.evaluate();
++    assert_eq!(model._get_text("C1"), "05/01/2026 11:54");
++    assert_eq!(model._get_text("C2"), "111");
++}
++
++#[test]
++fn a_typed_time_keeps_the_cells_format() {
++    let mut model = new_empty_model();
++    let mut style = model.get_style_for_cell(0, 1, 1).unwrap();
++    style.num_fmt = "hh:mm".to_string();
++    model.set_cell_style(0, 1, 1, &style).unwrap();
++    model._set("A1", "8:05");
++    model.evaluate();
++    assert_eq!(model._get_text("A1"), "08:05");
++}
++
++#[test]
++fn sums_that_cancel_are_zero() {
++    let mut model = new_empty_model();
++    model._set("A1", "0.3");
++    model._set("A2", "0.1");
++    model._set("A3", "0.2");
++    model._set("B1", "=A1-A2-A3");
++    model._set("B2", "=A2+A3-A1");
++    model._set("B3", "=1E-20+0");
++    model._set("B4", "=100000.01-100000");
++    model._set("B5", "=B1=0");
++    model.evaluate();
++    assert_eq!(model._get_text("B1"), "0");
++    assert_eq!(model._get_text("B2"), "0");
++    assert_eq!(model._get_text("B3"), "1E-20");
++    assert_eq!(model._get_text("B4"), "0.01");
++    assert_eq!(model._get_text("B5"), "TRUE");
++}
++
++#[test]
++fn hour_and_minute_agree_for_every_sum_of_times() {
++    let mut model = new_empty_model();
++    for n in 0..1440 {
++        // the time as the sum of two others, which leaves rounding noise
++        model._set("A1", &format!("={}/1440+{}/1440", n / 3, n - n / 3));
++        model._set("B1", "=HOUR(A1)*60+MINUTE(A1)");
++        model.evaluate();
++        assert_eq!(model._get_text("B1"), n.to_string());
++    }
++}
+diff --git a/xlsx/src/import/sheet_data.rs b/xlsx/src/import/sheet_data.rs
+index dc323ff..5c43445 100644
+--- a/xlsx/src/import/sheet_data.rs
++++ b/xlsx/src/import/sheet_data.rs
+@@ -401,7 +401,11 @@ impl SheetDataReader<'_, '_> {
+ 
+         // type, the default type being "n" for number
+         // If the cell does not have a value is an empty cell
++        // (<c r="B1" s="1" t="n"></c>), whatever type it is given
++        let has_no_value =
++            cell.formula.is_none() && cell.value.as_deref().is_none_or(|v| v.trim().is_empty());
+         let cell_type = match cell.cell_type.as_deref() {
++            Some("n" | "s" | "b" | "e") if has_no_value => "empty",
+             Some(t) => t,
+             None => {
+                 if cell.value.is_none() {
+diff --git a/xlsx/src/import/worksheets.rs b/xlsx/src/import/worksheets.rs
+index 52532a3..26a02a6 100644
+--- a/xlsx/src/import/worksheets.rs
++++ b/xlsx/src/import/worksheets.rs
+@@ -352,7 +352,7 @@ fn load_comments<R: Read + std::io::Seek>(
+             let text = comment
+                 .descendants()
+                 .filter(|n| n.has_tag_name("t"))
+-                .map(|n| n.text().unwrap().to_string())
++                .map(|n| n.text().unwrap_or("").to_string())
+                 .collect::<Vec<String>>()
+                 .join("");
+             let cell_ref = get_attribute(comment, "ref")?.to_string();
+@@ -704,9 +704,14 @@ fn load_sheet_rels<R: Read + std::io::Seek>(
+         let t = get_attribute(rel, "Type")?.to_string();
+         if t.ends_with("comments") {
+             let mut target = get_attribute(rel, "Target")?.to_string();
+-            // Target="../comments1.xlsx"
+-            target.replace_range(..2, v[0]);
+-            comments = load_comments(archive, &target)?;
++            // Target="../comments1.xml" or "/xl/comments/comment1.xml"
++            if let Some(path) = target.strip_prefix('/') {
++                target = path.to_string();
++            } else if target.starts_with("..") {
++                target.replace_range(..2, v[0]);
++            }
++            // Notes that cannot be read are left out; the sheet is still good
++            comments = load_comments(archive, &target).unwrap_or_default();
+         } else if t.ends_with("hyperlink") {
+             let id = get_attribute(rel, "Id")?.to_string();
+             let target = get_attribute(rel, "Target")?.to_string();

@@ -99,7 +99,8 @@ function edit(state, fn) {
 
 const rss = () => Number(execFileSync('ps', ['-o', 'rss=', '-p', String(engine.pid)]).toString().trim()) / 1024
 let doc = empty()
-assert.deepEqual(await ok('doc.read', { state: doc }), { html: '', text: '' })
+const blankDoc = await ok('doc.read', { state: doc })
+assert.deepEqual([blankDoc.html, blankDoc.text, blankDoc.words], ['', '', 0])
 const started = rss()
 let w = await ok('doc.write', {
   state: doc, mode: 'replace',

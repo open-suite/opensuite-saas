@@ -10,7 +10,7 @@
     "check-headless": "node scripts/check-headless.mjs"
   },
   "dependencies": {
-    "@ironcalc/wasm-xlsx": "^0.9.1",
+    "@ironcalc/wasm-xlsx": "file:engine/ironcalc-wasm-xlsx-0.9.1-opensuite.1.tgz",
     "@livekit/track-processors": "^0.8.3",
     "@mediapipe/tasks-vision": "0.10.14",
     "@preact/signals": "^2.11.4",
