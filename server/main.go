@@ -299,7 +299,7 @@ func main() {
 	srv.Shutdown(sctx)
 	// Mail imports stop at their next message and record where they got to.
 	imports := make(chan struct{})
-	go func() { importJobs.wg.Wait(); close(imports) }()
+	go func() { importJobs.wg.Wait(); syncJobs.wg.Wait(); close(imports) }()
 	select {
 	case <-imports:
 	case <-sctx.Done():

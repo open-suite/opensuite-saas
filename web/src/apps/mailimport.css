@@ -16,3 +16,11 @@
 .mi-row > .form-error { margin-left: 40px; }
 .mi-detail { margin-left: 40px; border: 1px solid var(--line); border-radius: 10px; overflow: auto; }
 .mi-errors { margin: 0; padding: 10px 16px 12px 32px; border-top: 1px solid var(--line); font-size: 12.5px; max-height: 220px; overflow: auto; }
+
+.mi-section {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 12px 0 4px;
+}

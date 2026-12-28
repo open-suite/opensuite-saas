@@ -136,7 +136,8 @@ func init() {
 		"security": enum("", "tls", "starttls"),
 		"username": str("Login at the other provider."),
 		"since":    str("Only mail received on or after this day (YYYY-MM-DD); empty for all of it."),
-		"follow":   boolean("Once the import is done, new mail at the other provider keeps coming over every few minutes until the import is stopped."),
+		"follow":    boolean("Once the import is done, new mail at the other provider keeps coming over every few minutes until the import is stopped."),
+		"hasSecret": boolean("Whether a sealed password is stored so a continuous sync can be retried without re-entering it."),
 		"status": enum("queued and running are in progress; following is done and checking for new mail (follow); interrupted stopped with the server or the command and resumes when started again.",
 			"queued", "running", "following", "done", "failed", "stopped", "interrupted"),
 		"error":    str("Why it failed."),
@@ -1331,8 +1332,12 @@ func (s *Server) importSink(account string) mailSink {
 	return &jmapSink{s: s, account: account}
 }
 
-// startImport runs an import in the background of the server.
+// startImport runs a one-shot mail import in the background of the server.
+// Continuous syncs (job.Follow) run on their own pool and lifecycle in mailsync.go.
 func (s *Server) startImport(ctx context.Context, job *importJob, password string) bool {
+	if job.Follow {
+		return s.startSync(ctx, job, password)
+	}
 	m := importJobs
 	m.mu.Lock()
 	if m.running[job.ID] != nil {
@@ -1358,13 +1363,7 @@ func (s *Server) startImport(ctx context.Context, job *importJob, password strin
 			s.finishImport(job.ID, ctx.Err(), context.Cause(ctx))
 			return
 		}
-		// The slot is held while messages move, not between follow checks.
-		holding := true
-		defer func() {
-			if holding {
-				<-m.slots
-			}
-		}()
+		defer func() { <-m.slots }()
 		if !s.claimImport(job.ID, "app") {
 			return
 		}
@@ -1376,43 +1375,12 @@ func (s *Server) startImport(ctx context.Context, job *importJob, password strin
 				case <-ctx.Done():
 					return
 				case <-beat.C:
-					s.w.Exec(`UPDATE mail_imports SET heartbeat = ? WHERE id = ? AND status IN ('running', 'following')`, now(), job.ID)
+					s.w.Exec(`UPDATE mail_imports SET heartbeat = ? WHERE id = ? AND status = 'running'`, now(), job.ID)
 				}
 			}
 		}()
 		run := &importRun{s: s, job: job, password: password, sink: s.importSink(job.Account), anyHost: s.importAnyHost}
 		err := run.run(ctx)
-		// Following: done, then new mail every few minutes until stopped. A
-		// lost connection or a busy engine is tried again at the next check;
-		// a refused login ends it.
-		var perm permanentError
-		for job.Follow && ctx.Err() == nil && (err == nil || !errors.As(err, &perm)) {
-			msg := ""
-			if err != nil {
-				msg = "The last check for new mail failed (" + err.Error() + "); trying again."
-				log.Printf("mail import %s: %v", job.ID, err)
-			}
-			s.w.Exec(`UPDATE mail_imports SET status = 'following', error = ?, folder = '', finished = ?, heartbeat = ? WHERE id = ?`, msg, now(), now(), job.ID)
-			<-m.slots
-			holding = false
-			select {
-			case <-ctx.Done():
-			case <-time.After(s.importFollowEvery()):
-			}
-			if ctx.Err() != nil {
-				break
-			}
-			select {
-			case m.slots <- struct{}{}:
-				holding = true
-			case <-ctx.Done():
-			}
-			if ctx.Err() != nil {
-				break
-			}
-			s.w.Exec(`UPDATE mail_imports SET status = 'running', heartbeat = ? WHERE id = ?`, now(), job.ID)
-			err = run.run(ctx)
-		}
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
@@ -1431,6 +1399,9 @@ func (s *Server) importFollowEvery() time.Duration {
 }
 
 func (s *Server) stopImport(id string) bool {
+	if s.stopSync(id) {
+		return true
+	}
 	importJobs.mu.Lock()
 	defer importJobs.mu.Unlock()
 	if cancel := importJobs.running[id]; cancel != nil {
@@ -1580,6 +1551,10 @@ func (s *Server) mailImportOps() []*apiOp {
 			Result: ref("MailImport"), H: s.handleImportStart},
 		{Method: "GET", Path: "/api/v1/mail/imports/{id}", ID: "get_mail_import", Tag: "Mail", Summary: "Get a mail import's progress",
 			Params: []apiParam{id}, Result: ref("MailImport"), H: s.handleImportGet},
+		{Method: "POST", Path: "/api/v1/mail/imports/{id}/sync", ID: "sync_mail_import", Tag: "Mail", Summary: "Sync now, retry, or update password on a continuous mailbox sync", Write: true,
+			Desc:   "Wakes a following sync immediately, retries a paused/failed sync using its stored sealed password, or rotates the password without losing folder progress.",
+			Body:   object(js{"password": str("Optional new password to validate and store.")}),
+			Params: []apiParam{id}, Result: ref("MailImport"), H: s.handleImportSync},
 		{Method: "POST", Path: "/api/v1/mail/imports/{id}/stop", ID: "stop_mail_import", Tag: "Mail", Summary: "Stop a mail import", Write: true,
 			Desc: "What is already imported stays. Start it again to continue.", Params: []apiParam{id}, Result: ref("MailImport"), H: s.handleImportStop},
 		{Method: "DELETE", Path: "/api/v1/mail/imports/{id}", ID: "delete_mail_import", Tag: "Mail", Summary: "Forget a mail import", Write: true,
@@ -1606,9 +1581,10 @@ type importView struct {
 	Bytes    int64  `json:"bytes"`
 	Started  int64  `json:"started"`
 	Finished int64  `json:"finished"`
-	Since    string `json:"since"`
-	Follow   bool   `json:"follow"`
-	Folders  []importFolderView `json:"folders,omitempty"`
+	Since     string `json:"since"`
+	Follow    bool   `json:"follow"`
+	HasSecret bool   `json:"hasSecret"`
+	Folders   []importFolderView `json:"folders,omitempty"`
 	Errors   []importErrorView  `json:"errors,omitempty"`
 
 	orgID, account string
@@ -1630,14 +1606,14 @@ type importErrorView struct {
 	Error  string `json:"error"`
 }
 
-const importCols = `i.id, i.org_id, i.account, i.target, i.host, i.port, i.security, i.username, i.status, i.error, i.folder, i.imported, i.skipped, i.failed, i.bytes, i.started, i.finished, i.since, i.follow,
+const importCols = `i.id, i.org_id, i.account, i.target, i.host, i.port, i.security, i.username, i.status, i.error, i.folder, i.imported, i.skipped, i.failed, i.bytes, i.started, i.finished, i.since, i.follow, (i.secret IS NOT NULL),
 	(SELECT coalesce(sum(total),0) FROM mail_import_folders f WHERE f.import_id = i.id), (SELECT coalesce(sum(done),0) FROM mail_import_folders f WHERE f.import_id = i.id)`
 
 func scanImport(row interface{ Scan(...any) error }) (*importView, error) {
 	v := &importView{}
 	var since int64
 	err := row.Scan(&v.ID, &v.orgID, &v.account, &v.Mailbox, &v.Host, &v.Port, &v.Security, &v.Username, &v.Status, &v.Error, &v.Folder,
-		&v.Imported, &v.Skipped, &v.Failed, &v.Bytes, &v.Started, &v.Finished, &since, &v.Follow, &v.Total, &v.Done)
+		&v.Imported, &v.Skipped, &v.Failed, &v.Bytes, &v.Started, &v.Finished, &since, &v.Follow, &v.HasSecret, &v.Total, &v.Done)
 	if since > 0 {
 		v.Since = time.Unix(since, 0).UTC().Format("2006-01-02")
 	}
@@ -1721,6 +1697,9 @@ func (s *Server) handleImportStop(w http.ResponseWriter, r *http.Request, u *Use
 }
 
 func (s *Server) importRunning(id string) bool {
+	if s.syncRunning(id) {
+		return true
+	}
 	importJobs.mu.Lock()
 	defer importJobs.mu.Unlock()
 	return importJobs.running[id] != nil
