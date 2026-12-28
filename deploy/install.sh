@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Open Suite — native single-server install (Ubuntu 24.04, x86_64 or arm64, run as root).
+# Open Suite — native single-server install (Debian 12 or Ubuntu 24.04, x86_64 or arm64, run as root).
 #
 #   install.sh <domain> <acme-email> [mail-domain]
 #
@@ -28,8 +28,6 @@ ACME_EMAIL=${2:?usage: install.sh <domain> <acme-email> [mail-domain]}
 MAIL_DOMAIN=${3:-}
 # "file:/path" reads the address from a file on the server.
 case "$ACME_EMAIL" in file:*) ACME_EMAIL=$(cat "${ACME_EMAIL#file:}") ;; esac
-# So do the demo organisation's passwords (<org id>,<login>:<password>,...).
-case "${OS_DEMO:-}" in file:*) OS_DEMO=$(cat "${OS_DEMO#file:}") ;; esac
 
 TUWUNEL_VERSION=v2.0.0
 STALWART_VERSION=v1.1.1
@@ -130,17 +128,36 @@ app_pid() {
   if [ "$pid" != 0 ]; then echo "$pid"; fi
 }
 
+# Private root-only download directory (never predictable /tmp paths) and
+# single-deploy lock so overlapping deploys cannot race.
+WORKTMP=$(mktemp -d /tmp/opensuite-install.XXXXXX)
+chmod 700 "$WORKTMP"
+mkdir -p "$OPT"
+exec 9>"$OPT/.deploy.lock"
+flock -n 9 || { echo "another Open Suite deploy is already running" >&2; exit 1; }
+
 # A run that stops before its release is accepted leaves the settings as
 # they were (abandon). If it had already given the mail engine the new
 # default domain and relay, the engine gets the earlier ones again
-# (mail_retell), from the release that is in use.
-accepted=0 mail_told=0
+# (mail_retell), from the release that is in use. Any Stalwart recovery
+# mode firewall rule is also cleaned up on exit.
+accepted=0 mail_told=0 mail_recovery=0
 mail_retell() {
   if [ "$mail_told" = 1 ] && [ -x "$OPT/current/bin/opensuite" ]; then
     as_app "$OPT/current/bin/opensuite" mail-setup http://127.0.0.1:8446 || true
   fi
 }
+mail_recovery_cleanup() {
+  if [ "$mail_recovery" = 1 ]; then
+    sed -i '/STALWART_RECOVERY_MODE/d' /etc/stalwart/stalwart.env 2>/dev/null || true
+    iptables -D INPUT -p tcp --dport 8080 ! -i lo -j DROP 2>/dev/null || true
+    command -v ip6tables >/dev/null && ip6tables -D INPUT -p tcp --dport 8080 ! -i lo -j DROP 2>/dev/null || true
+    mail_recovery=0
+  fi
+}
 abandon() {
+  mail_recovery_cleanup
+  rm -rf "$WORKTMP"
   if [ "$accepted" = 1 ] || ! settings_restore; then return; fi
   echo "this run did not finish: the settings are as they were before it" >&2
   mail_retell
@@ -160,13 +177,14 @@ fi
 # forbids); the project's own build carries them inside.
 if [ "$(pandoc --version 2>/dev/null | awk 'NR==1{print $2}')" != "$PANDOC_VERSION" ]; then
   export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
-  fetch "https://github.com/jgm/pandoc/releases/download/$PANDOC_VERSION/pandoc-$PANDOC_VERSION-1-$DEB_ARCH.deb" "$PANDOC_SHA256" /tmp/pandoc.deb
-  apt-get install -y -qq /tmp/pandoc.deb >/dev/null
-  rm -f /tmp/pandoc.deb
+  fetch "https://github.com/jgm/pandoc/releases/download/$PANDOC_VERSION/pandoc-$PANDOC_VERSION-1-$DEB_ARCH.deb" "$PANDOC_SHA256" "$WORKTMP/pandoc.deb"
+  apt-get install -y -qq "$WORKTMP/pandoc.deb" >/dev/null
+  rm -f "$WORKTMP/pandoc.deb"
 fi
 
 say "users and directories"
 id opensuite >/dev/null 2>&1 || useradd --system --home "$DATA" --shell /usr/sbin/nologin opensuite
+id opensuite-video >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin -U opensuite-video
 getent group opensuite-certs >/dev/null || groupadd --system opensuite-certs
 usermod -aG opensuite-certs opensuite
 usermod -aG opensuite-certs www-data
@@ -227,19 +245,18 @@ if settings_changed; then app=1; fi
 # From here on the script goes by what the server has, not by what was passed.
 # shellcheck disable=SC1090
 . "$SETTINGS"
-# The app reads the relay's files itself (as opensuite) whenever it adds a
-# relay login, not only mail-setup as root.
-for f in "${OS_MAIL_RELAY:-}" "${OS_MAIL_RELAY_ACCOUNTS:-}"; do
+# The app reads file:-backed secrets itself (as opensuite).
+for f in "${OS_MAIL_RELAY:-}" "${OS_MAIL_RELAY_ACCOUNTS:-}" "${OS_DEMO:-}"; do
   case "$f" in file:*) chgrp opensuite "${f#file:}" && chmod 640 "${f#file:}" ;; esac
 done
 
 say "chat engine (Tuwunel $TUWUNEL_VERSION)"
 chat=0
-if ! dpkg -s tuwunel >/dev/null 2>&1; then
+if ! dpkg-query -W -f='${Version}' tuwunel 2>/dev/null | grep -q "^${TUWUNEL_VERSION#v}"; then
   export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
-  fetch "https://github.com/matrix-construct/tuwunel/releases/download/${TUWUNEL_VERSION}-assets/${TUWUNEL_VERSION}-assets-release-default-${TUWUNEL_ARCH}-linux-gnu-tuwunel.deb" "$TUWUNEL_SHA256" /tmp/tuwunel.deb
-  apt-get install -y -qq /tmp/tuwunel.deb >/dev/null
-  rm -f /tmp/tuwunel.deb
+  fetch "https://github.com/matrix-construct/tuwunel/releases/download/${TUWUNEL_VERSION}-assets/${TUWUNEL_VERSION}-assets-release-default-${TUWUNEL_ARCH}-linux-gnu-tuwunel.deb" "$TUWUNEL_SHA256" "$WORKTMP/tuwunel.deb"
+  apt-get install -y -qq "$WORKTMP/tuwunel.deb" >/dev/null
+  rm -f "$WORKTMP/tuwunel.deb"
   chat=1
 fi
 put /etc/tuwunel/tuwunel.toml 640 root:tuwunel <<EOF && chat=1
@@ -307,13 +324,13 @@ ensure tuwunel $chat
 say "video engine (LiveKit $LIVEKIT_VERSION)"
 video=0
 if [ "$(/usr/local/bin/livekit-server --version 2>/dev/null | awk '{print $NF}')" != "$LIVEKIT_VERSION" ]; then
-  fetch "https://github.com/livekit/livekit/releases/download/v${LIVEKIT_VERSION}/livekit_${LIVEKIT_VERSION}_linux_${DEB_ARCH}.tar.gz" "$LIVEKIT_SHA256" /tmp/livekit.tar.gz
-  tar -xzf /tmp/livekit.tar.gz -C /usr/local/bin livekit-server
-  rm -f /tmp/livekit.tar.gz
+  fetch "https://github.com/livekit/livekit/releases/download/v${LIVEKIT_VERSION}/livekit_${LIVEKIT_VERSION}_linux_${DEB_ARCH}.tar.gz" "$LIVEKIT_SHA256" "$WORKTMP/livekit.tar.gz"
+  tar -xzf "$WORKTMP/livekit.tar.gz" -C /usr/local/bin livekit-server
+  rm -f "$WORKTMP/livekit.tar.gz"
   chmod 755 /usr/local/bin/livekit-server
   video=1
 fi
-put "$ETC/livekit.yaml" 640 root:opensuite <<EOF && video=1
+put "$ETC/livekit.yaml" 640 root:opensuite-video <<EOF && video=1
 port: 7880
 bind_addresses: ["127.0.0.1"]
 rtc:
@@ -342,9 +359,9 @@ EOF
 say "mail engine (Stalwart $STALWART_VERSION)"
 mail=0
 if [ "$(/usr/local/bin/stalwart -V 2>/dev/null | awk '{print $NF}')" != "${STALWART_VERSION#v}" ]; then
-  fetch "https://github.com/stalwartlabs/stalwart/releases/download/${STALWART_VERSION}/stalwart-${GNU_ARCH}-unknown-linux-gnu.tar.gz" "$STALWART_SHA256" /tmp/stalwart.tar.gz
-  tar -xzf /tmp/stalwart.tar.gz -C /usr/local/bin stalwart
-  rm -f /tmp/stalwart.tar.gz
+  fetch "https://github.com/stalwartlabs/stalwart/releases/download/${STALWART_VERSION}/stalwart-${GNU_ARCH}-unknown-linux-gnu.tar.gz" "$STALWART_SHA256" "$WORKTMP/stalwart.tar.gz"
+  tar -xzf "$WORKTMP/stalwart.tar.gz" -C /usr/local/bin stalwart
+  rm -f "$WORKTMP/stalwart.tar.gz"
   chmod 755 /usr/local/bin/stalwart
   mail=1
 fi
@@ -363,12 +380,21 @@ put /etc/systemd/system/opensuite-mail.service 644 root:root < "$HERE/systemd/op
 say "content engine runtime (Node $NODE_VERSION)"
 if [ "$("$OPT/node/bin/node" --version 2>/dev/null)" != "v$NODE_VERSION" ]; then
   tarball="node-v$NODE_VERSION-linux-$NODE_ARCH.tar.xz"
-  fetch "https://nodejs.org/dist/v$NODE_VERSION/$tarball" "$NODE_SHA256" "/tmp/$tarball"
-  rm -rf "$OPT/node.new"
-  mkdir -p "$OPT/node.new"
-  tar -xJf "/tmp/$tarball" -C "$OPT/node.new" --strip-components=1 --no-same-owner
-  rm -rf "$OPT/node" "/tmp/$tarball"
-  mv "$OPT/node.new" "$OPT/node"
+  fetch "https://nodejs.org/dist/v$NODE_VERSION/$tarball" "$NODE_SHA256" "$WORKTMP/$tarball"
+  node_dir="$OPT/node-$NODE_VERSION"
+  rm -rf "$node_dir.new"
+  mkdir -p "$node_dir.new"
+  tar -xJf "$WORKTMP/$tarball" -C "$node_dir.new" --strip-components=1 --no-same-owner
+  rm -f "$WORKTMP/$tarball"
+  rm -rf "$node_dir"
+  mv "$node_dir.new" "$node_dir"
+  # Swap atomically via symlink so a running app never hits ENOENT.
+  if [ -d "$OPT/node" ] && [ ! -L "$OPT/node" ]; then
+    mv "$OPT/node" "$OPT/node.old"
+  fi
+  ln -sfn "node-$NODE_VERSION" "$OPT/node.new"
+  mv -T "$OPT/node.new" "$OPT/node"
+  rm -rf "$OPT/node.old"
   app=1
 fi
 
@@ -385,17 +411,21 @@ ensure opensuite-livekit $video
 if [ ! -f /etc/stalwart/.configured ]; then
   say "mail engine first-time setup"
   # A fresh engine is configured through its setup port (8080, all
-  # interfaces). Keep that port closed to the outside while it is open.
+  # interfaces). Keep that port closed to the outside (IPv4 and IPv6) while
+  # it is open, and always clean up in the EXIT trap if anything fails.
+  mail_recovery=1
   echo "STALWART_RECOVERY_MODE=1" >> /etc/stalwart/stalwart.env
   iptables -C INPUT -p tcp --dport 8080 ! -i lo -j DROP 2>/dev/null || iptables -I INPUT -p tcp --dport 8080 ! -i lo -j DROP
+  if command -v ip6tables >/dev/null; then
+    ip6tables -C INPUT -p tcp --dport 8080 ! -i lo -j DROP 2>/dev/null || ip6tables -I INPUT -p tcp --dport 8080 ! -i lo -j DROP
+  fi
   systemctl enable -q opensuite-mail
   systemctl restart opensuite-mail
   for _ in $(seq 1 30); do curl -fs -o /dev/null http://127.0.0.1:8080/ && break; sleep 1; done
   as_app "$APP" mail-setup http://127.0.0.1:8080
-  sed -i '/STALWART_RECOVERY_MODE/d' /etc/stalwart/stalwart.env
+  mail_recovery_cleanup
   touch /etc/stalwart/.configured
   systemctl restart opensuite-mail
-  iptables -D INPUT -p tcp --dport 8080 ! -i lo -j DROP
 else
   ensure opensuite-mail $mail
   # Re-apply the default domain and relay, which may have changed.

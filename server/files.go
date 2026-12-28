@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS node_shares(
   role TEXT NOT NULL DEFAULT 'edit',
   PRIMARY KEY(node_id, user_id)
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS node_shares_user ON node_shares(user_id);
 `
 
 func init() {

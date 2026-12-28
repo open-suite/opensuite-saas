@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -69,8 +70,19 @@ func (s *Server) chatGate(w http.ResponseWriter, r *http.Request, allowed ...str
 // answer. The body is written again from what was checked, so the engine
 // reads exactly that.
 func (s *Server) chatRelay(w http.ResponseWriter, r *http.Request, in map[string]json.RawMessage) {
+	ver := r.PathValue("version")
+	if ver != "v3" && ver != "r0" {
+		mxFail(w, 404, "M_UNRECOGNIZED", "Unknown chat API version.")
+		return
+	}
+	var target string
+	if room := r.PathValue("room"); room != "" {
+		target = s.cfg.MatrixURL + "/_matrix/client/" + ver + "/rooms/" + url.PathEscape(room) + "/invite"
+	} else {
+		target = s.cfg.MatrixURL + "/_matrix/client/" + ver + "/createRoom"
+	}
 	body, _ := json.Marshal(in)
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, s.cfg.MatrixURL+r.URL.EscapedPath(), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, bytes.NewReader(body))
 	if err != nil {
 		mxFail(w, 500, "M_UNKNOWN", "Chat could not do that.")
 		return

@@ -25,6 +25,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 REMOTE=/root/opensuite-bundle
 
 echo "== build web"
+npm --prefix "$ROOT/web" ci --silent
 npm --prefix "$ROOT/web" run build --silent
 
 echo "== build server"
