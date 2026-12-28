@@ -427,6 +427,10 @@ quick reconnect are not offline.
   one whose folder is listed (`home`). Message and thread ids repeat between
   mailboxes: key anything by mailbox and id (`threadKey`), and give a link to
   a group's conversation its `&group=`. `tests/e2e-search-groups.cjs` checks it.
+- In Mail's side menu at most one group or shared mailbox shows its folders
+  (`unfolded`), and all can be folded: by its arrow, or by its name once its
+  inbox is listed. Folding never changes what is listed; a folded mailbox is
+  marked for whichever of its folders is. `tests/e2e-mail-fold.cjs` checks it.
 
 ## A message's HTML (added 2026-12-22)
 
