@@ -715,7 +715,7 @@ func (s *Server) mailDeleteDomain(domain string) {
 
 // --- the browser's mail traffic ---
 
-var jmapAllowedMethods = append([]string{"Mailbox/", "Email/", "Thread/", "EmailSubmission/", "Identity/", "SearchSnippet/", "VacationResponse/", "Core/echo"}, jmapGroupware...)
+var jmapAllowedMethods = append([]string{"Mailbox/", "Email/", "Thread/", "EmailSubmission/", "Identity/", "SearchSnippet/", "VacationResponse/"}, jmapGroupware...)
 
 var jmapUsing = []string{"urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission", "urn:ietf:params:jmap:vacationresponse",
 	"urn:ietf:params:jmap:calendars", "urn:ietf:params:jmap:calendars:parse", "urn:ietf:params:jmap:contacts", "urn:ietf:params:jmap:contacts:parse"}
@@ -748,8 +748,12 @@ func (s *Server) handleJMAP(w http.ResponseWriter, r *http.Request, u *User) {
 			return
 		}
 		var name string
-		var args map[string]json.RawMessage
-		if json.Unmarshal(c[0], &name) != nil || json.Unmarshal(c[1], &args) != nil {
+		if json.Unmarshal(c[0], &name) != nil {
+			fail(w, 400, "bad request")
+			return
+		}
+		args, okObj := jmapExactObject(c[1])
+		if !okObj {
 			fail(w, 400, "bad request")
 			return
 		}
@@ -757,7 +761,7 @@ func (s *Server) handleJMAP(w http.ResponseWriter, r *http.Request, u *User) {
 		for _, p := range jmapAllowedMethods {
 			allowed = allowed || strings.HasPrefix(name, p)
 		}
-		if !allowed || !groupwareCallOK(name, args) {
+		if !allowed || !jmapArgsOK(name, args) || !groupwareCallOK(name, args) {
 			fail(w, 403, "method not available")
 			return
 		}
@@ -889,6 +893,109 @@ type jmapAddr struct {
 	Email string `json:"email"`
 }
 
+// jmapExactObject parses a JSON object into a map while rejecting duplicate
+// keys under case-insensitive comparison. Go's encoding/json matches struct
+// fields case-insensitively whereas the mail engine matches exact lowercase
+// keys, so mixed-case duplicates could otherwise smuggle fields past checks.
+func jmapExactObject(raw json.RawMessage) (map[string]json.RawMessage, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, false
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return nil, false
+	}
+	out := map[string]json.RawMessage{}
+	seen := map[string]bool{}
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		k, ok := kt.(string)
+		if !ok {
+			return nil, false
+		}
+		lk := strings.ToLower(k)
+		if seen[lk] {
+			return nil, false
+		}
+		seen[lk] = true
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return nil, false
+		}
+		out[k] = val
+	}
+	tok, err = dec.Token()
+	if err != nil {
+		return nil, false
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '}' {
+		return nil, false
+	}
+	return out, true
+}
+
+// jmapArgsOK blocks JMAP result-reference argument keys (#-prefixed) except
+// #ids on read-only */get methods, and blocks raw header:* properties that
+// could bypass From/To/Cc/Bcc policy checks on Email/set create.
+func jmapArgsOK(name string, args map[string]json.RawMessage) bool {
+	isGet := strings.HasSuffix(name, "/get")
+	for k := range args {
+		if strings.HasPrefix(k, "#") {
+			if !(isGet && k == "#ids") {
+				return false
+			}
+		}
+	}
+	if name == "Email/set" && args["create"] != nil {
+		creates, ok := jmapExactObject(args["create"])
+		if !ok {
+			return false
+		}
+		for _, raw := range creates {
+			obj, ok := jmapExactObject(raw)
+			if !ok {
+				return false
+			}
+			for k := range obj {
+				lk := strings.ToLower(k)
+				if strings.HasPrefix(lk, "header:from") || strings.HasPrefix(lk, "header:sender") ||
+					strings.HasPrefix(lk, "header:to") || strings.HasPrefix(lk, "header:cc") ||
+					strings.HasPrefix(lk, "header:bcc") || strings.HasPrefix(lk, "header:resent-") {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func jmapAddrs(raw json.RawMessage) ([]jmapAddr, bool) {
+	if len(raw) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return nil, true
+	}
+	var arr []json.RawMessage
+	if json.Unmarshal(raw, &arr) != nil {
+		return nil, false
+	}
+	out := make([]jmapAddr, 0, len(arr))
+	for _, item := range arr {
+		obj, ok := jmapExactObject(item)
+		if !ok {
+			return nil, false
+		}
+		var email string
+		if obj["email"] != nil && json.Unmarshal(obj["email"], &email) != nil {
+			return nil, false
+		}
+		out = append(out, jmapAddr{Email: email})
+	}
+	return out, true
+}
+
 // recipientsAllowed checks a request that sends mail for an organisation
 // whose plan keeps mail inside the installation. Every message sent must be
 // created in the same request, so its recipients are all visible here, and
@@ -913,39 +1020,84 @@ func (s *Server) recipientsAllowed(u *User, calls [][]json.RawMessage) bool {
 	updates := false
 	for _, c := range calls {
 		var name string
-		var args struct {
-			Create map[string]struct {
-				To, Cc, Bcc []jmapAddr
-				EmailID     string `json:"emailId"`
-				Envelope    *struct {
-					RcptTo []jmapAddr `json:"rcptTo"`
-				} `json:"envelope"`
-			} `json:"create"`
-			Update map[string]json.RawMessage `json:"update"`
-			Emails map[string]json.RawMessage `json:"emails"`
+		if json.Unmarshal(c[0], &name) != nil {
+			return false
 		}
-		json.Unmarshal(c[0], &name)
-		json.Unmarshal(c[1], &args)
+		args, ok := jmapExactObject(c[1])
+		if !ok {
+			return false
+		}
 		switch name {
 		case "Email/set":
 			// An update could change recipients after the check; the app
 			// never combines one with sending.
-			updates = updates || len(args.Update) > 0
-			for id, e := range args.Create {
-				created[id] = true
-				rcpts = append(append(append(rcpts, e.To...), e.Cc...), e.Bcc...)
+			if args["update"] != nil && string(bytes.TrimSpace(args["update"])) != "null" {
+				upd, ok := jmapExactObject(args["update"])
+				if !ok {
+					return false
+				}
+				updates = updates || len(upd) > 0
+			}
+			if args["create"] != nil && string(bytes.TrimSpace(args["create"])) != "null" {
+				creates, ok := jmapExactObject(args["create"])
+				if !ok {
+					return false
+				}
+				for id, raw := range creates {
+					obj, ok := jmapExactObject(raw)
+					if !ok {
+						return false
+					}
+					created[id] = true
+					for _, field := range []string{"to", "cc", "bcc"} {
+						addrs, ok := jmapAddrs(obj[field])
+						if !ok {
+							return false
+						}
+						rcpts = append(rcpts, addrs...)
+					}
+				}
 			}
 		case "Email/import":
-			for id := range args.Emails {
-				imported[id] = true
+			if args["emails"] != nil && string(bytes.TrimSpace(args["emails"])) != "null" {
+				emails, ok := jmapExactObject(args["emails"])
+				if !ok {
+					return false
+				}
+				for id := range emails {
+					imported[id] = true
+				}
 			}
 		case "EmailSubmission/set":
-			for _, sub := range args.Create {
-				var to []jmapAddr
-				if sub.Envelope != nil {
-					to = sub.Envelope.RcptTo
+			if args["create"] != nil && string(bytes.TrimSpace(args["create"])) != "null" {
+				creates, ok := jmapExactObject(args["create"])
+				if !ok {
+					return false
 				}
-				subs = append(subs, submission{sub.EmailID, to, sub.Envelope != nil})
+				for _, raw := range creates {
+					obj, ok := jmapExactObject(raw)
+					if !ok {
+						return false
+					}
+					var emailID string
+					if obj["emailId"] != nil && json.Unmarshal(obj["emailId"], &emailID) != nil {
+						return false
+					}
+					var to []jmapAddr
+					hasEnv := false
+					if obj["envelope"] != nil && string(bytes.TrimSpace(obj["envelope"])) != "null" {
+						env, ok := jmapExactObject(obj["envelope"])
+						if !ok {
+							return false
+						}
+						hasEnv = true
+						to, ok = jmapAddrs(env["rcptTo"])
+						if !ok {
+							return false
+						}
+					}
+					subs = append(subs, submission{emailID, to, hasEnv})
+				}
 			}
 		}
 	}
@@ -998,29 +1150,67 @@ func (s *Server) sendersAllowed(ctx context.Context, u *User, acct *mailAccount,
 	var sent []string
 	for _, c := range calls {
 		var name string
-		var args struct {
-			Create map[string]struct {
-				From    []jmapAddr
-				EmailID string `json:"emailId"`
-			} `json:"create"`
-			Emails map[string]struct {
-				BlobID string `json:"blobId"`
-			} `json:"emails"`
+		if json.Unmarshal(c[0], &name) != nil {
+			return false
 		}
-		json.Unmarshal(c[0], &name)
-		json.Unmarshal(c[1], &args)
+		args, ok := jmapExactObject(c[1])
+		if !ok {
+			return false
+		}
 		switch name {
 		case "Email/set":
-			for id, e := range args.Create {
-				created[id] = e.From
+			if args["create"] != nil && string(bytes.TrimSpace(args["create"])) != "null" {
+				creates, ok := jmapExactObject(args["create"])
+				if !ok {
+					return false
+				}
+				for id, raw := range creates {
+					obj, ok := jmapExactObject(raw)
+					if !ok {
+						return false
+					}
+					from, ok := jmapAddrs(obj["from"])
+					if !ok {
+						return false
+					}
+					created[id] = from
+				}
 			}
 		case "Email/import":
-			for id, e := range args.Emails {
-				imported[id] = e.BlobID
+			if args["emails"] != nil && string(bytes.TrimSpace(args["emails"])) != "null" {
+				emails, ok := jmapExactObject(args["emails"])
+				if !ok {
+					return false
+				}
+				for id, raw := range emails {
+					obj, ok := jmapExactObject(raw)
+					if !ok {
+						return false
+					}
+					var blobID string
+					if obj["blobId"] != nil && json.Unmarshal(obj["blobId"], &blobID) != nil {
+						return false
+					}
+					imported[id] = blobID
+				}
 			}
 		case "EmailSubmission/set":
-			for _, sub := range args.Create {
-				sent = append(sent, sub.EmailID)
+			if args["create"] != nil && string(bytes.TrimSpace(args["create"])) != "null" {
+				creates, ok := jmapExactObject(args["create"])
+				if !ok {
+					return false
+				}
+				for _, raw := range creates {
+					obj, ok := jmapExactObject(raw)
+					if !ok {
+						return false
+					}
+					var emailID string
+					if obj["emailId"] != nil && json.Unmarshal(obj["emailId"], &emailID) != nil {
+						return false
+					}
+					sent = append(sent, emailID)
+				}
 			}
 		}
 	}

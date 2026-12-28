@@ -184,7 +184,7 @@ func (s *Server) handleTokenList(w http.ResponseWriter, r *http.Request, u *User
 }
 
 func (s *Server) handleTokenCreate(w http.ResponseWriter, r *http.Request, u *User) {
-	if s.demoPublic(u) {
+	if s.demoOpen(u.OrgID) {
 		demoRefused(w, "API tokens would outlive the visit of whoever made them.")
 		return
 	}
@@ -217,7 +217,7 @@ func (s *Server) handleAgentTokenList(w http.ResponseWriter, r *http.Request, u 
 }
 
 func (s *Server) handleAgentTokenCreate(w http.ResponseWriter, r *http.Request, u *User) {
-	if s.demoPublic(u) {
+	if s.demoOpen(u.OrgID) {
 		demoRefused(w, "API tokens would outlive the visit of whoever made them.")
 		return
 	}

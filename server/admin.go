@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"log"
 	"net"
 	"net/http"
@@ -335,6 +336,10 @@ func (s *Server) handleUserDelete(w http.ResponseWriter, r *http.Request, u *Use
 // --- custom domains ---
 
 func (s *Server) handleDomainAdd(w http.ResponseWriter, r *http.Request, u *User) {
+	if s.demoOpen(u.OrgID) {
+		demoRefused(w, "custom domains cannot be changed in the public demo.")
+		return
+	}
 	var in struct{ Domain string }
 	if readJSON(r, &in) != nil {
 		fail(w, 400, "bad request")
@@ -431,6 +436,10 @@ func (s *Server) handleDomainDelete(w http.ResponseWriter, r *http.Request, u *U
 // handleDomainVerify looks at public DNS and switches on whatever the
 // customer has finished setting up.
 func (s *Server) handleDomainVerify(w http.ResponseWriter, r *http.Request, u *User) {
+	if s.demoOpen(u.OrgID) {
+		demoRefused(w, "custom domains cannot be changed in the public demo.")
+		return
+	}
 	d := strings.ToLower(r.PathValue("domain"))
 	var n int
 	s.r.QueryRow(`SELECT count(*) FROM domains WHERE domain = ? AND org_id = ? AND kind = 'own'`, d, u.OrgID).Scan(&n)
@@ -479,13 +488,16 @@ func (s *Server) handleDomainVerify(w http.ResponseWriter, r *http.Request, u *U
 			notes = append(notes, DomainNote{false, "The mail service couldn't add the domain. Try again shortly."})
 		}
 	}
+	var upd sql.Result
 	if dkim != "" {
-		s.w.Exec(`UPDATE domains SET web_ok = ?, mail_ok = ?, dkim = ? WHERE domain = ?`, webOK, mailOK, dkim, d)
+		upd, _ = s.w.Exec(`UPDATE domains SET web_ok = ?, mail_ok = ?, dkim = ? WHERE domain = ? AND org_id = ?`, webOK, mailOK, dkim, d, u.OrgID)
 	} else {
-		s.w.Exec(`UPDATE domains SET web_ok = ?, mail_ok = ? WHERE domain = ?`, webOK, mailOK, d)
+		upd, _ = s.w.Exec(`UPDATE domains SET web_ok = ?, mail_ok = ? WHERE domain = ? AND org_id = ?`, webOK, mailOK, d, u.OrgID)
 	}
-	if webOK {
-		s.tls.poke()
+	if webOK && upd != nil {
+		if n, _ := upd.RowsAffected(); n > 0 {
+			s.tls.poke()
+		}
 	}
 	ok(w, map[string]any{"domains": s.orgDomains(u.OrgID), "checks": notes})
 }

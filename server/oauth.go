@@ -474,7 +474,7 @@ func (s *Server) handleOAuthRequest(w http.ResponseWriter, r *http.Request, u *U
 }
 
 func (s *Server) handleOAuthApprove(w http.ResponseWriter, r *http.Request, u *User) {
-	if s.demoPublic(u) {
+	if s.demoOpen(u.OrgID) {
 		demoRefused(w, "connected apps would outlive the visit of whoever connected them.")
 		return
 	}

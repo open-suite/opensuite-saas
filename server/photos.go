@@ -97,6 +97,10 @@ func (s *Server) handlePhotoGet(w http.ResponseWriter, r *http.Request, u *User)
 }
 
 func (s *Server) handlePhotoPut(w http.ResponseWriter, r *http.Request, u *User) {
+	if s.demoPublic(u) {
+		demoRefused(w, "the demo sign-in's picture is shared with everyone.")
+		return
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxPhoto+1))
 	if err != nil || len(body) == 0 {
 		fail(w, 400, "Send the picture as the request body.")
@@ -114,6 +118,10 @@ func (s *Server) handlePhotoPut(w http.ResponseWriter, r *http.Request, u *User)
 }
 
 func (s *Server) handlePhotoDelete(w http.ResponseWriter, r *http.Request, u *User) {
+	if s.demoPublic(u) {
+		demoRefused(w, "the demo sign-in's picture is shared with everyone.")
+		return
+	}
 	s.setPhoto(u.ID, nil)
 	ok(w, map[string]bool{"ok": true})
 }

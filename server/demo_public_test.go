@@ -183,13 +183,14 @@ func TestDemoPublicLimits(t *testing.T) {
 		t.Error("the demo password changed")
 	}
 
-	// Unchanged for anyone else: and the same requests made by an owner
-	// that is not public pass.
+	// Profile renames for other members still work, but persistent credentials
+	// (API tokens) stay disabled for the whole public demo organisation so a
+	// visitor cannot bypass the public login restriction via another account.
 	if code := grace.do("POST", "/api/account/profile", map[string]string{"name": "Grace B. Hopper"}, nil); code != 200 {
 		t.Errorf("grace renames herself: %d", code)
 	}
-	if code := grace.do("POST", "/api/v1/tokens", map[string]any{"name": "grace"}, nil); code != 200 {
-		t.Errorf("grace makes a token: %d", code)
+	if code := grace.do("POST", "/api/v1/tokens", map[string]any{"name": "grace"}, nil); code != 403 {
+		t.Errorf("grace makes a token in public demo org: %d, want 403", code)
 	}
 	if code := ada.do("PATCH", "/api/admin/users/"+agent.ID, map[string]string{"name": "Robot"}, nil); code != 200 {
 		t.Errorf("ada renames the agent: %d", code)
@@ -197,6 +198,9 @@ func TestDemoPublicLimits(t *testing.T) {
 	s.demo.public = ""
 	if code := ada.do("POST", "/api/account/profile", map[string]string{"name": "Ada L."}, nil); code != 200 {
 		t.Errorf("without a public login: %d", code)
+	}
+	if code := grace.do("POST", "/api/v1/tokens", map[string]any{"name": "grace"}, nil); code != 200 {
+		t.Errorf("grace makes a token without public login: %d", code)
 	}
 }
 
