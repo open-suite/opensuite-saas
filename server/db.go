@@ -33,12 +33,15 @@ CREATE TABLE IF NOT EXISTS users(
   last_seen INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS users_org ON users(org_id);
+CREATE INDEX IF NOT EXISTS users_mx_token ON users(mx_token) WHERE mx_token != '';
 CREATE TABLE IF NOT EXISTS sessions(
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created INTEGER NOT NULL,
   expires INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);
 CREATE TABLE IF NOT EXISTS domains(
   domain TEXT PRIMARY KEY COLLATE NOCASE,
   org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
@@ -47,6 +50,7 @@ CREATE TABLE IF NOT EXISTS domains(
   dkim TEXT NOT NULL DEFAULT '',
   created INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS domains_org ON domains(org_id);
 CREATE TABLE IF NOT EXISTS docs(
   id TEXT PRIMARY KEY,
   org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,

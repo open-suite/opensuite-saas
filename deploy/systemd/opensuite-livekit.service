@@ -4,8 +4,8 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=opensuite
-Group=opensuite
+User=opensuite-video
+Group=opensuite-video
 ExecStart=/usr/local/bin/livekit-server --config /etc/opensuite/livekit.yaml
 Restart=on-failure
 RestartSec=3
@@ -15,6 +15,12 @@ NoNewPrivileges=true
 ProtectSystem=full
 ProtectHome=true
 PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictSUIDSGID=true
 
 [Install]
 WantedBy=multi-user.target

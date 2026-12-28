@@ -370,7 +370,7 @@ func (s *Server) liveKitSigned(tok string, body []byte) bool {
 		Exp    int64  `json:"exp"`
 		Sha256 string `json:"sha256"`
 	}
-	if json.Unmarshal(raw, &claims) != nil || claims.Iss != s.cfg.LiveKitKey || (claims.Exp != 0 && claims.Exp < now()) {
+	if json.Unmarshal(raw, &claims) != nil || claims.Iss != s.cfg.LiveKitKey || claims.Exp <= now() {
 		return false
 	}
 	h := sha256.Sum256(body)

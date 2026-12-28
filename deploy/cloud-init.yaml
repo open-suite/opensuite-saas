@@ -1,0 +1,40 @@
+#cloud-config
+# Open Suite — reproducible base image / cloud-init for Debian 12 or Ubuntu 24.04.
+#
+# Use this as cloud-init user-data when creating a new VM (e.g. Hetzner Cloud),
+# then run a single command from your workstation to install Open Suite:
+#
+#   deploy/deploy.sh root@<server-ip> office.example.com admin@example.com example.com
+#
+# All application, nginx, systemd, TLS, and backup configuration is applied
+# idempotently by deploy/install.sh (see deploy/SETUP.md).
+
+package_update: true
+package_upgrade: true
+
+packages:
+  - nginx
+  - curl
+  - ca-certificates
+  - rsync
+  - iptables
+  - ufw
+  - restic
+  - unattended-upgrades
+
+runcmd:
+  # Enable automatic security updates
+  - dpkg-reconfigure -f noninteractive unattended-upgrades || true
+  # Configure firewall: SSH, HTTP/HTTPS, SMTP/Submission/IMAPS, LiveKit RTC
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow 22/tcp
+  - ufw allow 80/tcp
+  - ufw allow 443/tcp
+  - ufw allow 25/tcp
+  - ufw allow 465/tcp
+  - ufw allow 587/tcp
+  - ufw allow 993/tcp
+  - ufw allow 7881/tcp
+  - ufw allow 7882/udp
+  - ufw --force enable
