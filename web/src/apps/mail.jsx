@@ -5,7 +5,7 @@ import {
   Inbox, Send, FileEdit, Archive, Trash2, ShieldAlert, Folder, PenSquare, Search, Reply, ReplyAll, Forward, Star,
   MailOpen, Paperclip, ArrowLeft, Image as ImageIcon, Mail as MailIcon,
   Users, UserRound, Settings2, Eye, CornerUpLeft, CircleCheck, Clock, MailX,
-  BookOpen, SlidersHorizontal, PanelRight, PanelBottom, Square, Rows3, Rows4, ChevronDown, ChevronRight, Download, FileCode,
+  BookOpen, SlidersHorizontal, PanelRight, PanelBottom, Square, Rows3, Rows4, ChevronDown, Download, FileCode,
 } from 'lucide-preact'
 import { pdfOpen } from '../lib/pdf.js'
 import { Attachments } from './attachments.jsx'
@@ -854,14 +854,18 @@ export function Mail() {
             const atInbox = here && current === inbox?.id
             return (
               <div key={g.id}>
-                <div class="gr-box">
-                  <button class={cx('folder', (atInbox || (here && !shows)) && 'on')} onClick={() => (atInbox && !openId ? fold(g.id) : choose(g))} title={`${g.name} <${g.email}>`}>
-                    {g.person ? <UserRound size={17} /> : <Users size={17} />}<span class="label">{shortName(g)}</span>{n > 0 && <span class="n">{n}</span>}
-                  </button>
-                  {!g.person && mayManage(g) && <IconButton icon={Settings2} size={15} label={'Manage ' + g.name} onClick={() => setSettings(g.id)} />}
-                  <IconButton class="gr-fold" icon={shows ? ChevronDown : ChevronRight} size={15} label={(shows ? 'Hide folders of ' : 'Show folders of ') + g.name} aria-expanded={shows} onClick={() => fold(g.id)} />
-                </div>
+                {/* The name opens the mailbox and shows its folders; clicked
+                    again at its inbox it folds them away. Its settings sit
+                    with its folders, not beside every name. */}
+                <button class={cx('folder', 'gr-name', (atInbox || (here && !shows)) && 'on')} aria-expanded={shows} onClick={() => (atInbox && !openId ? fold(g.id) : choose(g))} title={`${g.name} <${g.email}>`}>
+                  {g.person ? <UserRound size={17} /> : <Users size={17} />}<span class="label">{shortName(g)}</span>{n > 0 && <span class="n">{n}</span>}
+                </button>
                 {shows && folders(gb, gb.mailboxes.value.filter((m) => m.role !== 'inbox'), true)}
+                {shows && !g.person && mayManage(g) && (
+                  <button class="folder gr-sub" onClick={() => setSettings(g.id)} title={'Settings for ' + g.name}>
+                    <Settings2 size={15} /><span class="label">Group settings</span>
+                  </button>
+                )}
               </div>
             )
           }),

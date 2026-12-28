@@ -1,6 +1,7 @@
 // Mail's side menu: the folders of a group (or a mailbox shared with the
-// person) fold and unfold in place, by the arrow or by its name, so that all
-// can be folded at once. What is listed does not change, a folded group stays
+// person) unfold when its name is chosen and fold when it is clicked again at
+// its inbox, so that all can be folded at once; its settings are with its
+// folders. What is listed does not change, a folded group stays
 // marked, and a reload keeps it. Times a fold.
 //
 //   OS_BASE=... OS_E2E_USER=... OS_E2E_PASS=... node tests/e2e-mail-fold.cjs
@@ -36,33 +37,28 @@ const { connect, login, BASE } = require('./browser.cjs')
     }
     const [orders, returns] = groups
     const name = (g) => `.mail-side button.folder[title^="${g.name} "]`
-    const arrow = (g) => `.mail-side .gr-fold[aria-label$="folders of ${g.name}"]`
-    // The groups whose folders show, by what each arrow says, and the folders there are.
+    // The groups whose folders show, by their names, and the folders there are.
     const state = () => page.evaluate(() => ({
-      open: [...document.querySelectorAll('.gr-fold[aria-expanded="true"]')].map((x) => x.getAttribute('aria-label').replace('Hide folders of ', '').split(' ')[0]).join(),
+      open: [...document.querySelectorAll('.gr-name[aria-expanded="true"]')].map((x) => x.title.split(' ')[0]).join(),
       subs: document.querySelectorAll('.mail-side .gr-sub').length,
+      icons: document.querySelectorAll('.mail-side .icon-btn').length,
       on: [...document.querySelectorAll('.mail-side .folder.on')].map((x) => x.title.split(' ')[0]).join(),
     }))
     const is = async (open, on, what) => {
       await page.waitForTimeout(80)
       const s = await state()
-      check(s.open === open && s.on === on && !!s.subs === !!open, `${what}: ${JSON.stringify(s)}`)
+      check(s.open === open && s.on === on && !!s.subs === !!open && !s.icons, `${what}: ${JSON.stringify(s)}`)
     }
     await page.goto(BASE + '/mail')
-    await page.waitForSelector(arrow(returns))
+    await page.waitForSelector(name(returns))
     await page.waitForSelector('.mail-side .folder.on')
     await is('', 'Inbox', 'groups do not start folded')
 
-    await page.click(arrow(orders))
-    await page.waitForSelector('.gr-sub[title="Sent"]')
-    await is('Orders', 'Inbox', 'the arrow does not unfold in place')
-    await shot('fold-open')
-    await page.click(arrow(orders))
-    await is('', 'Inbox', 'the arrow does not fold in place')
-    ok('the arrow unfolds and folds a group without leaving the folder listed')
-
     await page.click(name(orders))
     await is('Orders', 'Orders', 'a group chosen by name does not unfold')
+    await page.waitForSelector('.gr-sub[title="Sent"]')
+    check(await page.$('.gr-sub[title^="Settings for"]'), 'its settings are not with its folders')
+    await shot('fold-open')
     await page.click(name(orders))
     await is('', 'Orders', 'its name clicked again does not fold it')
     await shot('fold-closed')
@@ -74,10 +70,12 @@ const { connect, login, BASE } = require('./browser.cjs')
 
     await page.click('.gr-sub[title="Sent"]')
     await is('Returns', 'Sent', 'a folder of the group is not marked')
-    await page.click(arrow(returns))
-    await is('', 'Returns', 'a folded group is not marked while its Sent is listed')
+    await page.click(name(returns))
+    await is('Returns', 'Returns', 'its name does not go back to its inbox')
+    await page.click(name(returns))
+    await is('', 'Returns', 'its name clicked again at its inbox does not fold it')
     await page.reload()
-    await page.waitForSelector(arrow(returns))
+    await page.waitForSelector(name(returns))
     await page.waitForSelector('.mail-side .folder.on')
     await is('', 'Returns', 'a reload unfolds it')
     await page.click(name(returns))
@@ -97,7 +95,7 @@ const { connect, login, BASE } = require('./browser.cjs')
         all.push(performance.now() - t)
       }
       return Math.max(...all)
-    }, arrow(orders))
+    }, name(orders))
     check(ms <= 100, `folding took ${ms.toFixed(0)} ms`)
     ok(`folding takes at most ${ms.toFixed(0)} ms`)
     check(!errors.length, 'page errors: ' + errors.join('; '))
