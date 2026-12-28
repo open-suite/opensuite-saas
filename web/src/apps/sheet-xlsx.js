@@ -247,6 +247,17 @@ async function importExtras(m, zip) {
 // that lacks it, so such a file is given the plain one the engine writes.
 const PLAIN_STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="12"/><name val="Inter"/><family val="2"/><scheme val="minor"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf borderId="0" fillId="0" fontId="0" numFmtId="0"/></cellStyleXfs><cellXfs count="1"><xf xfId="0" borderId="0" fillId="0" fontId="0" numFmtId="0"/></cellXfs><cellStyles count="1"><cellStyle xfId="0" name="normal" builtinId="0"/></cellStyles><dxfs count="0"/></styleSheet>'
 
+// unvalued: whether the file has formulas saved without their results, as
+// programs that do not calculate write them. The engine takes the results
+// from the file, so these would show as empty until the first edit.
+async function unvalued(zip) {
+  for (const path of (await sheetFiles(zip)).values()) {
+    const text = await zip.file(path)?.async('string')
+    if (text && /(?:<\/f>|<f\b[^>]*\/>)\s*(?:<v\s*\/>|<v>\s*<\/v>|<\/c>)/.test(text)) return true
+  }
+  return false
+}
+
 // importXlsx converts an Excel file to the engine's own format, with its
 // filters, data validation and charts. A file it cannot read fails with a plain
 // message, never the engine's own.
@@ -269,6 +280,7 @@ export async function importXlsx(bytes, name, tz) {
     throw new Error("This spreadsheet couldn't be opened. It may be damaged or not an Excel file.")
   }
   try {
+    if (await unvalued(zip)) m.evaluate()
     await importExtras(m, zip)
     return m.toBytes()
   } finally {

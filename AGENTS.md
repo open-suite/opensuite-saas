@@ -1208,7 +1208,14 @@ in its header. What must stay true:
   direct-chat detection depend on it.
 - **LiveKit** needs no Redis on one node. The browser connects to
   `wss://<host>/lk`; media uses udp/7882 and tcp/7881 directly.
-- **IronCalc 0.9.1** (`@ironcalc/wasm-xlsx`): an empty send queue is 1 byte;
+- **IronCalc 0.9.1** (`@ironcalc/wasm-xlsx`), built with our fixes: the
+  package is `web/engine/*.tgz`, made by `web/engine/build.sh` from the
+  release and the `.patch` beside it (Excel's date locale prefixes, times to
+  the right minute, typed times and dates, sums that cancel, typed blank
+  cells, notes with absolute paths). Workbook bytes and diffs are the
+  release's own. `tests/sheet-engine-unit.mjs` checks each fix; when a new
+  release has one, drop it from the patch, and when it has all of them, go
+  back to the published package. An empty send queue is 1 byte;
   `pasteCsvText` needs the selected cell inside the area;
   `web/scripts/probe-engine.mjs` records these assumptions and can be re-run
   after an upgrade.
