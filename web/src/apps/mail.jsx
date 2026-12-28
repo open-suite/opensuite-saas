@@ -5,7 +5,7 @@ import {
   Inbox, Send, FileEdit, Archive, Trash2, ShieldAlert, Folder, PenSquare, Search, Reply, ReplyAll, Forward, Star,
   MailOpen, Paperclip, ArrowLeft, Image as ImageIcon, Mail as MailIcon,
   Users, UserRound, Settings2, Eye, CornerUpLeft, CircleCheck, Clock, MailX,
-  BookOpen, SlidersHorizontal, PanelRight, PanelBottom, Square, Rows3, Rows4, ChevronDown, Download, FileCode,
+  BookOpen, SlidersHorizontal, PanelRight, PanelBottom, Square, Rows3, Rows4, ChevronDown, ChevronRight, Download, FileCode,
 } from 'lucide-preact'
 import { pdfOpen } from '../lib/pdf.js'
 import { Attachments } from './attachments.jsx'
@@ -528,6 +528,11 @@ export function Mail() {
   // conversation is in (box): they differ when a search across mailboxes
   // opened it.
   const [groupId, setGroupId] = useState(() => (params.get('open') ? params.get('group') || '' : placeSaved().group || ''))
+  // The one group or shared mailbox in the side menu whose folders show, or
+  // none (''). Going to another mailbox shows that one's; its arrow, or its
+  // name when its inbox is already listed, folds and unfolds it in place.
+  const [unfolded, setUnfolded] = useState(() => (params.get('open') ? groupId : placeSaved().unfolded ?? groupId))
+  const fold = (id) => setUnfolded(unfolded === id ? '' : id)
   const groupOf = (id) => myGroups.value.find((g) => g.id === id) || null
   const home = boxFor(groupOf(groupId))
   // The open conversation is a history step (a layer, lib/router.js): Back
@@ -590,8 +595,8 @@ export function Mail() {
   const folder = words ? null : home.mailboxes.value.find((m) => m.id === current)
   const writer = box.maySend()
   useEffect(() => {
-    sessionStorage.setItem(PLACE, JSON.stringify({ group: groupId, folder: boxId }))
-  }, [groupId, boxId])
+    sessionStorage.setItem(PLACE, JSON.stringify({ group: groupId, folder: boxId, unfolded }))
+  }, [groupId, boxId, unfolded])
 
   useEffect(() => {
     if (params.get('compose')) {
@@ -602,6 +607,7 @@ export function Mail() {
       // A link to a conversation (a search result, a toast): it opens in
       // this step, so Back returns to where the link was.
       setGroupId(params.get('group') || '')
+      setUnfolded(params.get('group') || '')
       openLayer(READING, { thread: params.get('open'), group: params.get('group') || '' }, { push: false })
       navigate('/mail', { replace: true })
     }
@@ -688,6 +694,7 @@ export function Mail() {
   useLayoutEffect(markSeen, [box, openId, thread.length])
 
   const choose = (g, folderId = null) => {
+    if ((g?.id || '') !== groupId) setUnfolded(g?.id || '')
     setGroupId(g?.id || '')
     setBoxId(folderId)
     setTyped('')
@@ -842,15 +849,19 @@ export function Mail() {
           ...list.map((g) => {
             const gb = boxFor(g)
             const n = gb.byRole('inbox')?.unreadEmails || 0
+            const shows = unfolded === g.id
+            const here = home === gb && !words
+            const atInbox = here && current === inbox?.id
             return (
               <div key={g.id}>
                 <div class="gr-box">
-                  <button class={cx('folder', home === gb && !boxId && !words && 'on')} onClick={() => choose(g)} title={`${g.name} <${g.email}>`}>
+                  <button class={cx('folder', (atInbox || (here && !shows)) && 'on')} onClick={() => (atInbox && !openId ? fold(g.id) : choose(g))} title={`${g.name} <${g.email}>`}>
                     {g.person ? <UserRound size={17} /> : <Users size={17} />}<span class="label">{shortName(g)}</span>{n > 0 && <span class="n">{n}</span>}
                   </button>
                   {!g.person && mayManage(g) && <IconButton icon={Settings2} size={15} label={'Manage ' + g.name} onClick={() => setSettings(g.id)} />}
+                  <IconButton class="gr-fold" icon={shows ? ChevronDown : ChevronRight} size={15} label={(shows ? 'Hide folders of ' : 'Show folders of ') + g.name} aria-expanded={shows} onClick={() => fold(g.id)} />
                 </div>
-                {home === gb && folders(gb, gb.mailboxes.value.filter((m) => m.role !== 'inbox'), true)}
+                {shows && folders(gb, gb.mailboxes.value.filter((m) => m.role !== 'inbox'), true)}
               </div>
             )
           }),
