@@ -226,8 +226,14 @@ func TestContentSheetOps(t *testing.T) {
 	req, _ = http.NewRequest("POST", ts.URL+"/api/v1/documents/import?name=back.xlsx", bytes.NewReader(b))
 	req.Header.Set("Authorization", "Bearer "+tok)
 	r, _ = http.DefaultClient.Do(req)
-	var back docOut
+	var back struct {
+		docOut
+		Skipped []string
+	}
 	json.NewDecoder(r.Body).Decode(&back)
+	if back.ID == "" || back.Skipped == nil || len(back.Skipped) != 0 {
+		t.Errorf("imported = %+v, want a document with nothing skipped", back)
+	}
 	bearer(t, ts, tok, "GET", "/api/v1/documents/"+back.ID+"/sheet-setup", nil, &setup)
 	if len(setup.Sheets) < 1 || setup.Sheets[0].Filter == nil || len(setup.Sheets[0].Validation) != 1 || len(setup.Sheets[0].ConditionalFormats) != 1 {
 		t.Errorf("imported setup = %+v", setup)

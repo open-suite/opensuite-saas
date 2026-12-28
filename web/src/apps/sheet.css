@@ -10,6 +10,15 @@
   position: absolute; z-index: 3; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 0; outline: 0;
   padding: 0 4px; font: 13px var(--font); background: var(--bg); color: var(--ink); box-shadow: var(--shadow-1);
 }
+.sheet-tip {
+  position: absolute; z-index: 4; box-sizing: border-box; max-width: 280px; max-height: 60%; overflow: hidden; padding: 8px 11px; pointer-events: none;
+  background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-2);
+  font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.sheet-tip small { display: block; color: var(--muted); }
+.sheet-tip p { margin: 0; }
+.sheet-tip p + p { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.sheet-note { min-height: 96px; resize: vertical; }
 .sheet-tabs { display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 8px; border-top: 1px solid var(--line); background: var(--canvas); flex: none; overflow-x: auto; }
 .sheet-tab { height: 28px; padding: 0 13px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-weight: 600; white-space: nowrap; }
 .sheet-tab:hover { background: var(--sunken); color: var(--ink); }

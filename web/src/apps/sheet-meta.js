@@ -1,5 +1,6 @@
 // What a spreadsheet knows beyond the engine's cells: filters, filter views,
-// data validation, pivot tables and clipped text. Like charts
+// data validation, notes, pictures, page settings, pivot tables and clipped
+// text. Like charts
 // (sheet-charts.js), they live in a hidden sheet of their own, one row each:
 // an id, the settings as JSON, and a formula naming the range they cover. So
 // they sync, undo, land in versions and device copies like any edit, and the
@@ -28,6 +29,8 @@ export function readMeta(m, kind, cache, rev) {
   if (cache && cache.metaCache?.rev === rev && cache.metaCache.model === m) list = cache.metaCache.list
   else {
     list = []
+    const sheets = m.getWorksheetsProperties()
+    const names = { getWorksheetsProperties: () => sheets } // read once, not once an item
     for (const sheet of metaSheets(m)) {
       for (const row of m.getRowsWithData(sheet, 1)) {
         if (row === 1) continue
@@ -35,7 +38,7 @@ export function readMeta(m, kind, cache, rev) {
           const id = m.getCellContent(sheet, row, 1)
           const cfg = JSON.parse(m.getCellContent(sheet, row, 2))
           const src = m.getCellContent(sheet, row, 3)
-          const ref = src ? parseRange(m, src.replace(/^=ROWS\(/, '').replace(/\)$/, ''), -1) : null
+          const ref = src ? parseRange(names, src.replace(/^=ROWS\(/, '').replace(/\)$/, ''), -1) : null
           if (id && cfg && typeof cfg === 'object' && cfg.kind) list.push({ ...cfg, id, ref, at: { sheet, row } })
         } catch {}
       }
@@ -62,8 +65,10 @@ const settings = ({ id, ref, at, ...cfg }) => JSON.stringify(cfg)
 export function addMeta(m, cfg, ref) {
   const id = newId(8)
   withMetaSheet(m, (sheet) => {
-    // A row picked at random, so two people adding at once do not collide.
-    const row = 2 + Math.floor(Math.random() * 900000)
+    // A free row picked at random, so two people adding at once do not collide.
+    let row
+    do row = 2 + Math.floor(Math.random() * 900000)
+    while (m.getCellContent(sheet, row, 1))
     m.setUserInput(sheet, row, 2, settings(cfg))
     if (ref) m.setUserInput(sheet, row, 3, refFormula(m, ref))
     m.setUserInput(sheet, row, 1, id)
@@ -306,13 +311,16 @@ export function removeFilter(m, sheet) {
 //   { type: 'checkbox' }                     TRUE / FALSE, drawn as a box
 //   { type: 'number', op, a, b }             op as in condOps (gt, between…)
 //   { type: 'text', op, a }                  contains, notContains, is
+//   { type: 'any' }                          anything; only shows its help
+// help is shown while a cell the rule covers is selected.
 // strict: refuse other input; otherwise mark it as invalid.
 
-export function validationAt(m, sheet, r, c, cache, rev) {
+// ruleAt is the rule that covers a cell, of rules all on its sheet.
+export function ruleAt(rules, r, c) {
   let found = null
-  for (const v of readMeta(m, 'validation', cache, rev)) {
+  for (const v of rules) {
     const ref = v.ref
-    if (ref && ref.sheet === sheet && r >= ref.r1 && r <= ref.r2 && c >= ref.c1 && c <= ref.c2) found = v
+    if (r >= ref.r1 && r <= ref.r2 && c >= ref.c1 && c <= ref.c2) found = v
   }
   return found
 }
@@ -357,6 +365,7 @@ export function describeRule(rule) {
     case 'list': return `one of: ${(rule.values || []).join(', ')}`
     case 'range': return `one of the values in ${rule.source}`
     case 'checkbox': return 'TRUE or FALSE'
+    case 'any': return 'anything'
     case 'number': return `a number that ${(condOps[rule.op] || '').toLowerCase()} ${rule.a ?? ''}${rule.op === 'between' ? ' and ' + rule.b : ''}`.replace('is ', '')
     case 'text': return `text that ${(condOps[rule.op] || '').toLowerCase().replace('text ', '')} "${rule.a ?? ''}"`
   }
@@ -376,6 +385,47 @@ export function clearValidation(m, ref) {
     const r = v.ref
     if (r && r.sheet === ref.sheet && r.r1 <= ref.r2 && r.r2 >= ref.r1 && r.c1 <= ref.c2 && r.c2 >= ref.c1) removeMeta(m, v)
   }
+}
+
+// --- notes -----------------------------------------------------------------------------
+//
+// { kind: 'note', text, author } on one cell: shown while the pointer is
+// over the cell or the cell is selected.
+
+const inside = (x, ref) => x.ref && x.ref.sheet === ref.sheet && x.ref.r1 >= ref.r1 && x.ref.r2 <= ref.r2 && x.ref.c1 >= ref.c1 && x.ref.c2 <= ref.c2
+
+export const noteAt = (m, sheet, r, c) => readMeta(m, 'note').find((x) => x.ref && x.ref.sheet === sheet && x.ref.r1 === r && x.ref.c1 === c)
+
+// setNote writes a cell's note; empty text takes it away.
+// The screen passes the note it already has there (old, null for none).
+export function setNote(m, ref, text, author = '', old = noteAt(m, ref.sheet, ref.r1, ref.c1)) {
+  if (!text) {
+    if (old) removeMeta(m, old)
+  } else if (old) updateMeta(m, old, { text, author })
+  else addMeta(m, { kind: 'note', text, author }, { ...ref, r2: ref.r1, c2: ref.c1 })
+}
+
+export function clearNotes(m, ref) {
+  for (const x of readMeta(m, 'note')) if (inside(x, ref)) removeMeta(m, x)
+}
+
+// --- pictures and page settings -----------------------------------------------------------
+//
+// { kind: 'picture', sheet: sheet_id, x, y, w, h, src, alt } floats over the
+// grid like a chart; the server keeps the picture itself (/api/blobs).
+// { kind: 'page', sheet: sheet_id, orientation, fitToWidth, fitToHeight,
+// scale, paperSize, margins, options, headerFooter } is how the sheet
+// prints. Nothing here prints a sheet; it goes with the file when the
+// spreadsheet is downloaded.
+
+export const MIN_PICTURE = 16 // the smallest side, in pixels
+
+export const pageOf = (m, sheet) => readMeta(m, 'page').find((x) => x.sheet === sheetId(m, sheet))
+
+export function setPage(m, sheet, patch) {
+  const old = pageOf(m, sheet)
+  if (old) updateMeta(m, old, patch)
+  else addMeta(m, { kind: 'page', sheet: sheetId(m, sheet), ...patch })
 }
 
 // --- conditional formatting ---------------------------------------------------------
@@ -492,12 +542,15 @@ export function cfRule(spec) {
 
 export const addCf = (m, ref, spec) => addMeta(m, { kind: 'cf', ...cfRule(spec) }, ref)
 
-// The engine's own rules (as Excel files bring them) become ours.
+// The engine's own rules (as Excel files bring them) become ours. Returns
+// how many did, by sheet; the others are ones this app does not have.
 export function adoptEngineCf(m) {
+  const adopted = new Map()
   for (const sheet of visibleSheets(m)) {
+    let n = 0
     const list = m.getConditionalFormattingList(sheet)
     for (const x of [...list].sort((p, q) => q.priority - p.priority)) {
-      const ref = parseRange(m, x.range.split(/\s+/)[0], sheet)
+      const refs = x.range.split(/\s+/).map((t) => parseRange(m, t, sheet)).filter(Boolean)
       const rule = x.cf_rule
       const dxf = m.getDxfForConditionalFormatting(sheet, x.index) || {}
       const style = { b: !!dxf.font?.b, i: !!dxf.font?.i, strike: !!dxf.font?.strike, color: typeof dxf.font?.color === 'string' ? dxf.font.color : '', fill: typeof dxf.fill?.color === 'string' ? dxf.fill.color : '' }
@@ -510,10 +563,14 @@ export function adoptEngineCf(m) {
       } else if (rule.type === 'CellIs') spec = { cond: rule.operator, a: unq(rule.formula), b: unq(rule.formula2), style }
       else if (rule.type === 'Text') spec = { cond: rule.operator, a: rule.value, style }
       else if (['Blanks', 'NotBlanks', 'DuplicateValues'].includes(rule.type)) spec = { cond: rule.type, style }
-      if (ref && spec && cfConds[spec.cond] !== undefined || (ref && spec?.scale)) addCf(m, ref, spec)
+      if (!refs.length || !(spec?.scale || cfConds[spec?.cond])) continue
+      for (const ref of refs) addCf(m, ref, spec)
+      n++
     }
+    adopted.set(sheet, n)
     for (const x of [...list].sort((p, q) => q.index - p.index)) m.deleteConditionalFormatting(sheet, x.index)
   }
+  return adopted
 }
 
 // engineCf writes our rules as the engine's, for an Excel file.
@@ -815,6 +872,9 @@ export function setup(m) {
     filterViews: meta.filter((x) => x.kind === 'view' && x.ref?.sheet === i).map((f) => ({ id: f.id, name: f.name, owner: f.ownerName || '', range: rt(f.ref), criteria: namedCriteria(f), sort: f.sort ? { column: colName(f.sort.col), desc: !!f.sort.desc } : null })),
     conditionalFormats: meta.filter((x) => x.kind === 'cf' && x.ref?.sheet === i).map((x) => (x.scale ? { id: x.id, range: rt(x.ref), scale: x.scale } : { id: x.id, range: rt(x.ref), cond: x.cond, a: x.a, b: x.b, style: x.style })),
     validation: meta.filter((x) => x.kind === 'validation' && x.ref?.sheet === i).map((v) => ({ id: v.id, range: rt(v.ref), rule: v.rule, strict: v.strict, help: v.help || '' })),
+    notes: meta.filter((x) => x.kind === 'note' && x.ref?.sheet === i).map((x) => ({ cell: colName(x.ref.c1) + x.ref.r1, text: x.text, author: x.author || '' })),
+    pictures: meta.filter((x) => x.kind === 'picture' && x.sheet === props[i].sheet_id).map(({ id, x, y, w, h, src, alt }) => ({ id, x, y, width: w, height: h, url: src, alt: alt || '' })),
+    page: (({ orientation = 'portrait', fitToWidth, fitToHeight, scale } = {}) => ({ orientation, fitToWidth, fitToHeight, scale }))(pageOf(m, i)),
     pivotTable: (() => {
       const p = meta.find((x) => x.kind === 'pivot' && sheetById(m, x.target) === i)
       return p ? { id: p.id, source: rt(p.ref), rows: p.rows.map(colName), columns: (p.cols || []).map(colName), values: p.values.map((v) => ({ column: v.col ? colName(v.col) : null, fn: v.fn })), filters: Object.fromEntries(Object.entries(p.filters || {}).map(([c, h]) => [colName(+c), h])) } : null

@@ -8,11 +8,11 @@ import { IndexeddbPersistence } from 'y-indexeddb'
 import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness'
 import * as decoding from 'lib0/decoding'
 import { docs, upsertDoc, toast } from '../lib/store.js'
-import { api } from '../lib/api.js'
 import { DocSocket, fetchState } from '../lib/sync.js'
 import { findDoc, whenCreated, isFresh } from '../lib/docs.js'
 import { colorFor, newId } from '../lib/util.js'
-import { W, H, themeOf, slideColors, slideVars, bounds, outer, union, shifted, between, round, isShape, frameCss, textCss, textPad, holdPicture } from './slides-model.js'
+import { uploadImage, imageSize, pictureTray } from '../lib/pictures.js'
+import { W, H, themeOf, slideColors, slideVars, bounds, outer, union, shifted, between, round, isShape, frameCss, textCss, textPad } from './slides-model.js'
 import { isBlank, forget, createTextEditor, formatAll, describeAll, rehearse as rehearseText, ySyncPluginKey, paragraphs } from './slides-text.js'
 import {
   readEl, elJSON, slideJSON, writeEl, writeSlide, layoutEls, buildDeck, seedDeck, slideOrder, elsOf, deckText, deckJSON,
@@ -106,37 +106,6 @@ function clientIds(update) {
   return ids
 }
 
-export async function uploadImage(file) {
-  const res = await api('POST', '/api/blobs?name=' + encodeURIComponent(file.name || 'image'), file, { type: file.type })
-  return res.url
-}
-
-function imageSize(src) {
-  return new Promise((resolve) => {
-    const img = new Image()
-    img.onload = () => resolve({ w: img.naturalWidth || 640, h: img.naturalHeight || 360 })
-    img.onerror = () => resolve({ w: 640, h: 360 })
-    img.src = src
-  })
-}
-
-// imageData reads a stored picture for a PowerPoint export (slides-pptx.js).
-export async function imageData(src) {
-  const blob = await (await fetch(src)).blob()
-  const data = await new Promise((resolve) => {
-    const r = new FileReader()
-    r.onload = () => resolve(r.result)
-    r.readAsDataURL(blob)
-  })
-  const size = await new Promise((resolve) => {
-    const img = new Image()
-    img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight })
-    img.onerror = () => resolve(null)
-    img.src = data
-  })
-  return { data, size }
-}
-
 function base64(bytes) {
   let s = ''
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
@@ -149,14 +118,8 @@ function base64(bytes) {
 // keep(id) starts as the new presentation opens. The reader loads only now.
 export async function readDeck(file) {
   const { pptxToDeck } = await import('./slides-pptx.js')
-  const pictures = []
-  const data = await pptxToDeck(file, async (f) => {
-    const id = newId(20)
-    const src = '/api/blobs/' + id
-    holdPicture(src, f)
-    pictures.push({ id, file: f })
-    return src
-  })
+  const pictures = pictureTray()
+  const data = await pptxToDeck(file, pictures.put)
   const tmp = new Y.Doc()
   buildDeck(tmp, data)
   const state = Y.encodeStateAsUpdate(tmp)
@@ -165,9 +128,7 @@ export async function readDeck(file) {
     snapshot: base64(state),
     keep: (id) => {
       keepWarm(id, state)
-      for (const p of pictures) {
-        api('POST', `/api/blobs?id=${p.id}&name=${encodeURIComponent(p.file.name || 'image')}`, p.file, { type: p.file.type }).catch((e) => e.status !== 409 && toast(e.message, 'error'))
-      }
+      pictures.send()
     },
   }
 }

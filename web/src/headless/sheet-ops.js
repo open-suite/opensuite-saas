@@ -6,7 +6,7 @@
 import { addSheet, colName, sheetNameProblem } from '../apps/sheet-data.js'
 import { parseRange } from '../apps/sheet-charts.js'
 import {
-  setFilter, removeFilter, addMeta, readMeta, removeMeta, updateMeta, setValidation, clearValidation, setWrapping, sortRange, replaceAll,
+  setFilter, removeFilter, addMeta, readMeta, removeMeta, updateMeta, setValidation, clearValidation, setNote, clearNotes, setPage, setWrapping, sortRange, replaceAll,
   visibleSheets, addPivot, updatePivot, sheetById, setup, pivotFns, condOps, cfRule, addCf, MAXR, MAXC,
 } from '../apps/sheet-meta.js'
 
@@ -250,12 +250,44 @@ export function applyOp(m, op, dflt) {
     }
     case 'validation': {
       const rule = need(op.rule, 'rule', 'object')
-      if (!['list', 'range', 'checkbox', 'number', 'text'].includes(rule.type)) throw new Error('rule.type must be list, range, checkbox, number or text')
+      if (!['list', 'range', 'checkbox', 'number', 'text', 'any'].includes(rule.type)) throw new Error('rule.type must be list, range, checkbox, number, text or any')
       return { id: setValidation(m, rangeOf(), rule, op.strict !== false, op.help || '') }
     }
     case 'clearValidation':
       clearValidation(m, rangeOf())
       return null
+    case 'note': {
+      const r = rangeOf()
+      setNote(m, r, need(op.text, 'text', 'string').trim(), op.author || '')
+      return null
+    }
+    case 'clearNotes':
+      clearNotes(m, rangeOf())
+      return null
+    case 'addPicture': {
+      const r = rangeOf()
+      if (!/^\/api\/(v1\/)?blobs\/[a-z0-9]{20}$/.test(op.url || '')) throw new Error('url must be the address of an uploaded picture, /api/blobs/<id>')
+      let x = 0
+      let y = 0
+      for (let c = 1; c < r.c1; c++) x += m.getColumnWidth(r.sheet, c)
+      for (let i = 1; i < r.r1; i++) y += m.getRowHeight(r.sheet, i)
+      const side = (k, dflt) => Math.max(16, Math.round(op[k] == null ? dflt : need(op[k], k, 'number')))
+      return { id: addMeta(m, { kind: 'picture', sheet: m.getWorksheetsProperties()[r.sheet].sheet_id, x: Math.round(x), y: Math.round(y), w: side('width', 320), h: side('height', 240), src: op.url.replace('/v1/', '/'), alt: op.alt || '' }) }
+    }
+    case 'removePicture': {
+      const pic = readMeta(m, 'picture').find((x) => x.id === op.id)
+      if (!pic) throw new Error(`No picture ${JSON.stringify(op.id)}; get_sheet_setup lists them`)
+      removeMeta(m, pic)
+      return null
+    }
+    case 'pageSetup': {
+      if (op.orientation != null && !['portrait', 'landscape'].includes(op.orientation)) throw new Error('orientation must be portrait or landscape')
+      const patch = {}
+      if (op.orientation != null) patch.orientation = op.orientation
+      for (const k of ['fitToWidth', 'fitToHeight']) if (op[k] != null) patch[k] = Math.max(0, need(op[k], k, 'number'))
+      setPage(m, s, patch)
+      return null
+    }
     case 'pivot': {
       const src = rangeOf('source')
       const made = addPivot(m, src, pivotIn(op))
@@ -281,7 +313,7 @@ export function applyOp(m, op, dflt) {
       return { replaced: replaceAll(m, { find: need(op.find, 'find', 'string'), replace: op.replace ?? '', matchCase: !!op.matchCase, wholeCell: !!op.wholeCell, regex: !!op.regex, formulas: !!op.formulas }, sheets) }
     }
   }
-  throw new Error('op must be one of format, clearFormatting, merge, unmerge, freeze, resize, insertRows, deleteRows, insertColumns, deleteColumns, addSheet, renameSheet, deleteSheet, sort, filter, removeFilter, addFilterView, removeFilterView, conditionalFormat, removeConditionalFormat, validation, clearValidation, pivot, updatePivot, removePivot, replace')
+  throw new Error('op must be one of format, clearFormatting, merge, unmerge, freeze, resize, insertRows, deleteRows, insertColumns, deleteColumns, addSheet, renameSheet, deleteSheet, sort, filter, removeFilter, addFilterView, removeFilterView, conditionalFormat, removeConditionalFormat, validation, clearValidation, note, clearNotes, addPicture, removePicture, pageSetup, pivot, updatePivot, removePivot, replace')
 }
 
 export const setupOf = (m) => setup(m)

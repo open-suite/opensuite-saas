@@ -5,7 +5,8 @@
 import { h } from 'preact'
 import { ImagePlus } from 'lucide-preact'
 import { cx } from '../lib/util.js'
-import { themeOf, slideColors, slideVars, decor, resolve, placeholders, frameCss, textCss, shapeCss, pictureSrc } from './slides-model.js'
+import { themeOf, slideColors, slideVars, decor, resolve, placeholders, frameCss, textCss, shapeCss } from './slides-model.js'
+import { pictureSrc } from '../lib/pictures.js'
 import { textHTML } from './slides-text.js'
 
 // memo: redraw only when a prop changed. Slides are pure functions of their

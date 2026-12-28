@@ -1378,13 +1378,17 @@ in its header. What must stay true:
 ## Gotchas already paid for
 
 - Spreadsheet filters, filter views, data validation, pivot tables, clipped
-  text and conditional formatting live in a hidden `_meta_` sheet
+  text, notes, pictures, page settings and conditional formatting live in a hidden `_meta_` sheet
   (`web/src/apps/sheet-meta.js`), as charts do in `_charts_`. Do not use the
   engine's own conditional formatting for live sheets: IronCalc 0.9's
   `addConditionalFormatting` diff reaches other people without the rule's
   format (the dxf is not in the diff), so colours vanish everywhere but on the
   author's screen. Excel export writes our rules as engine rules on a private
   copy (`sheet-xlsx.js`), where that bug does not bite.
+- An Excel import never drops anything silently: `importXlsx` returns
+  `skipped`, the parts with no place here in plain words, which the app shows
+  and the API returns. A new gap must be counted there, and a new feature that
+  reads such a part must stop counting it (`tests/sheet-xlsx-unit.mjs`).
 - The engine keeps one undo step per call; `Sheet.act` counts calls through a
   proxy so Undo takes back a whole action (a sort is one paste per row).
   New read-only engine methods must match `READS` in `sheet-core.js`, or

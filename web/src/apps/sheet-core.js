@@ -30,9 +30,10 @@ import { beforeUpdate } from '../lib/update.js'
 import { kvGet, kvSet, kvDel } from '../lib/idb.js'
 import { csvSnapshot } from '../lib/csv.js'
 import { colorFor, debounce, idle } from '../lib/util.js'
+import { pictureTray } from '../lib/pictures.js'
 import { blank, applyDiff, replay, loadModel, colName, sheetText, timezone } from './sheet-data.js'
 import { typedCurrency } from './sheet-format.js'
-import { readMeta, refreshPivots, hiddenRows, filterOf, validationAt, listItems, valid, describeRule, clipped, setWrapping as wrapMode, cfFor, cfLook, cellValue } from './sheet-meta.js'
+import { readMeta, refreshPivots, hiddenRows, filterOf, ruleAt, setNote, listItems, valid, describeRule, clipped, setWrapping as wrapMode, cfFor, cfLook, cellValue } from './sheet-meta.js'
 
 export { colName }
 
@@ -154,7 +155,7 @@ async function rehearse() {
   }
 }
 
-// rehearseXlsx does an Excel round trip of a small workbook with a chart,
+// rehearseXlsx does an Excel round trip of a small workbook with a chart and a note,
 // which loads the reader and writer (and their zip libraries) and compiles
 // the engine's own Excel code and ours; the first import otherwise took
 // 830-900 ms, the first download up to 490, and the first with a chart 110.
@@ -167,6 +168,7 @@ async function rehearseXlsx() {
     m.setUserInput(0, 1, 1, 'a')
     m.setUserInput(0, 2, 1, '1')
     writeChart(m, { type: 'column', sheet: m.getWorksheetsProperties()[0].sheet_id, x: 0, y: 0, w: 300, h: 200, headers: true }, { sheet: 0, r1: 1, c1: 1, r2: 2, c2: 1 })
+    setNote(m, { sheet: 0, r1: 1, c1: 1 }, 'a', '')
     await importXlsx(await exportXlsx(m), 'Workbook', timezone)
   } catch (e) {
     console.warn('sheet: rehearsal', e)
@@ -225,11 +227,13 @@ function fitNumber(ctx, text, room) {
 }
 
 // Uploaded workbooks and .csv files are converted to the engine's own format.
+// Resolves { bytes, skipped, send }: send() uploads the workbook's pictures.
 export async function xlsxToSnapshot(bytes, name) {
   await engine()
   // The Excel reader (and its zip library) loads only when a file is imported.
   const { importXlsx } = await import('./sheet-xlsx.js')
-  return importXlsx(bytes, name, timezone)
+  const pictures = pictureTray()
+  return { ...(await importXlsx(bytes, name, timezone, pictures.put)), send: pictures.send }
 }
 
 export async function odsToSnapshot(bytes, name) {
@@ -283,6 +287,8 @@ export class Sheet {
     this.filling = null // { r2, c2 } the fill handle is being dragged to
     this.cf = { rules: [], stats: new Map() } // conditional formatting on the open sheet
     this.sheetRules = []
+    this.notes = new Map() // cellKey -> the open sheet's notes
+    this.over = null // the cellKey of the note under the pointer
     this.confirmed = { seq: 0, bytes: null } // the device copy's confirmed half
     // Panels register here anything typed but not yet applied (a chart title,
     // say); it is applied before the sheet closes or the tab goes away.
@@ -361,6 +367,7 @@ export class Sheet {
     scroll.addEventListener('pointerdown', this.onPointerDown)
     scroll.addEventListener('pointermove', this.onPointerMove)
     scroll.addEventListener('pointerup', this.onPointerUp)
+    scroll.addEventListener('pointerleave', this.onPointerLeave)
     scroll.addEventListener('dblclick', this.onDblClick)
     document.addEventListener('copy', this.onCopy)
     document.addEventListener('cut', this.onCopy)
@@ -676,6 +683,8 @@ export class Sheet {
   changed(local) {
     this.keepSheet()
     this.rev++
+    if (this.metaNext?.model === this.model) this.metaCache = { ...this.metaNext, rev: this.rev }
+    this.metaNext = null
     this.cells.clear()
     this.measure()
     this.draw()
@@ -749,6 +758,7 @@ export class Sheet {
     this.filter = this.activeFilter()
     this.hidden = hiddenRows(m, this.filter)
     this.sheetRules = this.meta('validation').filter((v) => v.ref?.sheet === s)
+    this.notes = new Map(this.meta('note').filter((x) => x.ref?.sheet === s).map((x) => [x.ref.r1 * 20000 + x.ref.c1, x]))
     this.hasClips = this.meta('clip').some((v) => v.ref?.sheet === s)
     this.cf = cfFor(m, s, this, this.rev)
     this.fr = Math.min(m.getFrozenRowsCount(s), this.R - 1)
@@ -836,7 +846,7 @@ export class Sheet {
     const type = text ? m.getCellType(this.sheet, row, col) : 0
     let align = st.alignment?.horizontal || 'general'
     if (align === 'general') align = type === 1 ? 'right' : type === 4 || type === 16 ? 'center' : 'left'
-    const rule = this.sheetRules.length ? validationAt(m, this.sheet, row, col, this, this.rev)?.rule : null
+    const rule = this.sheetRules.length ? ruleAt(this.sheetRules, row, col)?.rule : null
     const look = this.cf.rules.length ? cfLook(this.cf, row, col, cellValue(m, this.sheet, row, col)) : null
     if (look) {
       f = { ...f, ...(look.b && { b: true }), ...(look.i && { i: true }), ...(look.strike && { strike: true }) }
@@ -907,7 +917,7 @@ export class Sheet {
   }
 
   validationHere(row = this.sel.row, col = this.sel.col) {
-    return validationAt(this.model, this.sheet, row, col, this, this.rev)
+    return ruleAt(this.sheetRules, row, col)
   }
 
   listFor(rule) {
@@ -1187,6 +1197,16 @@ export class Sheet {
           ctx.moveTo(b.x + b.w - 7, b.y)
           ctx.lineTo(b.x + b.w, b.y)
           ctx.lineTo(b.x + b.w, b.y + 7)
+          ctx.fill()
+        }
+        if (this.notes.size && this.notes.has(r * 20000 + c)) {
+          // Left of the invalid mark when a cell has both.
+          const nx = b.x + b.w - (cell.invalid ? 9 : 0)
+          ctx.fillStyle = T.accent
+          ctx.beginPath()
+          ctx.moveTo(nx - 8, b.y)
+          ctx.lineTo(nx, b.y)
+          ctx.lineTo(nx, b.y + 8)
           ctx.fill()
         }
         if (f && r === f.r1 && c >= f.c1 && c <= f.c2) {
@@ -1502,12 +1522,14 @@ export class Sheet {
     if (!this.canEdit || !this.model) return
     const m = this.model
     let steps = 0
+    let plain = true // nothing done could change the hidden sheet's items
     const counted = new Proxy(m, {
       get(t, k) {
         const v = t[k]
         if (typeof v !== 'function') return v
         if (READS.test(k)) return v.bind(t)
         return (...args) => {
+          if (!(k === 'setUserInput' && args[0] === this.sheet) && !(k === 'updateRangeStyle' && args[0].sheet === this.sheet)) plain = false
           const r = v.apply(t, args)
           steps++
           return r
@@ -1517,7 +1539,11 @@ export class Sheet {
     let out
     try {
       out = fn(counted)
-      if (readMeta(m, 'pivot').length) refreshPivots(counted)
+      // Reading the items takes as long as the edit itself in a workbook with
+      // hundreds, so one read serves the edit and what is drawn after it.
+      const read = plain ? this : {}
+      if (readMeta(m, 'pivot', read, this.rev).length) refreshPivots(counted)
+      else this.metaNext = read.metaCache
     } catch (e) {
       console.warn('sheet:', e)
       if (!quiet) this.onToast?.(e.message || String(e), 'error')
@@ -1808,6 +1834,7 @@ export class Sheet {
     // Each sheet's cell looks are kept while the workbook stays the same, so
     // going back to a sheet draws it from memory.
     this.kept.set(this.sheet, { rev: this.rev, cells: this.cells })
+    this.over = null
     this.sheet = i
     this.sheetId = this.sheets[i]?.sheet_id ?? null
     this.model.setSelectedSheet(i)
@@ -1826,7 +1853,7 @@ export class Sheet {
   onScroll = () => {
     this.draw()
     this.onView?.() // whatever floats over the grid moves with it
-    if (this.draft !== null) this.onChange()
+    if (this.draft !== null || this.tip()) this.onChange()
     // Grow the sheet as the reader approaches its edge.
     const s = this.scroll
     if (s.scrollTop + s.clientHeight > this.rowY[this.R] - 200 && this.R < MAXR) {
@@ -1933,10 +1960,36 @@ export class Sheet {
     this.tell()
   }
 
+  // A merged cell goes by its first cell.
+  cellKey(row, col) {
+    const g = this.covered?.get(row * 20000 + col)
+    return g ? g.row * 20000 + g.column : row * 20000 + col
+  }
+
+  // point keeps which note the pointer is on, for the view to show.
+  point(key) {
+    const over = key !== null && this.notes.has(key) ? key : null
+    if (over === this.over) return
+    this.over = over
+    this.onChange()
+  }
+
+  onPointerLeave = () => this.point(null)
+
+  // tip is what to show beside a cell: the note under the pointer, else the
+  // selected cell's note and its rule's help. { row, col, note, help } or null.
+  tip() {
+    const key = this.over ?? this.cellKey(this.sel.row, this.sel.col)
+    const note = this.notes.get(key)
+    const help = this.over === null ? this.validationHere()?.help : ''
+    return note || help ? { row: Math.floor(key / 20000), col: key % 20000, note, help } : null
+  }
+
   onPointerMove = (e) => {
     if (!this.model) return
     const h = this.hit(e)
     const d = this.drag
+    this.point(!d && h.inside && !h.head ? this.cellKey(h.row, h.col) : null)
     if (!d) {
       const edge = this.edge(h)
       this.scroll.style.cursor = edge ? (edge.col ? 'col-resize' : 'row-resize') : h.head ? 'default' : this.onHandle(h) ? 'crosshair' : this.widget(h) ? 'pointer' : this.painter ? 'copy' : 'cell'

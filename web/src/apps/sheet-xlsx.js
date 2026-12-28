@@ -1,20 +1,22 @@
 // Excel files in and out. The engine reads and writes cells, styles, frozen
-// panes, conditional formatting and column widths itself; filters and data
-// validation live in our hidden sheet (sheet-meta.js), and charts in theirs
-// (sheet-charts.js, xlsx-charts.js), so they are added to the file's XML on
-// the way out and read from it on the way in. Shared with the server's
-// headless engine.
+// panes, conditional formatting and column widths itself; filters, data
+// validation, notes, pictures and page settings live in our hidden sheet
+// (sheet-meta.js), and charts in theirs (sheet-charts.js), so they are added
+// to the file's XML on the way out and read from it on the way in
+// (xlsx-charts.js, xlsx-notes.js and here). What a file holds that has no
+// place here is counted, and whoever imports it is told. Shared with the
+// server's headless engine.
 import JSZip from 'jszip'
 import { Model } from '@ironcalc/wasm-xlsx'
 import { chartSheetsOf } from './sheet-charts.js'
-import { chartParts, addChartParts, readSheetCharts } from './xlsx-charts.js'
+import { drawingParts, addDrawings, readDrawing } from './xlsx-charts.js'
+import { addNotes, readNotes, readPage, withPage } from './xlsx-notes.js'
+import { xml, unxml, insertBefore, relTargets } from './xlsx-parts.js'
 import { Zip } from './zip-patch.js'
 import { colName, extent } from './sheet-data.js'
-import { metaSheets, readMeta, hiddenRows, columnValues, setFilter, setValidation, filterRange, engineCf, adoptEngineCf, MAXR } from './sheet-meta.js'
+import { metaSheets, readMeta, hiddenRows, columnValues, setFilter, addMeta, filterRange, engineCf, adoptEngineCf, MAXR } from './sheet-meta.js'
 import { parseRange } from './sheet-charts.js'
 
-const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-const unxml = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
 const cells = (ref) => `${colName(ref.c1)}${ref.r1}:${colName(ref.c2)}${ref.r2}`
 const quoted = (name) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`)
 
@@ -71,10 +73,12 @@ const dvOps = { between: 'between', gt: 'greaterThan', gte: 'greaterThanOrEqual'
 
 function validationXml(m, v) {
   const r = v.rule
-  const base = `allowBlank="1" showErrorMessage="1" errorStyle="${v.strict ? 'stop' : 'warning'}"${v.help ? ` showInputMessage="1" prompt="${xml(v.help)}"` : ''} sqref="${cells(v.ref)}"`
+  const help = v.help ? ` showInputMessage="1" prompt="${xml(v.help.slice(0, 255)).replace(/\n/g, '_x000a_')}"` : ''
+  const base = `allowBlank="1" showErrorMessage="1" errorStyle="${v.strict ? 'stop' : 'warning'}"${help} sqref="${cells(v.ref)}"`
   const f = (s) => `<formula1>${xml(s)}</formula1>`
   const first = `${colName(v.ref.c1)}${v.ref.r1}`
   switch (r.type) {
+    case 'any': return help && `<dataValidation allowBlank="1"${help} sqref="${cells(v.ref)}"/>`
     case 'list': return `<dataValidation type="list" ${base}>${f(`"${(r.values || []).filter(Boolean).join(',').replace(/"/g, '""')}"`)}</dataValidation>`
     case 'range': {
       const ref = parseRange(m, r.source, v.ref.sheet)
@@ -98,28 +102,27 @@ function validationXml(m, v) {
 const AFTER_DV = /<(hyperlinks|printOptions|pageMargins|pageSetup|headerFooter|rowBreaks|colBreaks|customProperties|cellWatches|ignoredErrors|smartTags|drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b|<\/worksheet>/
 const AFTER_AF = /<(sortState|dataConsolidate|customSheetViews|mergeCells|phoneticPr|conditionalFormatting|dataValidations|hyperlinks|printOptions|pageMargins|pageSetup|headerFooter|rowBreaks|colBreaks|drawing|legacyDrawing|tableParts|extLst)\b|<\/worksheet>/
 
-function insertBefore(text, re, add) {
-  const at = text.search(re)
-  return at < 0 ? text : text.slice(0, at) + add + text.slice(at)
-}
-
 // exportXlsx is the workbook as Excel should see it: without our hidden
-// sheets, with filters (rows hidden as they are here), data validation and
-// charts.
-export async function exportXlsx(model) {
+// sheets, with filters (rows hidden as they are here), data validation,
+// notes, page settings, charts and pictures. image(src) resolves a stored
+// picture's { bytes, mime }.
+export async function exportXlsx(model, image) {
   const copy = Model.fromBytes(model.toBytes(), 'en')
   let bytes
-  let charts
-  const extra = new Map() // sheet name -> { filter, validations }
+  let drawings
+  const extra = new Map() // sheet name -> { filter, validations, notes, page }
   try {
-    charts = chartParts(copy)
+    drawings = drawingParts(copy)
     const props = copy.getWorksheetsProperties()
     for (const item of readMeta(copy)) {
-      if (!item.ref || (item.kind !== 'filter' && item.kind !== 'validation')) continue
-      const name = props[item.ref.sheet]?.name
-      if (name == null || props[item.ref.sheet].state !== 'visible') continue
-      const e = extra.get(name) || { filter: null, validations: [] }
-      if (item.kind === 'filter') {
+      if (item.kind === 'page' ? item.ref : !item.ref || !['filter', 'validation', 'note'].includes(item.kind)) continue
+      const sh = item.ref ? props[item.ref.sheet] : props.find((p) => p.sheet_id === item.sheet)
+      if (sh?.state !== 'visible') continue
+      const { name } = sh
+      const e = extra.get(name) || { filter: null, validations: [], notes: [], page: null }
+      if (item.kind === 'page') e.page = item
+      else if (item.kind === 'note') e.notes.push(item)
+      else if (item.kind === 'filter') {
         e.filter = { xml: autoFilterXml(copy, item), ref: item.ref, hidden: hiddenRows(copy, item) }
       } else e.validations.push(validationXml(copy, item))
       extra.set(name, e)
@@ -136,14 +139,14 @@ export async function exportXlsx(model) {
   } finally {
     copy.free()
   }
-  if (!extra.size && !charts.size) return bytes
-  return addExtras(bytes, extra, charts)
+  if (!extra.size && !drawings.size) return bytes
+  return addExtras(bytes, extra, drawings, image)
 }
 
-async function addExtras(bytes, extra, charts) {
+async function addExtras(bytes, extra, drawings, image) {
   const zip = new Zip(bytes)
   const files = await sheetFiles(zip)
-  await addChartParts(zip, files, charts)
+  await addDrawings(zip, files, drawings, image)
   for (const [name, e] of extra) {
     const path = files.get(name)
     const file = path && zip.file(path)
@@ -152,8 +155,10 @@ async function addExtras(bytes, extra, charts) {
     if (e.filter) text = insertBefore(text, AFTER_AF, e.filter.xml)
     const dv = e.validations.filter(Boolean)
     if (dv.length) text = insertBefore(text, AFTER_DV, `<dataValidations count="${dv.length}">${dv.join('')}</dataValidations>`)
+    if (e.page) text = withPage(text, e.page)
     zip.file(path, text)
   }
+  await addNotes(zip, [...extra].filter(([name, e]) => e.notes.length && files.has(name)).map(([name, e]) => [files.get(name), e.notes]))
   return zip.generate()
 }
 
@@ -165,17 +170,64 @@ const attr = (tag, name) => {
 }
 
 function parseArea(m, sheet, text) {
-  const first = String(text).trim().split(/\s+/)[0]
-  const ref = parseRange(m, first, sheet)
+  const ref = parseRange(m, text, sheet)
   return ref && ref.sheet === sheet ? ref : null
 }
 
 const fromCfOp = Object.fromEntries(Object.entries(cfOps).map(([k, v]) => [v, k]))
 
-// importExtras reads filters, data validation and charts from an Excel file
-// (its opened zip) into a workbook just made from it (Model.fromXlsx).
-async function importExtras(m, zip) {
-  adoptEngineCf(m)
+// Text rules go out as formulas (validationXml); these are those, read back.
+function textRule(f) {
+  const unq = (s) => s.replace(/""/g, '"')
+  let x = /^EXACT\([A-Z]+\d+,"([\s\S]*)"\)$/.exec(f)
+  if (x) return { type: 'text', op: 'is', a: unq(x[1]) }
+  x = /^(NOT\()?ISNUMBER\(SEARCH\("((?:[^"]|"")*)",[A-Z]+\d+\)\)(\)?)$/.exec(f)
+  return x && !!x[1] === !!x[3] ? { type: 'text', op: x[1] ? 'notContains' : 'contains', a: unq(x[2]) } : null
+}
+
+// readValidation reads one sheet's rules. Excel keeps those that point at
+// another sheet apart, in an extension (x14) with the same meaning. Returns
+// how many this app has no rule for; their help is kept.
+function readValidation(m, sheet, text) {
+  let left = 0
+  for (const dv of text.matchAll(/<((?:x14:)?)dataValidation\b[^>]*?(?:\/>|>([\s\S]*?)<\/\1dataValidation>)/g)) {
+    const tag = dv[0].slice(0, dv[0].indexOf('>') + 1)
+    const body = dv[2] || ''
+    const areas = attr(tag, 'sqref') || unxml(/<xm:sqref>([\s\S]*?)<\/xm:sqref>/.exec(body)?.[1] || '')
+    const refs = areas.trim().split(/\s+/).map((t) => parseArea(m, sheet, t)).filter(Boolean)
+    if (!refs.length) continue
+    const formula = (n) => unxml((new RegExp(`<((?:x14:)?)formula${n}>([\\s\\S]*?)</\\1formula${n}>`).exec(body)?.[2] || '').replace(/<\/?xm:f>/g, ''))
+    const f1 = formula(1)
+    const f2 = formula(2)
+    const type = attr(tag, 'type')
+    const strict = (attr(tag, 'errorStyle') || 'stop') === 'stop'
+    const said = (name) => (attr(tag, name) || '').replace(/_x000[aAdD]_/g, '\n').replace(/\n\n/g, '\n').trim()
+    const help = [said('promptTitle'), said('prompt')].filter(Boolean).join('\n')
+    let rule = null
+    if (type === 'list') {
+      if (/^".*"$/.test(f1)) {
+        const values = f1.slice(1, -1).replace(/""/g, '"').split(',')
+        rule = values.length === 2 && values.every((v) => /^(true|false)$/i.test(v)) ? { type: 'checkbox' } : { type: 'list', values }
+      } else if (parseRange(m, f1, sheet)) rule = { type: 'range', source: f1.replace(/\$/g, '') }
+    } else if (type === 'decimal' || type === 'whole') {
+      const op = Object.entries(dvOps).find(([, v]) => v === (attr(tag, 'operator') || 'between'))?.[0]
+      if (op && isFinite(Number(f1)) && isFinite(Number(f2))) rule = { type: 'number', op, a: f1, b: f2 }
+    } else if (type === 'custom') rule = textRule(f1)
+    if (!rule && type && type !== 'none') left++
+    if (!rule && help) rule = { type: 'any' }
+    if (rule) for (const ref of refs) addMeta(m, { kind: 'validation', rule, strict: rule.type === 'any' ? false : strict, help }, ref)
+  }
+  return left
+}
+
+const many = (n, one, more = one + 's') => (n === 1 ? (/^[aeiou]/.test(one) ? 'an ' : 'a ') + one : `${n} ${more}`)
+
+// importExtras reads filters, data validation, notes, page settings, charts
+// and pictures from an Excel file (its opened zip) into a workbook just made
+// from it (Model.fromXlsx). Returns what was left out, in words.
+async function importExtras(m, zip, store) {
+  const rules = adoptEngineCf(m)
+  const skipped = []
   const files = await sheetFiles(zip)
   const props = m.getWorksheetsProperties()
   for (const [name, path] of files) {
@@ -183,7 +235,15 @@ async function importExtras(m, zip) {
     if (sheet < 0) continue
     const text = await zip.file(path)?.async('string')
     if (!text) continue
-    await readSheetCharts(m, zip, sheet, path, text)
+    const leave = (n, ...words) => n > 0 && skipped.push(`${many(n, ...words)} on “${name}”`)
+    const left = await readDrawing(m, zip, sheet, path, text, store)
+    leave(left.chart, 'chart')
+    leave(left.picture, 'picture')
+    leave(left.shape, 'shape')
+    await readNotes(m, zip, sheet, path)
+    readPage(m, sheet, text)
+    if (props[sheet].state === 'visible') leave((text.match(/<cfRule\b/g) || []).length - (rules.get(sheet) || 0), 'conditional formatting rule')
+    leave([...(await relTargets(zip, path)).values()].filter((t) => /pivotTables\//.test(t)).length, 'pivot table (its figures are here as plain cells)', 'pivot tables (their figures are here as plain cells)')
     const af = /<autoFilter\b[^>]*?(?:\/>|>([\s\S]*?)<\/autoFilter>)/.exec(text)
     if (af) {
       const ref = parseArea(m, sheet, attr(af[0], 'ref') || '')
@@ -218,28 +278,10 @@ async function importExtras(m, zip) {
         setFilter(m, sheet, ref, criteria)
       }
     }
-    for (const dv of text.matchAll(/<dataValidation\b[^>]*?(?:\/>|>([\s\S]*?)<\/dataValidation>)/g)) {
-      const tag = dv[0].slice(0, dv[0].indexOf('>') + 1)
-      const ref = parseArea(m, sheet, attr(tag, 'sqref') || '')
-      if (!ref) continue
-      const f1 = unxml(/<formula1>([\s\S]*?)<\/formula1>/.exec(dv[1] || '')?.[1] || '')
-      const f2 = unxml(/<formula2>([\s\S]*?)<\/formula2>/.exec(dv[1] || '')?.[1] || '')
-      const type = attr(tag, 'type')
-      const strict = (attr(tag, 'errorStyle') || 'stop') === 'stop'
-      const help = attr(tag, 'prompt') || ''
-      let rule = null
-      if (type === 'list') {
-        if (/^".*"$/.test(f1)) {
-          const values = f1.slice(1, -1).replace(/""/g, '"').split(',')
-          rule = values.length === 2 && values.every((v) => /^(true|false)$/i.test(v)) ? { type: 'checkbox' } : { type: 'list', values }
-        } else rule = { type: 'range', source: f1.replace(/\$/g, '') }
-      } else if (type === 'decimal' || type === 'whole') {
-        const op = Object.entries(dvOps).find(([, v]) => v === (attr(tag, 'operator') || 'between'))?.[0] || 'between'
-        rule = { type: 'number', op, a: f1, b: f2 }
-      }
-      if (rule) setValidation(m, ref, rule, strict, help)
-    }
+    leave(readValidation(m, sheet, text), 'data validation rule')
   }
+  if (zip.file('xl/vbaProject.bin')) skipped.push('macros')
+  return skipped
 }
 
 // The styles part is optional in a workbook (Excel opens files without one,
@@ -259,9 +301,11 @@ async function unvalued(zip) {
 }
 
 // importXlsx converts an Excel file to the engine's own format, with its
-// filters, data validation and charts. A file it cannot read fails with a plain
-// message, never the engine's own.
-export async function importXlsx(bytes, name, tz) {
+// filters, data validation, notes, page settings, charts and pictures.
+// store(file) keeps a picture and resolves its address. Resolves { bytes,
+// skipped: what was left out, in words }. A file it cannot read fails with a
+// plain message, never the engine's own.
+export async function importXlsx(bytes, name, tz, store) {
   let m
   let zip
   try {
@@ -281,8 +325,8 @@ export async function importXlsx(bytes, name, tz) {
   }
   try {
     if (await unvalued(zip)) m.evaluate()
-    await importExtras(m, zip)
-    return m.toBytes()
+    const skipped = await importExtras(m, zip, store)
+    return { bytes: m.toBytes(), skipped }
   } finally {
     m.free()
   }

@@ -51,7 +51,8 @@ export async function textHtml(file) {
 }
 
 // readImport makes everything a new document needs from a file, without
-// making the document: { kind, title, snapshot, keep(id) }. The spreadsheet
+// making the document: { kind, title, snapshot, keep(id), skipped } (skipped:
+// what the file holds that has no place here, in words). The spreadsheet
 // and presentation are read on this device; a text document is its
 // conversion (textHtml, or html when that is done already) on a throwaway
 // editor. Mail does this as soon as an attachment's card shows, so a click
@@ -69,12 +70,12 @@ export async function readImport(file, html = null) {
   if (ext === 'xlsx' || ext === 'ods' || ext === 'csv') {
     // The spreadsheet engine reads these itself, on this device.
     const sheet = await import('./sheet.jsx')
-    const snap = ext === 'csv'
-      ? await sheet.csvToSnapshot(await file.text(), title)
+    const { bytes, skipped, send } = ext === 'csv'
+      ? { bytes: await sheet.csvToSnapshot(await file.text(), title) }
       : ext === 'ods'
-        ? await sheet.odsToSnapshot(new Uint8Array(await file.arrayBuffer()), title)
+        ? { bytes: await sheet.odsToSnapshot(new Uint8Array(await file.arrayBuffer()), title) }
         : await sheet.xlsxToSnapshot(new Uint8Array(await file.arrayBuffer()), title)
-    return { kind: 'sheet', title, snapshot: await toBase64(new Blob([snap])), keep: (id) => sheet.keepImported(id, snap) }
+    return { kind: 'sheet', title, skipped, snapshot: await toBase64(new Blob([bytes])), keep: (id) => { sheet.keepImported(id, bytes); send?.() } }
   }
   html ??= await textHtml(file)
   const heading = new DOMParser().parseFromString(html, 'text/html').querySelector('h1')?.textContent.replace(/\s+/g, ' ').trim()
@@ -90,6 +91,7 @@ export function openImport(made, folder = '', create = createDoc) {
   const out = create(made.kind, { title: made.title, folder, snapshot: made.snapshot })
   made.keep(out.doc.id)
   navigate(docPath(out.doc))
+  if (made.skipped?.length) toast(`This file has parts that can't be shown here and were left out: ${made.skipped.slice(0, 6).join(', ')}${made.skipped.length > 6 ? ` and ${made.skipped.length - 6} more` : ''}.`)
   return out
 }
 

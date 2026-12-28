@@ -297,9 +297,9 @@ func (s *Server) contentOps() []*apiOp {
 	sheetOp := object(js{
 		"op": enum("What to do.", "format", "clearFormatting", "merge", "unmerge", "freeze", "resize", "insertRows", "deleteRows", "insertColumns", "deleteColumns",
 			"addSheet", "renameSheet", "deleteSheet", "sort", "filter", "removeFilter", "addFilterView", "removeFilterView", "conditionalFormat", "removeConditionalFormat",
-			"validation", "clearValidation", "pivot", "updatePivot", "removePivot", "replace"),
+			"validation", "clearValidation", "note", "clearNotes", "addPicture", "removePicture", "pageSetup", "pivot", "updatePivot", "removePivot", "replace"),
 		"sheet":         str("The sheet this op works on (name or 0-based index); default the request's sheet."),
-		"range":         str("Cells it applies to (format, clearFormatting, merge, unmerge, sort, filter, addFilterView, conditionalFormat, validation, clearValidation)."),
+		"range":         str("Cells it applies to (format, clearFormatting, merge, unmerge, sort, filter, addFilterView, conditionalFormat, validation, clearValidation, note, clearNotes); addPicture: the cell its corner goes to."),
 		"bold":          boolean("format"),
 		"italic":        boolean("format"),
 		"underline":     boolean("format"),
@@ -315,15 +315,15 @@ func (s *Server) contentOps() []*apiOp {
 		"borders":       enum("format", "all", "outer", "bottom", "top", "left", "right", "inner", "none"),
 		"rows":          js{"description": "freeze: rows to freeze. resize: rows such as \"2:5\". pivot/updatePivot: column letters to group rows by.", "type": []string{"integer", "string", "array"}},
 		"columns":       js{"description": "freeze: columns to freeze. resize: columns such as \"A:C\". pivot/updatePivot: at most one column letter to spread across.", "type": []string{"integer", "string", "array"}},
-		"width":         integer("resize: column width in pixels."),
-		"height":        integer("resize: row height in pixels."),
+		"width":         integer("resize: column width in pixels. addPicture: its width (default 320)."),
+		"height":        integer("resize: row height in pixels. addPicture: its height (default 240)."),
 		"at":            js{"description": "insertRows/deleteRows: row number. insertColumns/deleteColumns: column letter.", "type": []string{"integer", "string"}},
 		"count":         integer("insert/delete: how many (default 1)."),
 		"name":          str("addSheet, renameSheet, addFilterView: the name."),
 		"header":        boolean("sort: the range's first row is headings and stays put."),
 		"by":            array(object(js{"column": str("Column letter."), "desc": boolean("Z to A.")}, "column"), "sort: columns to sort by, in order."),
 		"criteria":      anyObject("filter, addFilterView: by column letter, {hidden: [shown values to hide], condition: {op, a, b}}."),
-		"id":            str("removeFilterView, updatePivot, removePivot, removeConditionalFormat: the item's id (get_sheet_setup). conditionalFormat: a rule's id to replace it."),
+		"id":            str("removeFilterView, updatePivot, removePivot, removeConditionalFormat, removePicture: the item's id (get_sheet_setup). conditionalFormat: a rule's id to replace it."),
 		"cond": enum("conditionalFormat: when the formatting applies.", "GreaterThan", "GreaterThanOrEqual", "LessThan", "LessThanOrEqual", "Equal", "NotEqual", "Between", "NotBetween",
 			"Contains", "DoesNotContain", "BeginsWith", "EndsWith", "Equals", "Blanks", "NotBlanks", "DuplicateValues"),
 		"a":      str("conditionalFormat: the value to compare with."),
@@ -331,9 +331,16 @@ func (s *Server) contentOps() []*apiOp {
 		"format": object(js{"bold": boolean(""), "italic": boolean(""), "strikethrough": boolean(""), "color": str("#rrggbb"), "fill": str("#rrggbb")}),
 		"scale":  object(js{"min": str("Colour of the lowest value."), "mid": str("Colour of the median (optional)."), "max": str("Colour of the highest value.")}),
 		"rule": anyObject("validation: {type: \"list\", values: [...]}, {type: \"range\", source: \"Sheet2!A2:A20\"}, {type: \"checkbox\"}, {type: \"number\", op, a, b} " +
-			"(op: between, gt, gte, lt, lte, eq, ne) or {type: \"text\", op: contains|notContains|is, a}."),
+			"(op: between, gt, gte, lt, lte, eq, ne), {type: \"text\", op: contains|notContains|is, a} or {type: \"any\"} (accepts anything, only shows help)."),
 		"strict":      boolean("validation: refuse other input (default true); false only marks it."),
-		"help":        str("validation: help text shown when input is refused."),
+		"help":        str("validation: help text shown when the cell is selected and when input is refused."),
+		"text":        str("note: the note on the range's first cell; empty removes it."),
+		"author":      str("note: who it is from (optional)."),
+		"url":         str("addPicture: an uploaded picture's address, /api/blobs/<id>."),
+		"alt":         str("addPicture: what it shows, for people who cannot see it."),
+		"orientation": enum("pageSetup: how the sheet prints from a downloaded file.", "portrait", "landscape"),
+		"fitToWidth":  integer("pageSetup: fit the printed sheet to this many pages across; 0 for as many as it takes."),
+		"fitToHeight": integer("pageSetup: pages down, as fitToWidth."),
 		"source":      str("pivot, updatePivot: the data, headings in its first row, e.g. Sheet1!A1:D200."),
 		"values":      array(object(js{"column": str("Column letter."), "fn": enum("", "SUM", "COUNT", "AVERAGE", "MIN", "MAX")}, "column"), "pivot/updatePivot: what to summarise."),
 		"filters":     anyObject("pivot/updatePivot: by column letter, the values to leave out."),
@@ -371,9 +378,10 @@ func (s *Server) contentOps() []*apiOp {
 			}, "kind"),
 			Result: ref("Doc"), H: s.handleDocumentCreate},
 		{Method: "POST", Path: "/api/v1/documents/import", ID: "import_document", Tag: "Documents", Summary: "Import a file as a new document", Write: true,
-			Desc:   "Word (.docx), OpenDocument (.odt), Markdown, HTML or text become a document; Excel (.xlsx) or CSV a spreadsheet; PowerPoint (.pptx) a presentation. The request body is the file.",
+			Desc: "Word (.docx), OpenDocument (.odt), Markdown, HTML or text become a document; Excel (.xlsx) or CSV a spreadsheet; PowerPoint (.pptx) a presentation. The request body is the file. " +
+				"`skipped` in the answer lists what the file holds that has no place here and was left out.",
 			Params: []apiParam{query("name", str("The file's name; its extension decides the kind.")), query("folder", str("Folder to file it in."))},
-			Raw:    "The file's bytes.", Result: ref("Doc"), H: s.handleImport},
+			Raw:    "The file's bytes.", Result: js{"allOf": []any{ref("Doc"), object(js{"skipped": array(str(""), "What was left out, in words.")})}}, H: s.handleImport},
 		{Method: "GET", Path: "/api/v1/documents/{id}/export", ID: "export_document", Tag: "Documents", Summary: "Download a document as a file",
 			Desc:   "Documents: docx, odt, md, html or txt. Spreadsheets: xlsx or csv (one sheet). Presentations: pptx.",
 			Params: []apiParam{id, query("format", enum("File format.", "docx", "odt", "md", "html", "txt", "xlsx", "csv", "pptx")), query("sheet", str("For csv: the sheet's name or 0-based index."))},
@@ -446,10 +454,10 @@ func (s *Server) contentOps() []*apiOp {
 		{Method: "POST", Path: "/api/v1/documents/{id}/sheets", ID: "add_sheet", Tag: "Spreadsheet content", Summary: "Add a sheet", Write: true,
 			Params: []apiParam{id}, Body: object(js{"name": str("")}, "name"), Result: okResult, H: s.handleAddSheet},
 		{Method: "GET", Path: "/api/v1/documents/{id}/sheet-setup", ID: "get_sheet_setup", Tag: "Spreadsheet content", Summary: "Read a spreadsheet's filters, rules and pivot tables",
-			Desc:   "Per visible sheet: frozen rows and columns, the filter and its criteria, filter views, conditional formatting rules (with their index for edit_sheet), data validation rules and the pivot table the sheet holds, if any.",
-			Params: []apiParam{id}, Result: object(js{"sheets": array(anyObject("{name, frozenRows, frozenColumns, filter, filterViews, conditionalFormats, validation, pivotTable}"), "")}), H: s.handleSheetSetup},
+			Desc:   "Per visible sheet: frozen rows and columns, the filter and its criteria, filter views, conditional formatting rules (with their index for edit_sheet), data validation rules, notes, pictures, page settings and the pivot table the sheet holds, if any.",
+			Params: []apiParam{id}, Result: object(js{"sheets": array(anyObject("{name, frozenRows, frozenColumns, filter, filterViews, conditionalFormats, validation, notes, pictures, page, pivotTable}"), "")}), H: s.handleSheetSetup},
 		{Method: "POST", Path: "/api/v1/documents/{id}/sheet-ops", ID: "edit_sheet", Tag: "Spreadsheet content", Summary: "Format, sort, filter and summarise a spreadsheet", Write: true,
-			Desc: "Applies operations in order, as one change that merges with anyone editing: formatting (font, size, colours, alignment, wrapping, borders, number format), merging, freezing, row and column sizes, inserting and deleting rows and columns, sheets, sorting, filters and filter views, conditional formatting, data validation (dropdowns, checkboxes, number and text rules), pivot tables, and find and replace. " +
+			Desc: "Applies operations in order, as one change that merges with anyone editing: formatting (font, size, colours, alignment, wrapping, borders, number format), merging, freezing, row and column sizes, inserting and deleting rows and columns, sheets, sorting, filters and filter views, conditional formatting, data validation (dropdowns, checkboxes, number and text rules, help text), notes, pictures, page setup, pivot tables, and find and replace. " +
 				"Ranges are A1 notation (\"B2:D9\", \"Sheet2!A1:C5\", \"A:C\", \"2:5\"); columns are letters. Answers with one result per op (a new id, a count, or null).",
 			Params: []apiParam{id},
 			Body:   object(js{"sheet": str("Default sheet for every op: name or 0-based index; default the first."), "ops": array(sheetOp, "")}, "ops"),
@@ -548,6 +556,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *User) {
 	author := map[string]string{"id": u.ID, "name": u.Name}
 	kind, text, update := "doc", "", ""
 	var snap []byte
+	skipped := []string{}
 	switch ext {
 	case "docx", "odt", "md", "markdown", "html", "htm", "txt":
 		var h string
@@ -576,7 +585,10 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *User) {
 		}
 		update, text = res.Update, res.Text
 	case "xlsx", "csv", "pptx":
-		var res struct{ Snapshot, Text string }
+		var res struct {
+			Snapshot, Text string
+			Skipped        []string
+		}
 		op, args := "sheet.fromXlsx", map[string]any{"xlsx": base64.StdEncoding.EncodeToString(body), "name": title}
 		kind = "sheet"
 		if ext == "csv" {
@@ -589,6 +601,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *User) {
 		}
 		snap, _ = base64.StdEncoding.DecodeString(res.Snapshot)
 		text = res.Text
+		skipped = append(skipped, res.Skipped...)
 	default:
 		fail(w, 415, "Import .docx, .odt, .md, .html, .txt, .xlsx, .csv or .pptx files.")
 		return
@@ -599,7 +612,15 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, u *User) {
 		return
 	}
 	s.writeUpdate(u, d.ID, update, &text, 0)
-	s.handleDocCreated(w, r, u, d.ID)
+	made := s.docFor(r, u, d.ID)
+	if made == nil {
+		fail(w, 500, "storage error")
+		return
+	}
+	ok(w, struct {
+		*docOut
+		Skipped []string `json:"skipped"`
+	}{made, skipped})
 }
 
 // readText returns a text document in a format; inline puts pictures inside

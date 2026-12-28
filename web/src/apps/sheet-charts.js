@@ -93,9 +93,11 @@ const settings = ({ id, ref, at, ...cfg }) => JSON.stringify(cfg)
 // an Excel file come in this way too.
 export function writeChart(m, cfg, ref, id = newId(8)) {
   withChartSheet(m, (sheet) => {
-    // A row picked at random, so two people adding charts at the same moment
-    // do not write over each other.
-    const row = 2 + Math.floor(Math.random() * 900000)
+    // A free row picked at random, so two people adding charts at the same
+    // moment do not write over each other.
+    let row
+    do row = 2 + Math.floor(Math.random() * 900000)
+    while (m.getCellContent(sheet, row, 1))
     m.setUserInput(sheet, row, 2, settings(cfg))
     m.setUserInput(sheet, row, 3, formula(m, ref))
     // The id goes in last: a chart exists once its row has one, so a single

@@ -6,6 +6,7 @@ import {
   Strikethrough, AlignLeft, AlignCenter, AlignRight, Merge, Grid2x2, ChartColumn, Plus, Rows3, Columns3, TableProperties, Search,
   Replace, Snowflake, ArrowDownAZ, ArrowUpZA, ListFilter, Filter, Eye, ShieldCheck, Palette, Table2, SquareCheck, ChevronDownSquare,
   Paintbrush, WrapText, ArrowDownToLine, ArrowRightToLine, MoveHorizontal, MoveVertical, Type, AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
+  ImagePlus, StickyNote,
 } from 'lucide-preact'
 import { keys } from '../menubar.jsx'
 import { colName } from './sheet-data.js'
@@ -92,6 +93,8 @@ export function sheetMenus(a) {
       { divider: true },
       { label: 'Chart', icon: ChartColumn, disabled: !can, onSelect: a.chart },
       { label: 'Pivot table', icon: Table2, disabled: !can, onSelect: () => a.dialog('pivot') },
+      { label: 'Picture', icon: ImagePlus, disabled: !can, onSelect: a.picture },
+      { label: s?.notes.has(s.cellKey(sel.row, sel.col)) ? 'Edit note' : 'Note', icon: StickyNote, hint: keys('Shift+F2'), disabled: !can, onSelect: a.note },
       { divider: true },
       { label: 'Checkbox', icon: SquareCheck, disabled: !can, onSelect: act(() => s.act((m) => setValidation(m, area, { type: 'checkbox' }, true))) },
       { label: 'Dropdown', icon: ChevronDownSquare, disabled: !can, onSelect: () => { s.act((m) => setValidation(m, area, { type: 'list', values: ['Option 1', 'Option 2'] }, true)); a.panel('validation') } },
