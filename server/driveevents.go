@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"sync"
@@ -83,6 +84,48 @@ func (d *driveEvents) changed(org string, seq int64) {
 	}
 }
 
+// userStreams tracks active SSE stream contexts per user so suspension,
+// removal, or password reset terminates live feeds immediately.
+var userStreams = struct {
+	mu sync.Mutex
+	m  map[string]map[*context.CancelFunc]struct{}
+}{m: map[string]map[*context.CancelFunc]struct{}{}}
+
+func trackUserStream(parent context.Context, userID string) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(parent)
+	key := &cancel
+	userStreams.mu.Lock()
+	if userStreams.m[userID] == nil {
+		userStreams.m[userID] = map[*context.CancelFunc]struct{}{}
+	}
+	userStreams.m[userID][key] = struct{}{}
+	userStreams.mu.Unlock()
+	return ctx, func() {
+		userStreams.mu.Lock()
+		if set := userStreams.m[userID]; set != nil {
+			delete(set, key)
+			if len(set) == 0 {
+				delete(userStreams.m, userID)
+			}
+		}
+		userStreams.mu.Unlock()
+		cancel()
+	}
+}
+
+func revokeUserStreams(userID string) {
+	if userID == "" {
+		return
+	}
+	userStreams.mu.Lock()
+	set := userStreams.m[userID]
+	delete(userStreams.m, userID)
+	userStreams.mu.Unlock()
+	for fn := range set {
+		(*fn)()
+	}
+}
+
 // handleDriveEvents is GET /api/files/events, an event stream with one
 // "files" event per new version, its data the version. The browser
 // reconnects by itself and asks what changed on every (re)connection, so
@@ -93,6 +136,8 @@ func (s *Server) handleDriveEvents(w http.ResponseWriter, r *http.Request, u *Us
 		fail(w, 500, "streaming unsupported")
 		return
 	}
+	ctx, stopStream := trackUserStream(r.Context(), u.ID)
+	defer stopStream()
 	c, stop := s.drive.listen(u.OrgID)
 	defer stop()
 	h := w.Header()
@@ -106,7 +151,7 @@ func (s *Server) handleDriveEvents(w http.ResponseWriter, r *http.Request, u *Us
 	defer ping.Stop()
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		case seq := <-c:
 			fmt.Fprintf(w, "event: files\ndata: %d\n\n", seq)

@@ -378,9 +378,14 @@ func (s *Server) purgeTrashedDocs() {
 	}
 	rows.Close()
 	for org, list := range gone {
+		evictIDs := make([]string, 0, len(list))
 		for i, c := range list {
 			list[i] = c.lostBy(s.seenBy("d", c.id))
 			s.w.Exec(`DELETE FROM docs WHERE id = ?`, c.id)
+			evictIDs = append(evictIDs, c.id)
+		}
+		if len(evictIDs) > 0 {
+			s.hub.evict(evictIDs)
 		}
 		s.driveChanged(org, list...)
 	}

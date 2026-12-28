@@ -1175,7 +1175,9 @@ func (s *Server) handleMailEvents(w http.ResponseWriter, r *http.Request, u *Use
 		fail(w, 503, "Your mailbox is being set up.")
 		return
 	}
-	req, _ := http.NewRequestWithContext(r.Context(), "GET", s.cfg.MailURL+"/jmap/eventsource/?types=Email,Mailbox,Calendar,CalendarEvent,AddressBook,ContactCard&closeafter=no&ping=30", nil)
+	ctx, stopStream := trackUserStream(r.Context(), u.ID)
+	defer stopStream()
+	req, _ := http.NewRequestWithContext(ctx, "GET", s.cfg.MailURL+"/jmap/eventsource/?types=Email,Mailbox,Calendar,CalendarEvent,AddressBook,ContactCard&closeafter=no&ping=30", nil)
 	req.SetBasicAuth(u.Email, u.MailSecret)
 	req.Header.Set("Accept", "text/event-stream")
 	res, err := mailClient.Do(req)
@@ -1208,7 +1210,7 @@ func (s *Server) handleMailEvents(w http.ResponseWriter, r *http.Request, u *Use
 			if len(bytes.TrimRight(line, "\r\n")) == 0 {
 				select {
 				case engine <- ev:
-				case <-r.Context().Done():
+				case <-ctx.Done():
 					return
 				}
 				ev = nil
@@ -1237,7 +1239,7 @@ func (s *Server) handleMailEvents(w http.ResponseWriter, r *http.Request, u *Use
 			ev = e
 		case change := <-viewed:
 			ev = append(append([]byte("event: state\ndata: "), change...), '\n', '\n')
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		}
 		w.Write(ev)

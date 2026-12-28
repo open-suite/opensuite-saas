@@ -510,6 +510,32 @@ func (s *Server) handleNodeUpdate(w http.ResponseWriter, r *http.Request, u *Use
 	change := nodeChange(id)
 	if inherited {
 		change.deep, change.lost = n.Kind == "folder", was
+		if n.Kind == "folder" {
+			// Re-check active document WebSockets inside this folder subtree.
+			fids := []string{id}
+			for i := 0; i < len(fids); i++ {
+				if rows, err := s.r.Query(`SELECT id FROM nodes WHERE org_id = ? AND parent_id = ? AND kind = 'folder'`, u.OrgID, fids[i]); err == nil {
+					for rows.Next() {
+						var cid string
+						if rows.Scan(&cid) == nil {
+							fids = append(fids, cid)
+						}
+					}
+					rows.Close()
+				}
+			}
+			for _, fid := range fids {
+				if rows, err := s.r.Query(`SELECT id FROM docs WHERE org_id = ? AND folder_id = ?`, u.OrgID, fid); err == nil {
+					for rows.Next() {
+						var did string
+						if rows.Scan(&did) == nil {
+							s.hub.rejoin(did, u.ID)
+						}
+					}
+					rows.Close()
+				}
+			}
+		}
 	}
 	s.driveChanged(u.OrgID, change)
 	ok(w, fresh)
@@ -549,14 +575,18 @@ func (s *Server) purgeNode(orgID, id string) {
 	for i := 0; i < len(ids); i++ {
 		ids = append(ids, apart("n", `SELECT n.id, `+heldApart("node")+` FROM nodes n WHERE n.org_id = ?2 AND n.parent_id = ?3`, ids[i])...)
 	}
+	var purgedDocs []string
 	for _, n := range ids {
-		apart("d", `SELECT n.id, `+heldApart("doc")+` FROM docs n WHERE n.org_id = ?2 AND n.folder_id = ?3`, n)
+		purgedDocs = append(purgedDocs, apart("d", `SELECT n.id, `+heldApart("doc")+` FROM docs n WHERE n.org_id = ?2 AND n.folder_id = ?3`, n)...)
 	}
 	for _, n := range ids {
 		s.w.Exec(`DELETE FROM doc_updates WHERE doc_id IN (SELECT id FROM docs WHERE folder_id = ?)`, n)
 		s.w.Exec(`DELETE FROM docs WHERE folder_id = ?`, n)
 		s.w.Exec(`DELETE FROM nodes WHERE id = ?`, n)
 		os.Remove(s.filePath(n))
+	}
+	if len(purgedDocs) > 0 {
+		s.hub.evict(purgedDocs)
 	}
 	s.driveChanged(orgID, changes...)
 }
