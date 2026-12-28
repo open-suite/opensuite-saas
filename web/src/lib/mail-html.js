@@ -58,6 +58,17 @@ const tools = () => (dom ??= {
   out: document.implementation.createHTMLDocument(''),
 })
 
+// cleanCss removes CSS constructs that can trigger network requests
+// (url(), @import), run legacy script expressions, or redress the frame
+// (position: fixed/sticky).
+function cleanCss(css) {
+  return css
+    .replace(/@import\b[^;]*(?:;|$)/gi, '')
+    .replace(/\burl\s*\([^)]*\)/gi, 'none')
+    .replace(/\bexpression\s*\([^)]*\)/gi, 'none')
+    .replace(/\bposition\s*:\s*(?:fixed|sticky)\b/gi, 'position:static')
+}
+
 // copy builds, under `to`, what the nodes inside `from` may leave behind.
 // picture is set when the message is read rather than quoted: it answers
 // the address a picture may load from ('' for none).
@@ -74,8 +85,9 @@ function copy(from, to, picture) {
     }
     const el = d.out.createElement(tag)
     for (const a of d.attrs(node)) {
-      if (ATTRS.has(a.name) || (picture && LOOK_ATTRS.has(a.name))) el.setAttribute(a.name, a.value)
-      else if (a.name === 'href' && tag === 'a') {
+      if (ATTRS.has(a.name) || (picture && LOOK_ATTRS.has(a.name))) {
+        el.setAttribute(a.name, a.name === 'style' ? cleanCss(a.value) : a.value)
+      } else if (a.name === 'href' && tag === 'a') {
         const href = link(a.value)
         if (href) el.setAttribute('href', href)
       } else if (picture && ((a.name === 'src' && tag === 'img') || a.name === 'background')) {
@@ -92,7 +104,7 @@ function copy(from, to, picture) {
       // holds that tag would end early when written out as HTML.
       const css = d.text(node)
       if (/<\/style/i.test(css)) continue
-      el.appendChild(d.out.createTextNode(css))
+      el.appendChild(d.out.createTextNode(cleanCss(css)))
     } else copy(node, el, picture)
     to.appendChild(el)
   }

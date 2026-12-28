@@ -27,7 +27,11 @@ export const organizerOf = (ev) => guestsOf(ev).find((g) => g.owner) || { email:
 // links of the well-known kinds are recognised so the event still gets a
 // Join button.
 const MEETING = /https?:\/\/[^\s<>"]*(?:\/meet\/[a-z]{3}-[a-z]{4}-[a-z]{3}\b|meet\.google\.com\/|zoom\.us\/j\/|teams\.microsoft\.com\/l\/meetup-join|teams\.live\.com\/meet\/|whereby\.com\/|meet\.jit\.si\/)[^\s<>"]*/i
-export const meetingLink = (ev) => Object.values(ev.virtualLocations || {})[0]?.uri || ((Object.values(ev.locations || {})[0]?.name || '') + '\n' + (ev.description || '')).match(MEETING)?.[0] || ''
+export const meetingLink = (ev) => {
+  const uri = (Object.values(ev.virtualLocations || {})[0]?.uri || '').trim()
+  if (/^https?:\/\//i.test(uri)) return uri
+  return ((Object.values(ev.locations || {})[0]?.name || '') + '\n' + (ev.description || '')).match(MEETING)?.[0] || ''
+}
 // The description without the "Join:" line that invitations carry for
 // calendars which show nothing else.
 export const notesOf = (ev) => (ev.description || '').replace(/\n*Join: https?:\/\/\S+\s*$/, '').trim()

@@ -158,10 +158,13 @@ export async function startCalendar() {
     if (types.Calendar) loadCalendars().catch(() => {})
     if (types.CalendarEvent || types.Calendar) syncCalendar()
   })
-  setInterval(checkReminders, 30000)
+  if (!reminderTimer) reminderTimer = setInterval(checkReminders, 30000)
 }
 
-// --- calendars -----------------------------------------------------------
+let reminderTimer = null
+export function stopCalendar() {
+  if (reminderTimer) { clearInterval(reminderTimer); reminderTimer = null }
+}
 
 export async function saveCalendar(cal) {
   if (cal.id) {
@@ -203,6 +206,7 @@ export const myPart = (ev) => partOf(ev, me())
 export const isOrganizer = (ev) => organizes(ev, me())
 // joinMeeting opens a meeting link: one of ours in place, any other in a tab.
 export function joinMeeting(link) {
+  if (!/^https?:\/\//i.test(link || '')) return
   const here = location.origin + '/meet/'
   if (link.startsWith(here)) navigate('/meet/' + link.slice(here.length))
   else window.open(link, '_blank', 'noopener')

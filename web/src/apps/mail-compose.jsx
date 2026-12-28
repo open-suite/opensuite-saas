@@ -209,8 +209,13 @@ export function Compose({ init, onClose, onFail, popped = false }) {
     draft.current.text = body.current.innerText
     if (init.to) body.current.focus()
     if (init.box && init.box !== from) (init.attachments || []).forEach((a) => upload({ mail: a, box: init.box }, from))
-    // Switching to a new build of the app waits for it to be in Drafts.
-    const unhold = beforeUpdate(keep)
+    // Switching to a new build of the app waits for it to be in Drafts; if a
+    // dirty draft cannot be saved (offline), return false so applyUpdate stays put.
+    const unhold = beforeUpdate(async () => {
+      const wasDirty = draft.current.dirty
+      const id = await keep()
+      return !wasDirty || !!id
+    })
     // A popped-out window closed by the browser: the last changes are saved,
     // and the browser asks first if they might not be yet.
     const leave = (e) => {
@@ -429,6 +434,24 @@ export function Compose({ init, onClose, onFail, popped = false }) {
         <div class="line"><label for="c-subj">Subject</label><input id="c-subj" value={f.subject} onInput={set('subject')} /></div>
         <div class="compose-body" ref={body} contentEditable role="textbox" aria-multiline="true" aria-label="Message"
           onInput={() => {
+            draft.current.html = body.current.innerHTML
+            draft.current.text = body.current.innerText
+            touch()
+          }}
+          onPaste={(e) => {
+            const html = e.clipboardData?.getData('text/html')
+            if (!html) return
+            e.preventDefault()
+            const frag = mailNodes(html)
+            const sel = window.getSelection()
+            if (sel && sel.rangeCount) {
+              const range = sel.getRangeAt(0)
+              range.deleteContents()
+              range.insertNode(frag)
+              range.collapse(false)
+            } else {
+              body.current.appendChild(frag)
+            }
             draft.current.html = body.current.innerHTML
             draft.current.text = body.current.innerText
             touch()
