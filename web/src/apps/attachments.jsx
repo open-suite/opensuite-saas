@@ -171,7 +171,9 @@ async function openInApp(a, email, group) {
   }
   ahead.delete(k)
   const send = (body) => post('/api/mail/docs' + groupQuery(group), { ...body, email, blob: a.blobId })
-  const { doc, saved } = openImport(made, fromMail(), (kind, o) => createDoc(kind, { ...o, send }))
+  // A file from outside is not linked to our spreadsheets for naming them;
+  // whoever opened it can (Data > Linked spreadsheets).
+  const { doc, saved } = openImport({ ...made, links: null }, fromMail(), (kind, o) => createDoc(kind, { ...o, send }))
   became.set(k, doc.id)
   saved.then(({ doc: d, folder }) => {
     if (folder) upsertNode(folder)

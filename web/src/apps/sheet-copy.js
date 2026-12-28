@@ -5,6 +5,7 @@
 import { addSheet, sheetNameProblem, colName } from './sheet-data.js'
 import { chartsIn, writeChart, parseRange } from './sheet-charts.js'
 import { addMeta, readMeta, MAXR } from './sheet-meta.js'
+import { bringLinks, isLinked } from './sheet-links.js'
 
 const MAX_CELLS = 400000
 
@@ -89,10 +90,11 @@ function copyCells(from, at, m, to) {
     from.setSelectedRange(1, 1, size.rows, size.cols)
     const clip = from.copyToClipboard()
     from.setSelectedSheet(open)
+    for (const row of clip.data.values()) for (const cell of row.values()) if (cell.text?.startsWith('=')) formulas.push(cell.text)
+    bringLinks(from, m, formulas.filter(isLinked))
     m.setSelectedSheet(to)
     m.setSelectedCell(1, 1)
     m.pasteFromClipboard(to, clip.range, clip.data, false)
-    for (const row of clip.data.values()) for (const cell of row.values()) if (cell.text?.startsWith('=')) formulas.push(cell.text)
   }
   copySizes(cols, (c) => from.getColumnWidth(at, c), (a, b, w) => w !== m.getColumnWidth(to, a) && m.setColumnsWidth(to, a, b, w))
   copySizes(size.rows, (r) => from.getRowHeight(at, r), (a, b, h) => m.setRowsHeight(to, a, b, h))
@@ -161,7 +163,7 @@ export function copySheet(from, at, m, name) {
     const said = new Set()
     for (const x of text.replace(/"(?:[^"]|"")*"/g, '').matchAll(/(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{N}_.]*))!/gu)) {
       const sheet = x[1]?.replace(/''/g, "'") ?? x[2]
-      if (!names.has(sheet.toLowerCase())) said.add(sheet)
+      if (!names.has(sheet.toLowerCase()) && !sheet.startsWith('_link_')) said.add(sheet)
     }
     for (const sheet of said) missing.set(sheet, (missing.get(sheet) || 0) + 1)
   }

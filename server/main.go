@@ -80,6 +80,7 @@ type Server struct {
 
 	ops    []*apiOp       // the public API (api.go), also served as MCP tools
 	engine *contentEngine // reads and writes document content (engine.go)
+	links  sheetLinks     // spreadsheets waiting to bring values from others (links.go)
 	demo   *demoConfig    // nil when there is no demo organisation
 
 	health  engineHealth // which engines answered a moment ago (health.go)
@@ -346,6 +347,7 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("GET /api/docs/{id}/sync", s.auth(s.handleDocSync))
 	m.HandleFunc("GET /api/docs/{id}/state", s.auth(s.handleDocState))
 	m.HandleFunc("GET /api/search", s.auth(s.handleSearch))
+	m.HandleFunc("POST /api/docs/{id}/links", s.auth(s.handleLinksRefresh))
 	m.HandleFunc("GET /api/docs/{id}/versions", s.auth(s.handleVersionList))
 	m.HandleFunc("POST /api/docs/{id}/versions", s.auth(s.handleVersionCreate))
 	m.HandleFunc("GET /api/docs/{id}/versions/{version}", s.auth(s.handleVersionGet))

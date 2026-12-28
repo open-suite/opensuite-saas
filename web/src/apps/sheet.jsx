@@ -23,6 +23,7 @@ import { sheetMenus } from './sheet-menus.jsx'
 import { copySheet } from './sheet-copy.js'
 import { setFilter, removeFilter, dataBlock, pivotOn } from './sheet-meta.js'
 import { FilterMenu, ListMenu, NoteMenu, SheetTip, SortDialog, ViewBar, newView, ValidationPanel, CondPanel, PivotCreate, PivotPanel, FindDialog, SizeDialog } from './sheet-panels.jsx'
+import { LinksDialog } from './sheet-linked.jsx'
 import { ChartLayer, ChartPanel, insertChart, readCharts, removeChart, insertPicture, readPictures, removePicture } from './charts.jsx'
 
 export { xlsxToSnapshot, odsToSnapshot, csvToSnapshot, keepImported, warmSheet as warmOne } from './sheet-core.js'
@@ -165,7 +166,7 @@ export default function SheetView({ id }) {
   const [history, setHistory] = useState(null) // the version panel, once asked for
   const [past, setPast] = useState(null) // { version, state }: a past version on screen
   const [floating, setFloating] = useState(null) // a filter menu, dropdown list or note being written over the grid
-  const [dialog, setDialog] = useState(null) // 'sort' | 'find' | 'replace' | 'pivot' | 'colsize' | 'rowsize'
+  const [dialog, setDialog] = useState(null) // 'sort' | 'find' | 'replace' | 'pivot' | 'links' | 'colsize' | 'rowsize'
   const [panel, setPanel] = useState(null) // 'validation' | 'cond' | 'pivot'
 
   useEffect(() => {
@@ -206,6 +207,8 @@ export default function SheetView({ id }) {
       return true
     }
     s.onWidget = (w) => setFloating(w)
+    // What a formula can read from by name (sheet-links.js).
+    s.spreadsheets = () => docs.value.filter((d) => d.kind === 'sheet' && !d.trashed)
     // A link to a filter view (?fv=) opens it on this screen.
     s.view = new URLSearchParams(location.search).get('fv')
     ctl.current = s
@@ -354,7 +357,7 @@ export default function SheetView({ id }) {
   const makeCopy = () => {
     if (live.draft !== null) live.commit()
     const bytes = live.model.toBytes()
-    copyDoc(doc, bytes, (copy) => keepImported(copy, bytes))
+    copyDoc(doc, bytes, (copy) => keepImported(copy, bytes), live.links().length ? { from: doc.id } : null)
   }
   const duplicateSheet = (i) => {
     const made = live.act((m) => copySheet(m, i, m))
@@ -506,6 +509,7 @@ export default function SheetView({ id }) {
       {live && dialog === 'sort' && <SortDialog s={live} onClose={() => { setDialog(null); focusGrid() }} />}
       {live && (dialog === 'find' || dialog === 'replace') && <FindDialog s={live} replace={dialog === 'replace'} onClose={() => { setDialog(null); focusGrid() }} />}
       {live && dialog === 'pivot' && <PivotCreate s={live} onClose={() => setDialog(null)} onMade={(made) => { live.useSheet(made.sheet); setPanel('pivot') }} />}
+      {live && dialog === 'links' && <LinksDialog s={live} tick={tick} onClose={() => { setDialog(null); focusGrid() }} />}
       {live && (dialog === 'colsize' || dialog === 'rowsize') && <SizeDialog s={live} kind={dialog === 'colsize' ? 'col' : 'row'} onClose={() => { setDialog(null); focusGrid() }} />}
     </div>
   )

@@ -71,12 +71,12 @@ export async function readImport(file, html = null) {
   if (ext === 'xlsx' || ext === 'ods' || ext === 'csv') {
     // The spreadsheet engine reads these itself, on this device.
     const sheet = await import('./sheet.jsx')
-    const { bytes, skipped, send } = ext === 'csv'
+    const { bytes, skipped, linked, send } = ext === 'csv'
       ? { bytes: await sheet.csvToSnapshot(await file.text(), title) }
       : ext === 'ods'
         ? { bytes: await sheet.odsToSnapshot(new Uint8Array(await file.arrayBuffer()), title) }
         : await sheet.xlsxToSnapshot(new Uint8Array(await file.arrayBuffer()), title)
-    return { kind: 'sheet', title, skipped, snapshot: await toBase64(new Blob([bytes])), keep: (id) => { sheet.keepImported(id, bytes); send?.() } }
+    return { kind: 'sheet', title, skipped, links: linked ? { all: true } : null, snapshot: await toBase64(new Blob([bytes])), keep: (id) => { sheet.keepImported(id, bytes); send?.() } }
   }
   html ??= await textHtml(file)
   const heading = new DOMParser().parseFromString(html, 'text/html').querySelector('h1')?.textContent.replace(/\s+/g, ' ').trim()
@@ -87,22 +87,31 @@ export async function readImport(file, html = null) {
 
 // openImport opens what readImport made as a new document at once, the
 // server learning of it behind (create is lib/docs createDoc or one with its
-// shape). It returns createDoc's { doc, saved }.
+// shape). It returns createDoc's { doc, saved }. links is what to ask of the
+// server for a spreadsheet that reads others (server/links.go).
 export function openImport(made, folder = '', create = createDoc) {
   const out = create(made.kind, { title: made.title, folder, snapshot: made.snapshot })
   made.keep(out.doc.id)
   navigate(docPath(out.doc))
   if (made.skipped?.length) toast(`This file has parts that can't be shown here and were left out: ${made.skipped.slice(0, 6).join(', ')}${made.skipped.length > 6 ? ` and ${made.skipped.length - 6} more` : ''}.`)
+  if (made.links) out.saved.then(() => post(`/api/docs/${out.doc.id}/links`, made.links)).then(({ links }) => sayLinks(links), () => {})
   return out
+}
+
+function sayLinks(links) {
+  const names = (list) => [...new Set(list.map((l) => l.title))].map((t) => `“${t}”`).join(', ')
+  const here = names(links.filter((l) => !l.problem))
+  const not = names(links.filter((l) => l.problem))
+  if (here || not) toast([here && `Linked to ${here}.`, not && `Not linked to ${not}: the last values are kept. Bring those files in too, or choose them under Data > Linked spreadsheets.`].filter(Boolean).join(' '))
 }
 
 // copyDoc opens a copy of a document, made from its state on this device
 // and kept by its app's keep(id).
-export function copyDoc(doc, state, keep) {
+export function copyDoc(doc, state, keep, links = null) {
   const title = `Copy of ${doc.title || 'Untitled'}`.slice(0, 200)
   // Encoding a large one takes longer than opening it, so that comes after.
   const send = async (body) => post('/api/docs', { ...body, snapshot: await toBase64(new Blob([state])) })
-  openImport({ kind: doc.kind, title, keep }, doc.role === 'owner' ? doc.folder : '', (kind, o) => createDoc(kind, { ...o, send }))
+  openImport({ kind: doc.kind, title, keep, links }, doc.role === 'owner' ? doc.folder : '', (kind, o) => createDoc(kind, { ...o, send }))
 }
 
 export function toBase64(file) {

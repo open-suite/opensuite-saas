@@ -35,6 +35,10 @@ import { blank, applyDiff, replay, loadModel, colName, sheetText, timezone } fro
 import { typedCurrency } from './sheet-format.js'
 import { readMeta, refreshPivots, hiddenRows, filterOf, ruleAt, setNote, listItems, valid, describeRule, clipped, setWrapping as wrapMode, cfFor, cfLook, cellValue } from './sheet-meta.js'
 import { copySheet } from './sheet-copy.js'
+import {
+  linksOf, linkFor, shownFormula, isLinked, namesOther, typedNames, typedFormula, areasOf, usedAreas, addedAreas, firstValues, linkProblems, nameKey, together,
+} from './sheet-links.js'
+import { post } from '../lib/api.js'
 
 export { colName }
 
@@ -292,10 +296,12 @@ export class Sheet {
     this.notes = new Map() // cellKey -> the open sheet's notes
     this.over = null // the cellKey of the note under the pointer
     this.confirmed = { seq: 0, bytes: null } // the device copy's confirmed half
+    this.asking = null // what to ask the server to bring from linked spreadsheets
     // Panels register here anything typed but not yet applied (a chart title,
     // say); it is applied before the sheet closes or the tab goes away.
     this.beforeClose = new Set()
     this.saveLocal = debounce(() => this.cacheNow(), 1200)
+    this.readAhead = debounce(() => idle(() => this.model && !this.closed && this.links().length && this.reads()), 400)
     this.tell = debounce(() => this.sendPresence(), 60)
   }
 
@@ -430,6 +436,7 @@ export class Sheet {
         this.saveLocal()
         this.onChange()
         this.fold(true)
+        this.ask()
       },
       stale: (op) => {
         const i = this.mine.findIndex((e) => e.op === op)
@@ -453,6 +460,9 @@ export class Sheet {
         this.settle()
         this.sendPresence()
         this.fold(true)
+        // What this reads from other spreadsheets the server keeps up to
+        // date; asking once more on opening finds what has gone wrong.
+        if (this.canEdit && this.links().length) this.askFor({})
       },
       awareness: (peer, bytes) => {
         const known = this.peers.has(peer)
@@ -692,6 +702,7 @@ export class Sheet {
     this.draw()
     this.onChange()
     if (local) this.saveLocal()
+    if (this.links().length) this.readAhead()
   }
 
   get saved() {
@@ -931,7 +942,111 @@ export class Sheet {
   }
 
   content(row = this.sel.row, col = this.sel.col) {
-    return this.model.getCellContent(this.sheet, row, col)
+    return this.shown(this.model.getCellContent(this.sheet, row, col))
+  }
+
+  // --- links to other spreadsheets (sheet-links.js) --------------------------
+
+  links() {
+    return linksOf(this.model, this, this.rev)
+  }
+
+  // shown is a formula as people read and type it.
+  shown(text) {
+    return isLinked(text) ? shownFormula(text, this.links()) : text
+  }
+
+  // others finds the spreadsheets a typed formula names: a Map for
+  // typedFormula, or null after saying what is wrong.
+  others(text, say = (why) => this.onToast?.(why, 'error')) {
+    const found = new Map()
+    for (const name of typedNames(text)) {
+      if (linkFor(this.model, name)) continue
+      const all = (this.spreadsheets?.() || []).filter((d) => d.id === name || nameKey(d.title) === nameKey(name))
+      const hits = all.filter((d) => d.id !== this.id)
+      if (hits.length !== 1) {
+        say(hits.length ? `${hits.length} spreadsheets are called “${name}”. Give the one you mean a name of its own first.`
+          : all.length ? `“${name}” is this spreadsheet. Leave its name out: =Sheet1!A1.` : `You have no spreadsheet called “${name}”.`)
+        return null
+      }
+      found.set(name, { doc: hits[0].id, title: hits[0].title })
+    }
+    return found
+  }
+
+  // near is a copy of another spreadsheet as this device last had it, to
+  // show its values before the server brings them. A large one would hold up
+  // the edit, so that waits for the server.
+  near = (doc) => {
+    const bytes = warm.get(doc)?.bytes
+    if (!bytes || bytes.length > 400000) return null
+    try {
+      return Model.fromBytes(bytes, 'en')
+    } catch {
+      return null
+    }
+  }
+
+  // reads is what the whole workbook reads through links. Finding out takes
+  // some 10 ms in one of a few thousand cells, so it is done ahead, once
+  // editing pauses (changed).
+  reads() {
+    if (this.readsAt?.rev !== this.rev || this.readsAt.model !== this.model) this.readsAt = { rev: this.rev, model: this.model, areas: usedAreas(this.model) }
+    return this.readsAt.areas
+  }
+
+  // reading runs a change that may put formulas anywhere (Undo, Replace).
+  // What it makes the workbook read that it did not before is this
+  // person's to let through.
+  reading(m, fn) {
+    if (!this.links().length) return fn()
+    const before = this.reads()
+    const out = fn()
+    const areas = usedAreas(this.model)
+    this.readsAt = { rev: this.rev + 1, model: this.model, areas } // push counts up once
+    this.bring(m, addedAreas(before, areas))
+    return out
+  }
+
+  // placed is that for a change which put formulas in one block of the open
+  // sheet (a paste, a fill): what they read is let through.
+  placed(m, { r1, c1, r2, c2 }) {
+    if (!this.links().length) return
+    const texts = []
+    for (let r = r1; r <= r2; r++) {
+      for (let c = c1; c <= c2; c++) {
+        const text = this.model.getCellContent(this.sheet, r, c)
+        if (isLinked(text)) texts.push(text)
+      }
+    }
+    this.bring(m, areasOf(texts.join(' ')))
+  }
+
+  bring(m, areas) {
+    if (!Object.keys(areas).length) return
+    if (m) firstValues(m, areas, this.near)
+    this.askFor(areas)
+  }
+
+  // askFor has the server let these areas be read ({ key: [area] }) and
+  // bring everything up to date, once it has all of our edits.
+  askFor(areas) {
+    this.asking ??= {}
+    for (const [key, list] of Object.entries(areas)) this.asking[key] = [...new Set([...(this.asking[key] || []), ...list])]
+    queueMicrotask(() => this.ask()) // after the edit this is part of is on its way
+  }
+
+  async ask() {
+    if (!this.asking || this.mine.length || !this.sock?.synced || this.closed) return
+    const areas = this.asking
+    this.asking = null
+    try {
+      const { links } = await post(`/api/docs/${this.id}/links`, { areas })
+      const bad = links.find((l) => areas[l.key] && l.problem)
+      if (bad) this.onToast?.(`“${bad.title}”, ${bad.tab}: ${linkProblems[bad.problem]}`, 'error')
+    } catch (e) {
+      if (Object.keys(areas).length) this.onToast?.(e.message, 'error')
+    }
   }
 
   get sheets() {
@@ -1484,11 +1599,18 @@ export class Sheet {
       }
       this.onToast?.(`That doesn't match the rule for this cell: ${what}`)
     }
+    const others = namesOther(text) && text !== this.content() ? this.others(text) : null
+    if (namesOther(text) && text !== this.content() && !others) return // said why; the editor stays open
     this.draft = null
     if (text !== this.content()) {
       const money = typedCurrency(text)
       this.act((m) => {
-        m.setUserInput(this.sheet, this.sel.row, this.sel.col, money ? money.value : text)
+        let typed = money ? money.value : text
+        if (others) {
+          typed = typedFormula(m, text, others)
+          this.bring(m, areasOf(typed))
+        }
+        m.setUserInput(this.sheet, this.sel.row, this.sel.col, typed)
         if (money) m.updateRangeStyle({ sheet: this.sheet, row: this.sel.row, column: this.sel.col, width: 1, height: 1 }, 'num_fmt', money.format)
         if (this.cell(this.sel.row, this.sel.col).wrap) this.fitRowsIn(m, this.sel.row, this.sel.row, true)
       })
@@ -1520,7 +1642,9 @@ export class Sheet {
   // Undo takes the whole action back at once (a sort is many pastes). Pivot
   // tables are brought up to date inside the same action. Returns what fn
   // returned; an error is shown and nothing of it is kept.
-  act(fn, { quiet = false } = {}) {
+  // formulas says the change may bring in formulas that read other
+  // spreadsheets: the block it puts them in, or true for anywhere.
+  act(fn, { quiet = false, formulas = false } = {}) {
     if (!this.canEdit || !this.model) return
     const m = this.model
     let steps = 0
@@ -1540,7 +1664,8 @@ export class Sheet {
     })
     let out
     try {
-      out = fn(counted)
+      out = formulas === true ? this.reading(counted, () => fn(counted)) : fn(counted)
+      if (formulas?.r1) this.placed(counted, formulas)
       // Reading the items takes as long as the edit itself in a workbook with
       // hundreds, so one read serves the edit and what is drawn after it.
       const read = plain ? this : {}
@@ -1575,6 +1700,11 @@ export class Sheet {
 
   // setValue types into one cell (a dropdown's choice, a checkbox).
   setValue(row, col, text) {
+    if (namesOther(text)) {
+      this.select(row, col)
+      this.draft = text
+      return this.commit()
+    }
     this.act((m) => m.setUserInput(this.sheet, row, col, text))
   }
 
@@ -1755,7 +1885,14 @@ export class Sheet {
     this.pushSelection()
     const clip = this.clip
     if (clip && clip.csv === text) this.pasteClip(clip)
-    else if (text) this.act((m) => m.pasteCsvText(this.area(), text))
+    else if (text) this.pasteText(text)
+  }
+
+  // pasteText pastes from elsewhere; one formula that reads another
+  // spreadsheet goes in as if typed.
+  pasteText(text) {
+    if (namesOther(text.trim()) && !/[\n\t]/.test(text.trim())) this.setValue(this.sel.row, this.sel.col, text.trim())
+    else this.act((m) => m.pasteCsvText(this.area(), text))
   }
 
   // pasteClip pastes our own copy, which keeps formulas and formatting. As in
@@ -1776,7 +1913,7 @@ export class Sheet {
           m.pasteFromClipboard(clip.sheet, clip.range, clip.data, clip.cut)
         }
       }
-    })
+    }, { formulas: { r1, c1, r2: r1 + h * (tile ? ny : 1) - 1, c2: c1 + w * (tile ? nx : 1) - 1 } })
     this.pushSelection()
     if (clip.cut) this.clip = null
   }
@@ -1789,10 +1926,10 @@ export class Sheet {
     if (down ? r1 === r2 && r1 === 1 : c1 === c2 && c1 === 1) return
     if (down) {
       if (r1 === r2) r1--
-      this.act((m) => m.autoFillRows({ sheet: this.sheet, row: r1, column: c1, width: c2 - c1 + 1, height: 1 }, r2))
+      this.act((m) => m.autoFillRows({ sheet: this.sheet, row: r1, column: c1, width: c2 - c1 + 1, height: 1 }, r2), { formulas: { r1, c1, r2, c2 } })
     } else {
       if (c1 === c2) c1--
-      this.act((m) => m.autoFillColumns({ sheet: this.sheet, row: r1, column: c1, width: 1, height: r2 - r1 + 1 }, c2))
+      this.act((m) => m.autoFillColumns({ sheet: this.sheet, row: r1, column: c1, width: 1, height: r2 - r1 + 1 }, c2), { formulas: { r1, c1, r2, c2 } })
     }
   }
 
@@ -1802,8 +1939,8 @@ export class Sheet {
   fillTo(row, col) {
     const { r1, c1, r2, c2 } = this.sel
     const area = { sheet: this.sheet, row: r1, column: c1, width: c2 - c1 + 1, height: r2 - r1 + 1 }
-    if (row > r2) this.act((m) => m.autoFillRows(area, row))
-    else if (col > c2) this.act((m) => m.autoFillColumns(area, col))
+    if (row > r2) this.act((m) => m.autoFillRows(area, row), { formulas: { r1, c1, r2: row, c2 } })
+    else if (col > c2) this.act((m) => m.autoFillColumns(area, col), { formulas: { r1, c1, r2, c2: col } })
     else return
     this.sel = { ...this.sel, r2: Math.max(r2, row), c2: Math.max(c2, col) }
     this.pushSelection()
@@ -1816,7 +1953,7 @@ export class Sheet {
     if (!this.canEdit || !m?.canUndo()) return
     const n = this.undos.pop() || 1
     let done = 0
-    for (; done < n && m.canUndo(); done++) m.undo()
+    this.reading(null, () => together(m, () => { for (; done < n && m.canUndo(); done++) m.undo() }))
     this.redos.push(done)
     this.push()
   }
@@ -1826,7 +1963,7 @@ export class Sheet {
     if (!this.canEdit || !m?.canRedo()) return
     const n = this.redos.pop() || 1
     let done = 0
-    for (; done < n && m.canRedo(); done++) m.redo()
+    this.reading(null, () => together(m, () => { for (; done < n && m.canRedo(); done++) m.redo() }))
     this.undos.push(done)
     this.push()
   }
@@ -2185,8 +2322,6 @@ export class Sheet {
     const clip = this.clip
     this.pushSelection()
     if (clip && clip.csv === text) this.pasteClip(clip)
-    else if (text) {
-      this.act((m) => m.pasteCsvText(this.area(), text))
-    }
+    else if (text) this.pasteText(text)
   }
 }

@@ -29,6 +29,7 @@ const engine = spawn(process.execPath, [fileURLToPath(new URL('../dist-headless/
 const waiting = new Map()
 const calls = []
 const stored = new Map() // what the "store" call kept, by address
+const linked = {} // the server's answers about other spreadsheets
 const unaddressed = [] // answers to lines that were not requests
 createInterface({ input: engine.stdout }).on('line', (line) => {
   const msg = JSON.parse(line)
@@ -36,6 +37,7 @@ createInterface({ input: engine.stdout }).on('line', (line) => {
     calls.push(msg.call)
     let reply = null
     if (msg.call === 'blob' && msg.args.src === '/api/blobs/pic1') reply = { data: PNG, mime: 'image/png', w: 1, h: 1 }
+    if (msg.call.startsWith('link')) reply = linked[msg.call]?.(msg.args) ?? null
     if (msg.call === 'store') {
       const url = '/api/blobs/stored' + (stored.size + 1)
       stored.set(url, msg.args)
@@ -255,6 +257,34 @@ assert.equal((await ok('sheet.write', { state: sheet, start: 'A1', values: [[nul
   await fails('sheet.copySheet', { state: other, from: sheet, sheet: 'Nope' }, /No sheet "Nope"/)
   const folded = { base: (await ok('sheet.fold', { state: two })).snapshot, updates: [] }
   assert.deepEqual(await ok('sheet.read', { state: folded }), await ok('sheet.read', { state: two }))
+}
+
+{ // cells that read another spreadsheet
+  const other = { base: (await ok('sheet.fromCsv', { csv: 'Name,Rate\nAda,50\nBo,60', name: 'Rates' })).snapshot, updates: [] }
+  linked.linkFind = ({ name }) => (name === 'Rates' ? { doc: 'd1', title: 'Rates' } : { problem: name === 'Twice' ? 'many' : 'unconnected' })
+  linked.linkSource = ({ doc }) => ({ doc, title: 'Rates 2026', state: other })
+  linked.linkAllow = ({ areas }) => ({ refused: areas.filter((a) => a === 'B3:B3') })
+  let mine = { base: (await ok('sheet.fromCsv', { csv: '2', name: 'Hours' })).snapshot, updates: [] }
+  const w = await ok('sheet.write', { state: mine, start: 'B1', values: [["=A1*'[Rates]Sheet1'!B2", "='[Rates]Sheet1'!B3"]] })
+  assert.deepEqual(Object.values(w.reads), [['B2:B2', 'B3:B3']])
+  mine = plus(mine, w.update)
+  const f = await ok('sheet.refreshLinks', { state: mine })
+  assert.deepEqual(f.links.map((l) => [l.title, l.tab, l.problem]), [['Rates 2026', 'Sheet1', 'access']])
+  mine = plus(mine, f.update)
+  const got = await ok('sheet.read', { state: mine, range: 'B1:C1' })
+  assert.deepEqual([got.values, got.formulas], [[['100', '#N/A']], [["=A1*'[Rates 2026]Sheet1'!B2", "='[Rates 2026]Sheet1'!B3"]]])
+  assert.equal(got.sheets.length, 1)
+  assert.equal((await ok('sheet.refreshLinks', { state: mine })).update, '')
+  await fails('sheet.write', { state: mine, start: 'D1', values: [["='[Twice]Sheet1'!A1"]] }, /More than one spreadsheet/)
+  await fails('sheet.write', { state: mine, start: 'D1', values: [["='[Nope]Sheet1'!A1"]] }, /no spreadsheet called/)
+  assert.deepEqual((await ok('sheet.setup', { state: mine })).linkedSpreadsheets.map((l) => [l.title, l.doc, l.tabs]), [['Rates 2026', 'd1', ['Sheet1']]])
+  const moved = await ok('sheet.ops', { state: mine, ops: [{ op: 'connectLink', link: 'Rates 2026', to: 'Rates' }] })
+  assert.equal(Object.values(moved.reads)[0].length, 2)
+  const cut = await ok('sheet.ops', { state: mine, ops: [{ op: 'breakLink', link: 'Rates 2026' }] })
+  assert.deepEqual((await ok('sheet.read', { state: plus(mine, cut.update), range: 'B1' })).formulas, [['100']])
+  const file = await ok('sheet.fromXlsx', { xlsx: (await ok('sheet.xlsx', { state: mine })).xlsx, name: 'Hours' })
+  assert.equal(file.linked, true)
+  assert.equal((await ok('sheet.read', { state: { base: file.snapshot, updates: [] }, range: 'B1' })).values[0][0], '100')
 }
 
 const xlsx = (await ok('sheet.xlsx', { state: sheet })).xlsx

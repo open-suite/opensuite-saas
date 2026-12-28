@@ -14,6 +14,7 @@ import {
   readMeta, updateMeta, addMeta, removeMeta, setFilter, sortRange, columnValues, condOps, dataBlock, setValidation, clearValidation, setNote,
   describeRule, findAll, replaceAll, visibleSheets, addPivot, updatePivot, pivotFns, sheetById, cfConds, cfRule, addCf, describeCf, MAXR, MAXC,
 } from './sheet-meta.js'
+import { namesOther, typedFormula } from './sheet-links.js'
 import './sheet-panels.css'
 import { useBack } from '../lib/router.js'
 
@@ -571,9 +572,17 @@ export function FindDialog({ s, replace: withReplace, onClose }) {
   let bad = false
   try { if (opts.regex && opts.find) new RegExp(opts.find) } catch { bad = true }
   const sheets = () => (opts.all ? visibleSheets(s.model) : [s.sheet])
+  // Formulas are searched as they are typed, links to other spreadsheets
+  // included; one that would name a spreadsheet that is not there is left.
+  const shown = (text) => s.shown(text)
+  const typed = (m, text) => {
+    if (!namesOther(text)) return text
+    const found = s.others(text, () => {})
+    return found && typedFormula(m, text, found)
+  }
   const next = () => {
     if (bad || !opts.find) return
-    const hits = findAll(s.model, opts, sheets())
+    const hits = findAll(s.model, { ...opts, shown }, sheets())
     if (!hits.length) return setNote('No matches.')
     // The first match after the selected cell, in reading order.
     const order = (h) => [visibleSheets(s.model).indexOf(h.sheet), h.r, h.c]
@@ -586,8 +595,8 @@ export function FindDialog({ s, replace: withReplace, onClose }) {
     return h
   }
   const replaceOne = () => {
-    const h = s.model.getCellContent(s.sheet, s.sel.row, s.sel.col)
-    const one = findAll(s.model, opts, [s.sheet]).find((x) => x.r === s.sel.row && x.c === s.sel.col)
+    const h = s.content()
+    const one = findAll(s.model, { ...opts, shown }, [s.sheet]).find((x) => x.r === s.sel.row && x.c === s.sel.col)
     if (one && (!one.formula || opts.formulas)) {
       const re = new RegExp(opts.regex ? opts.find : opts.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), opts.matchCase ? 'g' : 'gi')
       const src = opts.wholeCell ? new RegExp(`^(?:${re.source})$`, re.flags) : re
@@ -596,7 +605,7 @@ export function FindDialog({ s, replace: withReplace, onClose }) {
     next()
   }
   const all = () => {
-    const n = s.act((m) => replaceAll(m, opts, sheets())) || 0
+    const n = s.act((m) => replaceAll(m, { ...opts, shown, typed }, sheets()), { formulas: true }) || 0
     setNote(n ? `Replaced in ${n} cell${n === 1 ? '' : 's'}.` : 'Nothing to replace.')
   }
   return (

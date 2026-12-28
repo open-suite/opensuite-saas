@@ -6,7 +6,7 @@ import {
   Strikethrough, AlignLeft, AlignCenter, AlignRight, Merge, Grid2x2, ChartColumn, Plus, Rows3, Columns3, TableProperties, Search,
   Replace, Snowflake, ArrowDownAZ, ArrowUpZA, ListFilter, Filter, Eye, ShieldCheck, Palette, Table2, SquareCheck, ChevronDownSquare,
   Paintbrush, WrapText, ArrowDownToLine, ArrowRightToLine, MoveHorizontal, MoveVertical, Type, AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
-  ImagePlus, StickyNote, CopyPlus,
+  ImagePlus, StickyNote, CopyPlus, Link2,
 } from 'lucide-preact'
 import { keys } from '../menubar.jsx'
 import { colName } from './sheet-data.js'
@@ -167,6 +167,7 @@ export function sheetMenus(a) {
       { divider: true },
       { label: 'Data validation', icon: ShieldCheck, disabled: !can, onSelect: () => a.panel('validation') },
       { label: 'Pivot table', icon: Table2, disabled: !can, onSelect: () => a.dialog('pivot') },
+      { label: 'Linked spreadsheets…', icon: Link2, disabled: off, onSelect: () => a.dialog('links') },
     ] },
     { label: 'Tools', items: [
       { label: 'Find', icon: Search, hint: keys('Mod+F'), disabled: off, onSelect: () => a.dialog('find') },

@@ -5,6 +5,8 @@
 // "Sheet2!A1:C5"); columns are letters ("C").
 import { addSheet, colName, sheetNameProblem } from '../apps/sheet-data.js'
 import { parseRange } from '../apps/sheet-charts.js'
+import { Model } from '@ironcalc/wasm-xlsx'
+import { linksOf, shownFormula, namesOther, typedFormula, connectLinks, breakLinks } from '../apps/sheet-links.js'
 import {
   setFilter, removeFilter, addMeta, readMeta, removeMeta, updateMeta, setValidation, clearValidation, setNote, clearNotes, setPage, setWrapping, sortRange, replaceAll,
   visibleSheets, addPivot, updatePivot, sheetById, setup, pivotFns, condOps, cfRule, addCf, MAXR, MAXC,
@@ -145,6 +147,23 @@ const findPivot = (m, id) => {
   const p = readMeta(m, 'pivot').find((x) => x.id === id)
   if (!p) throw new Error(`No pivot table ${JSON.stringify(id)}; get_sheet_setup lists them`)
   return p
+}
+
+// Formulas that read other spreadsheets are searched and replaced as they are
+// typed; one that would then name a spreadsheet not linked here is left.
+const linkText = (m) => {
+  const links = linksOf(m)
+  return {
+    shown: (text) => shownFormula(text, links),
+    typed: (m, text) => {
+      if (!namesOther(text)) return text
+      try {
+        return typedFormula(m, text, new Map())
+      } catch {
+        return null
+      }
+    },
+  }
 }
 
 // applyOp makes one change. Returns something for the caller to know (a new
@@ -310,10 +329,21 @@ export function applyOp(m, op, dflt) {
     }
     case 'replace': {
       const sheets = op.allSheets ? visibleSheets(m) : [s]
-      return { replaced: replaceAll(m, { find: need(op.find, 'find', 'string'), replace: op.replace ?? '', matchCase: !!op.matchCase, wholeCell: !!op.wholeCell, regex: !!op.regex, formulas: !!op.formulas }, sheets) }
+      return { replaced: replaceAll(m, { find: need(op.find, 'find', 'string'), replace: op.replace ?? '', matchCase: !!op.matchCase, wholeCell: !!op.wholeCell, regex: !!op.regex, formulas: !!op.formulas, ...linkText(m) }, sheets) }
+    }
+    case 'connectLink':
+      connectLinks(m, need(op.link, 'link', 'string'), op.found)
+      return null
+    case 'breakLink': {
+      const copy = Model.fromBytes(m.toBytes(), 'en')
+      try {
+        return { cells: breakLinks(m, need(op.link, 'link', 'string'), copy) }
+      } finally {
+        copy.free()
+      }
     }
   }
-  throw new Error('op must be one of format, clearFormatting, merge, unmerge, freeze, resize, insertRows, deleteRows, insertColumns, deleteColumns, addSheet, renameSheet, deleteSheet, sort, filter, removeFilter, addFilterView, removeFilterView, conditionalFormat, removeConditionalFormat, validation, clearValidation, note, clearNotes, addPicture, removePicture, pageSetup, pivot, updatePivot, removePivot, replace')
+  throw new Error('op must be one of format, clearFormatting, merge, unmerge, freeze, resize, insertRows, deleteRows, insertColumns, deleteColumns, addSheet, renameSheet, deleteSheet, sort, filter, removeFilter, addFilterView, removeFilterView, conditionalFormat, removeConditionalFormat, validation, clearValidation, note, clearNotes, addPicture, removePicture, pageSetup, pivot, updatePivot, removePivot, replace, connectLink, breakLink')
 }
 
 export const setupOf = (m) => setup(m)
