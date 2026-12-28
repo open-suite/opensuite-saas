@@ -266,7 +266,7 @@ async function importExtras(m, zip, store) {
     await readNotes(m, zip, sheet, path)
     readPage(m, sheet, text)
     if (props[sheet].state === 'visible') leave((text.match(/<cfRule\b/g) || []).length - (rules.get(sheet) || 0), 'conditional formatting rule')
-    leave([...(await relTargets(zip, path)).values()].filter((t) => /pivotTables\//.test(t)).length, 'pivot table (its figures are here as plain cells)', 'pivot tables (their figures are here as plain cells)')
+    leave((await relTargets(zip, path, 'pivotTable')).size, 'pivot table (its figures are here as plain cells)', 'pivot tables (their figures are here as plain cells)')
     const af = /<autoFilter\b[^>]*?(?:\/>|>([\s\S]*?)<\/autoFilter>)/.exec(text)
     if (af) {
       const ref = parseArea(m, sheet, attr(af[0], 'ref') || '')

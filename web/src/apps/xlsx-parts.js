@@ -67,12 +67,15 @@ export function resolve(from, target) {
   return parts.join('/')
 }
 
-export async function relTargets(zip, path) {
+// relTargets lists the parts a part refers to, all or of one type. Which part
+// is what follows from the type; programs name the files as they like.
+export async function relTargets(zip, path, type) {
   const text = await zip.file(relsPath(path))?.async('string')
   const out = new Map()
   for (const r of (text || '').matchAll(/<Relationship\b[^>]*>/g)) {
     const id = attr(r[0], 'Id')
     const t = attr(r[0], 'Target')
+    if (type && !attr(r[0], 'Type')?.endsWith('/' + type)) continue
     if (id && t && attr(r[0], 'TargetMode') !== 'External') out.set(id, resolve(path, unxml(t)))
   }
   return out

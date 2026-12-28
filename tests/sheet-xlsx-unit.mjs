@@ -49,6 +49,9 @@ Reply:
   const byCell = (list) => [...list].sort((a, b) => (a.cell < b.cell ? -1 : 1))
   assert.deepEqual(byCell(first.sheets[0].notes), want)
   assert.deepEqual(byCell((await again(first)).sheets[0].notes), want)
+  // Other programs name the part otherwise.
+  const other = await open(await xlsx({ sheets: [{ name: 'A', rows: ROWS, rels: rel('rId1', 'comments', '/xl/comments/comment1.xml') }], parts: { 'xl/comments/comment1.xml': comments } }))
+  assert.deepEqual(byCell(other.sheets[0].notes), want)
   assert.deepEqual(first.skipped, [])
 })
 

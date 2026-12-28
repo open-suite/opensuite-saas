@@ -57,8 +57,7 @@ export async function addNotes(zip, notes) {
 const threaded = (text) => (/^\[Threaded comment\]/.test(text) ? text.replace(/^[\s\S]*?\nComment:\s*/, '').replace(/\n\s*Reply:\s*/g, '\n\n') : text)
 
 export async function readNotes(m, zip, sheet, path) {
-  for (const target of (await relTargets(zip, path)).values()) {
-    if (!/(^|\/)comments[^/]*\.xml$/i.test(target)) continue
+  for (const target of (await relTargets(zip, path, 'comments')).values()) {
     const text = await zip.file(target)?.async('string')
     const authors = all(child(text, 'authors')?.[1], 'author').map((x) => unxml(x[1]))
     for (const [tag, body] of all(text, 'comment')) {
