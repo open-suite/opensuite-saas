@@ -111,8 +111,8 @@ export async function applyUpdate() {
   if (applying) return
   applying = true
   update.value = { ...update.value, saving: true }
-  const saved = Promise.all([...savers].map((fn) => Promise.resolve().then(fn).catch(() => {})))
-  const ok = await Promise.race([saved.then(() => true), new Promise((r) => setTimeout(() => r(false), SAVE_WAIT))])
+  const saved = Promise.all([...savers].map((fn) => Promise.resolve().then(fn).then((r) => r !== false, () => false))).then((all) => all.every(Boolean))
+  const ok = await Promise.race([saved, new Promise((r) => setTimeout(() => r(false), SAVE_WAIT))])
   if (ok) {
     location.reload()
     return

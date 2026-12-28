@@ -88,16 +88,29 @@ export const driveWrite = ({ put, del, meta }) =>
     part()
   })
 
+function deleteDb(name) {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, 1000)
+    try {
+      const req = indexedDB.deleteDatabase(name)
+      req.onsuccess = req.onerror = req.onblocked = () => { clearTimeout(t); resolve() }
+    } catch { clearTimeout(t); resolve() }
+  })
+}
+
 // wipeDevice removes every local copy when someone signs out.
 export async function wipeDevice() {
+  await Promise.allSettled([
+    run('readwrite', (s) => s.clear()),
+    driveTx('readwrite', (tx) => driveStores.forEach((s) => tx.objectStore(s).clear())),
+    (async () => {
+      const dbs = (await indexedDB.databases?.()) || []
+      await Promise.allSettled(dbs.filter((d) => d.name?.startsWith('os-doc-')).map((d) => deleteDb(d.name)))
+    })(),
+    globalThis.caches?.delete('os-chat-media'), // chat pictures (lib/matrix.js)
+  ])
   try {
-    await run('readwrite', (s) => s.clear())
-    await driveTx('readwrite', (tx) => driveStores.forEach((s) => tx.objectStore(s).clear()))
-    const dbs = (await indexedDB.databases?.()) || []
-    for (const d of dbs) if (d.name?.startsWith('os-doc-')) indexedDB.deleteDatabase(d.name)
-    await globalThis.caches?.delete('os-chat-media') // chat pictures (lib/matrix.js)
+    for (const k of Object.keys(localStorage)) if (/^os[:\-]/.test(k)) localStorage.removeItem(k)
   } catch {}
-  try {
-    for (const k of Object.keys(localStorage)) if (k.startsWith('os:')) localStorage.removeItem(k)
-  } catch {}
+  try { sessionStorage.clear() } catch {}
 }

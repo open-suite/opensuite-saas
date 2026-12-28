@@ -965,7 +965,15 @@ export default function EditorView({ id }) {
       {link !== null && editor && (
         <Modal title="Link" onClose={() => setLink(null)} footer={<>
           {editor.isActive('link') && <Button kind="danger" onClick={() => { editor.chain().focus().unsetLink().run(); setLink(null) }}>Remove</Button>}
-          <Button kind="primary" onClick={() => { const v = link.trim(); v ? editor.chain().focus().extendMarkRange('link').setLink({ href: /^[a-z]+:/i.test(v) ? v : 'https://' + v }).run() : editor.chain().focus().unsetLink().run(); setLink(null) }}>Apply</Button>
+          <Button kind="primary" onClick={() => {
+            const v = link.trim()
+            if (!v) editor.chain().focus().unsetLink().run()
+            else {
+              const href = /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : 'https://' + v
+              if (/^(?:https?:|mailto:|tel:)/i.test(href)) editor.chain().focus().extendMarkRange('link').setLink({ href }).run()
+            }
+            setLink(null)
+          }}>Apply</Button>
         </>}>
           <input class="input" autofocus placeholder="https://" value={link} onInput={(e) => setLink(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.closest('.modal')?.querySelector('footer .btn:last-child')?.click()} />

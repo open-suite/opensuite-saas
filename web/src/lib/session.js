@@ -3,6 +3,7 @@ import { boot, setBoot, signedOut } from './store.js'
 import { wipeDevice } from './idb.js'
 import { stopChat } from './matrix.js'
 import { stopMail } from './mail.js'
+import { stopCalendar } from './calendar.js'
 
 let ending = false
 
@@ -15,6 +16,7 @@ export async function signOut({ to = '/' } = {}) {
   setBoot(signedOut(boot.value))
   stopChat()
   stopMail()
+  stopCalendar()
   await post('/api/logout').catch(() => {})
   await finish(to)
 }
@@ -27,6 +29,7 @@ export function sessionEnded() {
   ending = true
   stopChat()
   stopMail()
+  stopCalendar()
   finish(location.pathname + location.search)
 }
 

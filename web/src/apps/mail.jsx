@@ -75,7 +75,8 @@ function buildFrame(email, showRemote, group, reader) {
     const text = (tp && email.bodyValues?.[tp.partId]?.value) || email.preview || ''
     body = '<div style="white-space:pre-wrap;word-break:break-word">' + escapeHtml(text).replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]])/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>') + '</div>'
   }
-  const csp = `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:${showRemote ? ' https: http:' : ''}`
+  const blobOrigin = `${location.origin}/api/mail/blob/`
+  const csp = `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src ${blobOrigin} data:${showRemote ? ' https: http:' : ''}`
   const page = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
 <style>html{color-scheme:light}${reader ? READER : LOOK}</style>
 </head><body>${body}</body></html>`

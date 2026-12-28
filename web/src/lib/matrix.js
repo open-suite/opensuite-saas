@@ -663,7 +663,9 @@ const MEDIA_CACHE = 'os-chat-media' // wiped on sign-out by wipeDevice
 export function mediaUrl(mxc, thumb) {
   const key = mxc + (thumb ? ':t' : '')
   if (!media.has(key)) {
-    const [server, id] = mxc.replace('mxc://', '').split('/')
+    const [rawServer, rawId] = mxc.replace('mxc://', '').split('/')
+    const server = encodeURIComponent(rawServer || '')
+    const id = encodeURIComponent(rawId || '')
     const path = thumb
       ? `/_matrix/client/v1/media/thumbnail/${server}/${id}?width=640&height=480&method=scale`
       : `/_matrix/client/v1/media/download/${server}/${id}`
