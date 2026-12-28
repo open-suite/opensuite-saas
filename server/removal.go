@@ -176,6 +176,8 @@ func (s *Server) removalBegin(t *User, heir string) error {
 	for _, id := range docs {
 		s.hub.rejoin(id, "")
 	}
+	s.hub.evictUser(t.ID)
+	revokeUserStreams(t.ID)
 	s.driveReset(t.OrgID, "") // owners and shares changed across the drive: every device lists it again
 	go s.refreshPolicies(t.OrgID) // restricted groups no longer hear from the address
 	return nil

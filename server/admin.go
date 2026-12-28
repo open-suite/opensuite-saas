@@ -286,6 +286,8 @@ func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request, u *Use
 		if *in.Status == "suspended" {
 			s.w.Exec(`DELETE FROM sessions WHERE user_id = ?`, t.ID)
 			s.chatRevoke(t.ID)
+			s.hub.evictUser(t.ID)
+			revokeUserStreams(t.ID)
 		}
 	}
 	out := map[string]any{"ok": true}
@@ -294,6 +296,8 @@ func (s *Server) handleUserUpdate(w http.ResponseWriter, r *http.Request, u *Use
 		s.w.Exec(`UPDATE users SET pw_hash = ?, must_change = 1 WHERE id = ?`, hashPassword(pw), t.ID)
 		s.w.Exec(`DELETE FROM sessions WHERE user_id = ?`, t.ID)
 		s.chatRevoke(t.ID)
+		s.hub.evictUser(t.ID)
+		revokeUserStreams(t.ID)
 		out["password"] = pw
 	}
 	ok(w, out)

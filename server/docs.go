@@ -219,9 +219,9 @@ func (s *Server) handleDocUpdate(w http.ResponseWriter, r *http.Request, u *User
 				tx.Commit()
 			}
 		}
-		if in.Access != nil || in.Shares != nil {
-			s.hub.rejoin(id, u.ID)
-		}
+	}
+	if in.Folder != nil || in.Access != nil || in.Trashed != nil || in.Shares != nil {
+		s.hub.rejoin(id, u.ID)
 	}
 	s.linksChanged(id)
 	s.driveChanged(u.OrgID, change)
@@ -239,6 +239,7 @@ func (s *Server) handleDocDelete(w http.ResponseWriter, r *http.Request, u *User
 	s.w.Exec(`DELETE FROM doc_updates WHERE doc_id = ?`, id)
 	s.w.Exec(`DELETE FROM doc_versions WHERE doc_id = ?`, id)
 	s.w.Exec(`DELETE FROM doc_editors WHERE doc_id = ?`, id)
+	s.hub.evict([]string{id})
 	s.linksChanged(id)
 	s.driveChanged(u.OrgID, change)
 	ok(w, map[string]bool{"ok": true})
@@ -357,6 +358,34 @@ func (h *Hub) evict(ids []string) {
 	}
 }
 
+// evictUser disconnects every open document WebSocket held by userID across
+// all rooms (used when a user is suspended, removed, or has their password
+// reset).
+func (h *Hub) evictUser(userID string) {
+	if h == nil || userID == "" {
+		return
+	}
+	h.mu.Lock()
+	open := make([]*room, 0, len(h.rooms))
+	for _, rm := range h.rooms {
+		open = append(open, rm)
+	}
+	h.mu.Unlock()
+	var conns []*websocket.Conn
+	for _, rm := range open {
+		rm.mu.Lock()
+		for p := range rm.peers {
+			if p.user == userID {
+				conns = append(conns, p.conn)
+			}
+		}
+		rm.mu.Unlock()
+	}
+	for _, c := range conns {
+		c.CloseNow()
+	}
+}
+
 // rejoin disconnects everyone but its owner from a document whose sharing has
 // just changed. A connection's right to write is fixed when it opens, so each
 // editor reconnects (resuming from its sequence number) and is told its new
@@ -402,7 +431,7 @@ func (p *peer) send(msg []byte) {
 	select {
 	case p.out <- msg:
 	default:
-		p.conn.Close(websocket.StatusPolicyViolation, "slow")
+		p.conn.CloseNow()
 	}
 }
 
