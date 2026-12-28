@@ -1300,7 +1300,7 @@ func (s *Server) finishImport(id string, err error, cause error) string {
 	case err == nil:
 	case errors.Is(cause, errImportStopped):
 		status = "stopped"
-	case errors.Is(err, context.Canceled):
+	case errors.Is(err, context.Canceled) || errors.Is(cause, context.Canceled):
 		status = "interrupted"
 	default:
 		status, msg = "failed", err.Error()
@@ -1402,7 +1402,7 @@ func (s *Server) startImport(ctx context.Context, job *importJob, password strin
 			s.w.Exec(`UPDATE mail_imports SET status = 'running', heartbeat = ? WHERE id = ?`, now(), job.ID)
 			err = run.run(ctx)
 		}
-		if ctx.Err() != nil && err == nil {
+		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
 		status := s.finishImport(job.ID, err, context.Cause(ctx))
