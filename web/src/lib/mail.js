@@ -16,6 +16,7 @@ import { kvGet, kvSet } from './idb.js'
 import { debounce, idle, newId } from './util.js'
 import { isPdf, keepPdf, pdfKey } from './pdf.js'
 import { parseICS } from './ics.js'
+import { parseMailSearch, jmapSearchFilter, matchesSearch } from './mail-search.js'
 
 export const mailReady = signal(false)
 
@@ -165,9 +166,16 @@ function makeBox(group) {
   box.byRole = (role) => box.mailboxes.value.find((m) => m.role === role)
 
   // listCalls are the three calls that fetch one page of a folder (a mailbox
-  // id), Starred (STARRED) or a search ('q:' + words), their ids tagged with n.
+  // id), Starred (STARRED), Unread (UNREAD) or a search ('q:' + query), their ids tagged with n.
   const listCalls = (key, n, position = 0) => [
-    ['Email/query', { filter: key.startsWith('q:') ? textFilter(key.slice(2)) : key === STARRED ? { hasKeyword: '$flagged' } : { inMailbox: key }, sort: [{ property: 'receivedAt', isAscending: false }], collapseThreads: true, position, limit: PAGE, calculateTotal: true }, 'q' + n],
+    ['Email/query', {
+      filter: key.startsWith('q:')
+        ? jmapSearchFilter(key.slice(2), box.byRole)
+        : key === STARRED ? { hasKeyword: '$flagged' }
+        : key === UNREAD ? { notKeyword: '$seen' }
+        : { inMailbox: key },
+      sort: [{ property: 'receivedAt', isAscending: false }], collapseThreads: true, position, limit: PAGE, calculateTotal: true,
+    }, 'q' + n],
     ['Email/get', { '#ids': { resultOf: 'q' + n, name: 'Email/query', path: '/ids' }, properties: SUMMARY }, 'g' + n],
     ['Thread/get', { '#ids': { resultOf: 'g' + n, name: 'Email/get', path: '/list/*/threadId' } }, 't' + n],
   ]
@@ -233,18 +241,17 @@ function makeBox(group) {
   }
 
   // localSearch finds conversations among the messages on the device, at
-  // once, while the server is asked: every word in the sender, recipients,
-  // subject, preview or a body read before. Newest first, one per thread.
+  // once, while the server is asked: supports Gmail-style operators (from:,
+  // to:, subject:, is:unread, is:starred, has:attachment, before:, after:,
+  // in:, -negation) plus free text. Newest first, one per thread.
   box.localSearch = (words) => {
-    // Words without a letter or digit are left out, as on the server (textFilter).
-    const terms = textFilter(words).text.toLowerCase().split(/\s+/).filter(Boolean)
+    const parsed = parseMailSearch(words)
     const seen = new Set()
     const out = []
     const all = Object.values(box.emails.value).sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : -1))
     for (const e of all) {
       if (seen.has(e.threadId)) continue
-      const text = searchText(e)
-      if (terms.every((w) => text.includes(w))) {
+      if (matchesSearch(e, parsed, searchText(e), box.byRole)) {
         seen.add(e.threadId)
         out.push(e)
       }
@@ -752,8 +759,9 @@ function makeBox(group) {
 
 export const listKey = (mailboxId, search) => (search ? 'q:' + search : mailboxId)
 
-// STARRED is the list of starred conversations, kept like a folder's.
+// STARRED and UNREAD are virtual lists kept like a folder's.
 export const STARRED = 'starred'
+export const UNREAD = 'unread'
 
 // textFilter is what a search asks the engine for. Words without a letter
 // or a digit (a lone "-" between two words) are left out: the engine reads
