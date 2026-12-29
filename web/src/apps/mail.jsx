@@ -6,14 +6,15 @@ import {
   MailOpen, Paperclip, ArrowLeft, Image as ImageIcon, Mail as MailIcon,
   Users, UserRound, Settings2, Eye, CornerUpLeft, CircleCheck, Clock, MailX,
   BookOpen, SlidersHorizontal, PanelRight, PanelBottom, Square, Rows3, Rows4, ChevronDown, Download, FileCode,
+  Check, CheckSquare, MoreVertical, X, Filter,
 } from 'lucide-preact'
 import { pdfOpen } from '../lib/pdf.js'
 import { Attachments } from './attachments.jsx'
 import './mail.css'
 import './groups.css'
 import { toast, boot, user, peopleById, stored } from '../lib/store.js'
-import { query, navigate, path, layer, openLayer, closeLayer, useKeepScroll } from '../lib/router.js'
-import { own, boxFor, allBoxes, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled, STARRED, notCalendar, isLocal, addrText } from '../lib/mail.js'
+import { query, navigate, path, layer, openLayer, closeLayer, useBack, useKeepScroll } from '../lib/router.js'
+import { own, boxFor, allBoxes, myGroups, mailReady, listKey, readMark, replyMark, attachmentURL, undeliveredMark, settled, STARRED, UNREAD, notCalendar, isLocal, addrText } from '../lib/mail.js'
 import { mayManage, shortName } from '../lib/groups.js'
 import { cx, when, whenFull, escapeHtml, idle } from '../lib/util.js'
 import { mailHtml, readerHtml } from '../lib/mail-html.js'
@@ -443,9 +444,171 @@ const placeSaved = () => {
 // shows (beside the list, below it, or in its place), the size of the list
 // (dragged), and how much room each row takes.
 const mailView = stored('os:mail-view')
-const viewOf = () => ({ pane: 'right', density: 'spacious', ...mailView.value })
+const viewOf = () => ({ pane: 'right', density: 'spacious', swipeRight: 'archive', swipeLeft: 'delete', ...mailView.value })
 const setView = (patch) => (mailView.value = { ...viewOf(), ...patch })
 const narrowScreen = () => matchMedia('(max-width: 760px)').matches
+
+const SWIPE_ACTIONS = [
+  ['archive', 'Archive', Archive],
+  ['delete', 'Delete', Trash2],
+  ['read', 'Mark read / unread', MailOpen],
+  ['star', 'Star / unstar', Star],
+  ['none', 'Off', X],
+]
+
+// MailRow renders one conversation row with desktop checkbox selection, mobile
+// long-press to enter selection mode, and configurable left/right touch swipe.
+function MailRow({ r, idx, who, count, sentView, isSelected, selecting, isActive, showBox, swipeRight, swipeLeft, onOpen, onToggleSelect, onLongPress, onSwipeAction }) {
+  const { e, b } = r
+  const fgRef = useRef()
+  const bgRef = useRef()
+  const gRef = useRef(null)
+  const longFired = useRef(false)
+
+  const clearTimer = () => {
+    if (gRef.current?.timer) {
+      clearTimeout(gRef.current.timer)
+      gRef.current.timer = null
+    }
+  }
+
+  const onTouchStart = (ev) => {
+    if (ev.touches.length !== 1) return
+    const t = ev.touches[0]
+    longFired.current = false
+    const g = { x: t.clientX, y: t.clientY, dx: 0, swiping: false, timer: null }
+    g.timer = setTimeout(() => {
+      g.timer = null
+      if (!g.swiping) {
+        longFired.current = true
+        try { navigator.vibrate?.(15) } catch {}
+        onLongPress(r, idx)
+      }
+    }, 450)
+    gRef.current = g
+  }
+
+  const onTouchMove = (ev) => {
+    const g = gRef.current
+    if (!g || ev.touches.length !== 1) return
+    const t = ev.touches[0]
+    const dx = t.clientX - g.x
+    const dy = t.clientY - g.y
+    if (Math.abs(dx) > 8 || Math.abs(dy) > 8) clearTimer()
+    if (selecting || !b.maySend()) return
+    if (!g.swiping) {
+      if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        const act = dx > 0 ? swipeRight : swipeLeft
+        if (!act || act === 'none') return
+        g.swiping = true
+      } else {
+        return
+      }
+    }
+    const act = dx > 0 ? swipeRight : swipeLeft
+    if (!act || act === 'none') {
+      g.dx = 0
+      if (fgRef.current) fgRef.current.style.transform = ''
+      return
+    }
+    ev.preventDefault()
+    const max = 140
+    g.dx = Math.max(-max, Math.min(max, dx))
+    if (fgRef.current) {
+      fgRef.current.style.transition = 'none'
+      fgRef.current.style.transform = `translate3d(${g.dx}px, 0, 0)`
+    }
+    if (bgRef.current) {
+      bgRef.current.dataset.side = g.dx > 0 ? 'right' : 'left'
+      bgRef.current.dataset.action = act
+      bgRef.current.style.opacity = String(Math.min(1, Math.abs(g.dx) / 72))
+    }
+  }
+
+  const finishTouch = () => {
+    const g = gRef.current
+    clearTimer()
+    gRef.current = null
+    if (!g?.swiping) return
+    const width = fgRef.current?.offsetWidth || 320
+    const threshold = Math.min(96, width * 0.28)
+    const act = g.dx > 0 ? swipeRight : swipeLeft
+    if (fgRef.current) {
+      fgRef.current.style.transition = 'transform .18s ease-out'
+      fgRef.current.style.transform = ''
+    }
+    if (bgRef.current) {
+      bgRef.current.style.opacity = '0'
+      delete bgRef.current.dataset.action
+    }
+    if (Math.abs(g.dx) >= threshold && act && act !== 'none') {
+      onSwipeAction(r, act)
+    }
+  }
+
+  const handleClick = (ev) => {
+    if (longFired.current) {
+      longFired.current = false
+      ev.preventDefault()
+      return
+    }
+    if (selecting || ev.shiftKey) {
+      ev.preventDefault()
+      onToggleSelect(r, idx, ev.shiftKey)
+      return
+    }
+    onOpen(r)
+  }
+
+  const rightMeta = SWIPE_ACTIONS.find(([k]) => k === swipeRight)
+  const leftMeta = SWIPE_ACTIONS.find(([k]) => k === swipeLeft)
+  const RIcon = rightMeta?.[2]
+  const LIcon = leftMeta?.[2]
+
+  return (
+    <div class={cx('mrow-wrap', isSelected && 'selected', selecting && 'selecting')}>
+      <div class="mrow-swipe-bg" ref={bgRef} aria-hidden="true">
+        <span class="mrow-swipe-r">{RIcon && <RIcon size={18} />}<span>{rightMeta?.[1]}</span></span>
+        <span class="mrow-swipe-l"><span>{leftMeta?.[1]}</span>{LIcon && <LIcon size={18} />}</span>
+      </div>
+      <div
+        ref={fgRef}
+        role="button"
+        tabIndex={0}
+        class={cx('mrow', !e.keywords?.$seen && 'unread', isActive && 'on', isSelected && 'selected')}
+        onClick={handleClick}
+        onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); handleClick(ev) } }}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={finishTouch}
+        onTouchCancel={finishTouch}
+      >
+        <button
+          type="button"
+          class={cx('mrow-check', isSelected && 'on')}
+          aria-label={isSelected ? 'Deselect conversation' : 'Select conversation'}
+          aria-pressed={isSelected}
+          onClick={(ev) => { ev.stopPropagation(); onToggleSelect(r, idx, ev.shiftKey) }}
+        >
+          {isSelected && <Check size={12} strokeWidth={3} />}
+        </button>
+        <div class="top">
+          <span class="who ellipsis">{who}{count > 1 && <span class="muted" style={{ fontWeight: 400 }}> {count}</span>}</span>
+          <span class="marks">
+            {showBox && b.group && <span class="mrow-in ellipsis">{shortName(b.group)}</span>}
+            {e.keywords?.[undeliveredMark] && <span class="dl-mark" title="Not delivered" aria-label="Not delivered"><MailX size={13} /></span>}
+            {e.keywords?.$answered && b.group && <CornerUpLeft size={13} />}
+            {e.keywords?.$flagged && <Star size={13} class="star" fill="currentColor" aria-label="Starred" />}
+            {e.hasAttachment && <Paperclip size={13} />}
+          </span>
+          <span class="date">{when(new Date(e.receivedAt).getTime())}</span>
+        </div>
+        <div class="subj ellipsis">{topic(e.subject)}</div>
+        <div class="prev ellipsis">{e.preview}</div>
+      </div>
+    </div>
+  )
+}
 
 // Splitter is the edge between the list and the conversation. Dragging it
 // moves the edge with the pointer (a style change, no redraw) and keeps the
@@ -498,9 +661,9 @@ function Splitter({ mail, below }) {
 // The keys are Gmail's, so people coming from it need learn nothing.
 const shortcuts = [
   ['c', 'Write a message'], ['j / k', 'Next / previous conversation'], ['o', 'Open the first conversation'], ['u or Esc', 'Back to the list'],
-  ['r', 'Reply'], ['a', 'Reply all'], ['f', 'Forward'], ['e', 'Archive'], ['#', 'Delete'], ['!', 'Move to Spam'], ['s', 'Star or unstar'],
+  ['r / a', 'Reply all'], ['f', 'Forward'], ['e', 'Archive'], ['#', 'Delete'], ['!', 'Move to Spam'], ['s', 'Star or unstar'],
   ['Shift + I', 'Mark read'], ['Shift + U', 'Mark unread'], ['/', 'Search everything'],
-  ['g then i', 'Go to Inbox'], ['g then s', 'Go to Starred'], ['g then t', 'Go to Sent'], ['g then d', 'Go to Drafts'], ['g then a', 'Go to Archive'],
+  ['g then i', 'Go to Inbox'], ['g then s', 'Go to Starred'], ['g then u', 'Go to Unread'], ['g then t', 'Go to Sent'], ['g then d', 'Go to Drafts'], ['g then a', 'Go to Archive'],
   ['Ctrl/⌘ + Enter', 'Send (while writing)'], ['Ctrl/⌘ + Shift + C', 'Add Cc (while writing)'], ['Ctrl/⌘ + Shift + B', 'Add Bcc (while writing)'],
   ['Ctrl/⌘ + Shift + F', 'Change From (while writing)'], ['Ctrl/⌘ + Shift + 7 / 8', 'Numbered / bulleted list (while writing)'],
   ['?', 'These shortcuts'],
@@ -572,8 +735,13 @@ export function Mail() {
   const [, redraw] = useState(0)
   const [compose, setCompose] = useState(null)
   const [settings, setSettings] = useState(null) // the group whose settings are open
+  const [unreadOnly, setUnreadOnly] = useState(false)
+  const [selected, setSelected] = useState(() => new Set())
+  const lastSelIdx = useRef(-1)
+  const clearSelected = () => { setSelected(new Set()); lastSelIdx.current = -1 }
+  useBack(selected.size > 0, clearSelected)
   // A folder that is gone (or a group's, kept from before) gives the inbox.
-  const current = (boxId && (boxId === STARRED || home.mailboxes.value.some((m) => m.id === boxId)) ? boxId : null) || inbox?.id
+  const current = (boxId && (boxId === STARRED || boxId === UNREAD || home.mailboxes.value.some((m) => m.id === boxId)) ? boxId : null) || inbox?.id
   // The rows are { e, b }: a conversation's message and its mailbox. A search
   // goes through every mailbox the person can open, or the one picked above
   // the results, newest first; each shows what is on the device until its
@@ -584,7 +752,7 @@ export function Mail() {
   const lists = inScope.map((b) => b.lists.value[key])
   const listed = lists.every(Boolean) || (!!words && answered === words)
   const more = lists.some((l) => l && l.ids.length < l.total)
-  const rows = useMemo(() => {
+  const rawRows = useMemo(() => {
     const parts = inScope.map((b, i) => (lists[i] ? lists[i].ids.map((id) => b.emails.value[id]).filter(Boolean) : words ? b.localSearch(words) : []).map((e) => ({ e, b })))
     if (parts.length === 1) return parts[0]
     // Where a mailbox has more than the pages fetched, nothing older than
@@ -592,6 +760,9 @@ export function Mail() {
     const from = parts.reduce((at, p, i) => (lists[i] && lists[i].ids.length < lists[i].total && p.length && p[p.length - 1].e.receivedAt > at ? p[p.length - 1].e.receivedAt : at), '')
     return parts.flat().filter((r) => r.e.receivedAt >= from).sort((a, b) => (a.e.receivedAt < b.e.receivedAt ? 1 : a.e.receivedAt > b.e.receivedAt ? -1 : 0))
   }, [key, scope, ...inScope.flatMap((b, i) => [b, lists[i], b.emails.value])])
+  const rows = useMemo(() => (unreadOnly && current !== UNREAD ? rawRows.filter((r) => !r.e.keywords?.$seen) : rawRows), [rawRows, unreadOnly, current])
+  const rowKey = (r) => (r.b.group?.id || '') + ':' + r.e.id
+  useEffect(() => { clearSelected() }, [groupId, current, words, scope])
   const total = (b) => b.lists.value[key]?.total || 0
   const folder = words ? null : home.mailboxes.value.find((m) => m.id === current)
   const writer = box.maySend()
@@ -643,8 +814,8 @@ export function Mail() {
   useKeepScroll(rowsEl, 'rows:' + groupId + current + words + (scope ?? ' all'), { page: true, deps: [groupId, current, words, scope, listed] })
   const starred = said.some((e) => e.keywords?.$flagged)
   // across: the conversation was not opened from one folder (a search, also
-  // one emptied since, or Starred).
-  const across = !!words || current === STARRED || box !== home
+  // one emptied since, or Starred/Unread).
+  const across = !!words || current === STARRED || current === UNREAD || box !== home
   const inTrash = !across && folder?.role === 'trash'
   // here: the messages of the open conversation that Archive, Delete and
   // Move act on. In a folder, those in it, so a reply in Sent stays there;
@@ -698,10 +869,84 @@ export function Mail() {
     if ((g?.id || '') !== groupId) setUnfolded(g?.id || '')
     setGroupId(g?.id || '')
     setBoxId(folderId)
+    setUnreadOnly(false)
     setTyped('')
     setSearch('')
     setScope(null)
+    clearSelected()
     read(null)
+  }
+
+  // Thread message IDs for a list row (used by bulk actions and mobile swipes).
+  const rowMsgIds = (r) => {
+    const ids = r.b.threads.value[r.e.threadId] || [r.e.id]
+    const msgs = ids.map((id) => r.b.emails.value[id]).filter((m) => m && !m.keywords?.$draft)
+    if (!msgs.length) return [r.e.id]
+    const isAcross = !!words || current === STARRED || current === UNREAD || r.b !== home
+    const role = (m, rl) => m.mailboxIds?.[r.b.byRole(rl)?.id]
+    const away = msgs.filter((m) => !role(m, 'sent') && !role(m, 'drafts'))
+    return (isAcross ? (away.length ? away : msgs) : msgs.filter((m) => m.mailboxIds?.[current])).map((m) => m.id)
+  }
+
+  const toggleSelect = (r, idx, shift = false) => {
+    const next = new Set(selected)
+    if (shift && lastSelIdx.current >= 0) {
+      const [lo, hi] = idx > lastSelIdx.current ? [lastSelIdx.current, idx] : [idx, lastSelIdx.current]
+      for (let i = lo; i <= hi; i++) if (rows[i]) next.add(rowKey(rows[i]))
+    } else {
+      const k = rowKey(r)
+      if (next.has(k)) next.delete(k)
+      else next.add(k)
+    }
+    lastSelIdx.current = idx
+    setSelected(next)
+  }
+
+  const selectedRows = useMemo(() => (selected.size ? rows.filter((r) => selected.has(rowKey(r))) : []), [rows, selected])
+
+  // Run an action ('archive' | 'delete' | 'read' | 'unread' | 'star' | 'unstar') on one or many rows.
+  const actOnRows = (targets, action) => {
+    const writable = targets.filter((r) => r.b.maySend())
+    if (!writable.length) return
+    const byBox = new Map()
+    for (const r of writable) {
+      if (!byBox.has(r.b)) byBox.set(r.b, [])
+      byBox.get(r.b).push(...rowMsgIds(r))
+    }
+    const undos = []
+    for (const [b, rawIds] of byBox) {
+      const ids = [...new Set(rawIds)]
+      if (!ids.length) continue
+      if (action === 'archive' || action === 'delete') {
+        const destRole = action === 'delete' ? 'trash' : 'archive'
+        const destName = action === 'delete' ? 'Trash' : 'Archive'
+        const dest = b.byRole(destRole)?.id || b.ensureMailbox(destRole, destName)
+        const { done, undo } = b.moveTo(ids, dest)
+        done.catch((e) => toast(e.message, 'error'))
+        undos.push(undo)
+      } else if (action === 'read') {
+        b.markRead(ids).catch((e) => toast(e.message, 'error'))
+      } else if (action === 'unread') {
+        b.markUnread(ids).catch((e) => toast(e.message, 'error'))
+      } else if (action === 'star' || action === 'unstar') {
+        b.setKeyword(ids, '$flagged', action === 'star').catch((e) => toast(e.message, 'error'))
+      }
+    }
+    if (targets.some(isOpen) && (action === 'archive' || action === 'delete' || action === 'unread')) read(null)
+    if (selected.size) clearSelected()
+    const n = writable.length
+    if (action === 'archive') toast(n === 1 ? 'Archived.' : `Archived ${n} conversations.`, 'info', { label: 'Undo', run: () => undos.forEach((u) => u().catch(() => {})) })
+    else if (action === 'delete') toast(n === 1 ? 'Moved to Trash.' : `Moved ${n} conversations to Trash.`, 'info', { label: 'Undo', run: () => undos.forEach((u) => u().catch(() => {})) })
+    else if (action === 'read') toast(n === 1 ? 'Marked read.' : `Marked ${n} read.`)
+    else if (action === 'unread') toast(n === 1 ? 'Marked unread.' : `Marked ${n} unread.`)
+    else if (action === 'star') toast(n === 1 ? 'Starred.' : `Starred ${n} conversations.`)
+    else if (action === 'unstar') toast(n === 1 ? 'Removed star.' : `Unstarred ${n} conversations.`)
+  }
+
+  const swipeRow = (r, act) => {
+    if (act === 'read') actOnRows([r], r.e.keywords?.$seen ? 'unread' : 'read')
+    else if (act === 'star') actOnRows([r], r.e.keywords?.$flagged ? 'unstar' : 'star')
+    else actOnRows([r], act)
   }
   // resume opens a saved draft for writing, at once when its body is on the
   // device (the top of Drafts is fetched ahead).
@@ -781,6 +1026,7 @@ export function Mail() {
       goAt = 0
       const to = { i: 'inbox', t: 'sent', d: 'drafts', a: 'archive' }[e.key]
       if (e.key === 's') return choose(null, STARRED)
+      if (e.key === 'u') return choose(null, UNREAD)
       if (to && home.byRole(to)) return choose(home.group, home.byRole(to).id)
     }
     const reply = (mode) => { e.preventDefault(); answer(mode) }
@@ -794,8 +1040,7 @@ export function Mail() {
     else if (!last) return
     else if (e.key === 'f') reply('forward')
     else if (!writer) return
-    else if (e.key === 'r') reply('reply')
-    else if (e.key === 'a') reply('all')
+    else if (e.key === 'r' || e.key === 'a') reply('all')
     else if (e.key === 'e') fileAway('archive', 'Archive')
     else if (e.key === '#') remove()
     else if (e.key === '!') fileAway('junk', 'Spam')
@@ -833,7 +1078,37 @@ export function Mail() {
     { heading: 'Density' },
     pick('Spacious', Rows3, view.density === 'spacious', { density: 'spacious' }),
     pick('Compact', Rows4, view.density === 'compact', { density: 'compact' }),
+    { heading: 'Swipe right (mobile)' },
+    ...SWIPE_ACTIONS.map(([k, lbl, Icon]) => pick(lbl, Icon, view.swipeRight === k, { swipeRight: k })),
+    { heading: 'Swipe left (mobile)' },
+    ...SWIPE_ACTIONS.map(([k, lbl, Icon]) => pick(lbl, Icon, view.swipeLeft === k, { swipeLeft: k })),
   ]
+  const pickerLabel = current === STARRED ? 'Starred'
+    : current === UNREAD ? 'Unread'
+    : home.group && folder?.role === 'inbox' ? shortName(home.group)
+    : folder ? (home.group ? `${shortName(home.group)} · ${label(folder)}` : label(folder))
+    : 'Inbox'
+  const PickerIcon = current === STARRED ? Star : current === UNREAD ? MailIcon : (folderIcon[folder?.role] || (home.group ? Users : Folder))
+  const pickerItems = [null, ...myGroups.value].flatMap((g) => {
+    const gb = boxFor(g)
+    return [
+      { heading: g ? shortName(g) : 'My mail' },
+      ...gb.mailboxes.value.flatMap((m) => {
+        const n = m.role === 'drafts' ? m.totalEmails : m.unreadEmails
+        const name = (g && m.role === 'inbox' ? shortName(g) + ' · Inbox' : label(m)) + (n > 0 ? ` (${n})` : '')
+        const item = { label: name, icon: folderIcon[m.role] || Folder, active: home === gb && current === m.id && !words, onSelect: () => choose(g, m.id) }
+        if (!g && m.role === 'inbox') {
+          return [
+            item,
+            { label: 'Starred', icon: Star, active: home === own && current === STARRED && !words, onSelect: () => choose(null, STARRED) },
+            { label: 'Unread', icon: MailIcon, active: home === own && current === UNREAD && !words, onSelect: () => choose(null, UNREAD) },
+          ]
+        }
+        return [item]
+      }),
+    ]
+  })
+  const allSelectedRead = selectedRows.length > 0 && selectedRows.every((r) => r.e.keywords?.$seen)
   const sized = {}
   if (view.listW) sized['--list-w'] = view.listW + 'px'
   if (view.listH) sized['--list-h'] = view.listH + 'px'
@@ -844,6 +1119,9 @@ export function Mail() {
         {folders(own, own.mailboxes.value.slice(0, 1), false)}
         <button class={cx('folder', home === own && current === STARRED && !words && 'on')} onClick={() => choose(null, STARRED)} title="Starred">
           <Star size={17} /><span class="label">Starred</span>
+        </button>
+        <button class={cx('folder', home === own && current === UNREAD && !words && 'on')} onClick={() => choose(null, UNREAD)} title="Unread">
+          <MailIcon size={17} /><span class="label">Unread</span>
         </button>
         {folders(own, own.mailboxes.value.slice(1), false)}
         {/* Groups, then the mailboxes people have opened to this person (delegation). */}
@@ -876,30 +1154,46 @@ export function Mail() {
       </aside>
 
       <section class="mail-list" aria-label="Messages">
-        {/* On a phone the sidebar is hidden: every folder of every mailbox is in one picker, beside Compose. */}
+        {/* On a phone the sidebar is hidden: a themed folder/group picker sits beside Compose. */}
         <div class="mail-narrow">
-          <select class="select" aria-label="Folder" value={groupId + ' ' + current} onChange={(e) => {
-            const [g, id] = e.target.value.split(' ')
-            choose(myGroups.value.find((x) => x.id === g), id)
-          }}>
-            {[null, ...myGroups.value].map((g) => (
-              <optgroup key={g?.id || ''} label={g ? shortName(g) : 'My mail'}>
-                {boxFor(g).mailboxes.value.flatMap((m) => {
-                  const n = m.role === 'drafts' ? m.totalEmails : m.unreadEmails
-                  const row = <option key={m.id} value={(g?.id || '') + ' ' + m.id}>{(g && m.role === 'inbox' ? g.name : label(m)) + (n > 0 ? ` (${n})` : '')}</option>
-                  // Starred sits under the person's own Inbox, as in the sidebar.
-                  return !g && m.role === 'inbox' ? [row, <option key={STARRED} value={' ' + STARRED}>Starred</option>] : [row]
-                })}
-              </optgroup>
-            ))}
-          </select>
+          <Menu
+            class="mail-picker"
+            trigger={
+              <button type="button" class="mail-picker-btn" aria-label="Choose mailbox or folder">
+                <PickerIcon size={16} />
+                <span class="ellipsis">{pickerLabel}</span>
+                <ChevronDown size={15} class="muted" />
+              </button>
+            }
+            items={pickerItems}
+          />
           <Button kind="primary" icon={PenSquare} onClick={() => startCompose()}>Compose</Button>
         </div>
         <div class="mail-search">
           <Search size={15} />
-          <input class="input" type="search" placeholder="Search mail" value={typed} onInput={(e) => setTyped(e.target.value)} />
-          <Menu align="right" class="mail-view" trigger={<IconButton icon={SlidersHorizontal} label="Layout" />} items={viewMenu} />
+          <input class="input" type="search" placeholder="Search (from:, is:unread, before:2025…)" value={typed} onInput={(e) => setTyped(e.target.value)} />
+          {current !== UNREAD && (
+            <IconButton icon={Filter} label={unreadOnly ? 'Show all messages' : 'Show unread only'} active={unreadOnly} onClick={() => setUnreadOnly(!unreadOnly)} />
+          )}
+          <Menu align="right" class="mail-view" trigger={<IconButton icon={SlidersHorizontal} label="Layout and gestures" />} items={viewMenu} />
         </div>
+        {selectedRows.length > 0 && (
+          <div class="mail-bulk" role="toolbar" aria-label="Selected conversations">
+            <IconButton icon={X} label="Clear selection" onClick={clearSelected} />
+            <span class="mail-bulk-n">{selectedRows.length} selected</span>
+            <IconButton
+              icon={CheckSquare}
+              label={selectedRows.length === rows.length ? 'Deselect all' : 'Select all'}
+              active={selectedRows.length === rows.length}
+              onClick={() => (selectedRows.length === rows.length ? clearSelected() : setSelected(new Set(rows.map(rowKey))))}
+            />
+            <span class="grow" />
+            <IconButton icon={Archive} label="Archive selected" onClick={() => actOnRows(selectedRows, 'archive')} />
+            <IconButton icon={Trash2} label="Delete selected" onClick={() => actOnRows(selectedRows, 'delete')} />
+            <IconButton icon={allSelectedRead ? MailIcon : MailOpen} label={allSelectedRead ? 'Mark unread' : 'Mark read'} onClick={() => actOnRows(selectedRows, allSelectedRead ? 'unread' : 'read')} />
+            <IconButton icon={Star} label="Star selected" onClick={() => actOnRows(selectedRows, 'star')} />
+          </div>
+        )}
         {view.pane !== 'off' && <Splitter mail={mailEl} below={view.pane === 'below'} />}
         {/* A search is of every mailbox; these narrow it to one and back. */}
         {words && boxes.length > 1 && (
@@ -914,29 +1208,34 @@ export function Mail() {
         )}
         <div class="mail-rows" ref={rowsEl}>
           {rows.length === 0 && listed && (words
-            ? <Empty icon={Search} title="No results" text="Try different words." />
+            ? <Empty icon={Search} title="No results" text="Try different words or operators like from:, is:unread, before:2025." />
+            : unreadOnly || current === UNREAD ? <Empty icon={MailOpen} title="No unread mail" text="Everything here has been read." />
             : current === STARRED ? <Empty icon={Star} title="Nothing starred" text="Star a conversation to find it here." />
             : <Empty icon={folderIcon[folder?.role] || (home.group ? Users : Folder)} title={folder?.role === 'inbox' ? 'Nothing here' : `${folder ? label(folder) : 'This folder'} is empty`} text={folder?.role === 'inbox' ? (home.group ? `Mail to ${home.group.email} arrives here.` : "You're all caught up.") : emptyText[folder?.role] || ''} />)}
-          {rows.map((r) => {
+          {rows.map((r, idx) => {
             const { e, b } = r
             const count = b.threads.value[e.threadId]?.length || 1
             const who = sentView ? 'To: ' + ((e.to || []).map(person).join(', ') || '(nobody)') : person(e.from?.[0])
+            const k = rowKey(r)
             return (
-              <button key={(b.group?.id || '') + e.id} class={cx('mrow', !e.keywords?.$seen && 'unread', isOpen(r) && 'on')} onClick={() => open(r)}>
-                <div class="top">
-                  <span class="who ellipsis">{who}{count > 1 && <span class="muted" style={{ fontWeight: 400 }}> {count}</span>}</span>
-                  <span class="marks">
-                    {words && scope === null && b.group && <span class="mrow-in ellipsis">{shortName(b.group)}</span>}
-                    {e.keywords?.[undeliveredMark] && <span class="dl-mark" title="Not delivered" aria-label="Not delivered"><MailX size={13} /></span>}
-                    {e.keywords?.$answered && b.group && <CornerUpLeft size={13} />}
-                    {e.keywords?.$flagged && <Star size={13} class="star" fill="currentColor" aria-label="Starred" />}
-                    {e.hasAttachment && <Paperclip size={13} />}
-                  </span>
-                  <span class="date">{when(new Date(e.receivedAt).getTime())}</span>
-                </div>
-                <div class="subj ellipsis">{topic(e.subject)}</div>
-                <div class="prev ellipsis">{e.preview}</div>
-              </button>
+              <MailRow
+                key={k}
+                r={r}
+                idx={idx}
+                who={who}
+                count={count}
+                sentView={sentView}
+                isSelected={selected.has(k)}
+                selecting={selected.size > 0}
+                isActive={isOpen(r)}
+                showBox={!!words && scope === null}
+                swipeRight={view.swipeRight}
+                swipeLeft={view.swipeLeft}
+                onOpen={open}
+                onToggleSelect={toggleSelect}
+                onLongPress={(row, i) => toggleSelect(row, i, false)}
+                onSwipeAction={swipeRow}
+              />
             )
           })}
           {more && <div class="more-row"><Button onClick={() => inScope.forEach((b, i) => lists[i] && lists[i].ids.length < lists[i].total && b.loadList(current, { search: words, more: true, warm: !words }).catch((e) => toast(e.message, 'error')))}>Load more</Button></div>}
@@ -950,9 +1249,11 @@ export function Mail() {
           <>
             <div class="read-bar">
               <IconButton icon={ArrowLeft} label="Back to list" class="read-back" onClick={() => read(null)} />
-              {writer && <IconButton icon={Reply} label="Reply (r)" onClick={() => answer('reply')} />}
-              {writer && <IconButton icon={ReplyAll} label="Reply all" onClick={() => answer('all')} />}
-              <IconButton icon={Forward} label="Forward" onClick={() => answer('forward')} />
+              {writer && <IconButton icon={ReplyAll} label="Reply all (r)" onClick={() => answer('all')} />}
+              <IconButton icon={Forward} label="Forward (f)" onClick={() => answer('forward')} />
+              {writer && <Menu align="left" trigger={<IconButton icon={MoreVertical} label="More reply options" />} items={[
+                { label: 'Reply to sender only', icon: Reply, onSelect: () => answer('reply') },
+              ]} />}
               {writer && <span class="read-sep" />}
               {writer && <IconButton icon={Archive} label="Archive (e)" onClick={() => fileAway('archive', 'Archive')} />}
               {writer && <IconButton icon={Trash2} label={inTrash ? 'Delete for ever' : 'Delete (#)'} onClick={remove} />}
@@ -986,8 +1287,11 @@ export function Mail() {
                 return <Message key={e.id} email={e} group={group} delivery={deliveries[e.id]} open={unfolded} onToggle={toggle} />
               })}
               <div class="row" style={{ marginTop: 6 }}>
-                {writer && <Button icon={Reply} onClick={() => answer('reply')}>{group ? 'Reply as ' + group.name : 'Reply'}</Button>}
+                {writer && <Button kind="primary" icon={ReplyAll} onClick={() => answer('all')}>{group ? 'Reply all as ' + group.name : 'Reply all'}</Button>}
                 <Button icon={Forward} onClick={() => answer('forward')}>Forward</Button>
+                {writer && <Menu align="left" trigger={<IconButton icon={MoreVertical} label="More reply options" />} items={[
+                  { label: group ? `Reply to sender only as ${group.name}` : 'Reply to sender only', icon: Reply, onSelect: () => answer('reply') },
+                ]} />}
               </div>
             </div>
           </>
