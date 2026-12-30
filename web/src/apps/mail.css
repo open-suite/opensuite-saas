@@ -17,13 +17,21 @@
 .mail.resizing { user-select: none; cursor: col-resize; }
 .read-back { display: none; }
 .mail-narrow { display: none; gap: 8px; padding: 10px 10px 0; align-items: center; }
-.mail-picker { flex: 1; min-width: 0; }
-.mail-picker > .menu { max-height: 70vh; overflow: auto; min-width: 240px; }
-.mail-picker-btn { display: flex; align-items: center; gap: 8px; width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); color: var(--ink); font: 600 14px/1 inherit; text-align: left; cursor: pointer; }
+.mail-picker-btn { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); color: var(--ink); font: 600 14px/1 inherit; text-align: left; cursor: pointer; }
 .mail-picker-btn:hover { border-color: var(--line-strong); }
 .mail-picker-btn > svg:first-child { flex: none; color: var(--accent); }
 .mail-picker-btn > span { flex: 1; min-width: 0; }
 .mail-picker-btn > svg:last-child { flex: none; }
+.mail-sheet-back { position: fixed; inset: 0; z-index: 65; background: rgb(7 28 47 / 0.38); display: flex; align-items: flex-end; justify-content: center; }
+.mail-sheet { width: 100%; max-width: 520px; max-height: 82dvh; display: flex; flex-direction: column; background: var(--bg); border-radius: 16px 16px 0 0; box-shadow: var(--shadow-2); overflow: hidden; padding-bottom: env(safe-area-inset-bottom); }
+.mail-sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 10px 16px; border-bottom: 1px solid var(--line); }
+.mail-sheet-head h2 { font-size: 15px; margin: 0; }
+.mail-sheet-boxes { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--canvas); max-height: 32dvh; overflow: auto; }
+.mail-sheet-box { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--ink-2); font: 500 13px/1 inherit; cursor: pointer; }
+.mail-sheet-box.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 650; }
+.mail-sheet-box .n { font-size: 11.5px; font-weight: 700; opacity: 0.85; }
+.mail-sheet-folders { flex: 1; overflow: auto; padding: 8px 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.mail-sheet-folders .folder { height: 42px; font-size: 14.5px; }
 .mail-bulk { display: flex; align-items: center; gap: 4px; padding: 6px 10px; background: var(--accent-soft); border-bottom: 1px solid var(--line); color: var(--accent); font-size: 13px; font-weight: 600; }
 .mail-bulk-n { margin-right: 4px; white-space: nowrap; }
 .mail-search { display: flex; align-items: center; gap: 4px; padding: 10px; border-bottom: 1px solid var(--line); position: relative; }

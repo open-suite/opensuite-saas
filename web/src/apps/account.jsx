@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
-import { boot, user, org, patchBoot, toast, setOwnPhoto } from '../lib/store.js'
+import { boot, user, org, patchBoot, toast, setOwnPhoto, stored } from '../lib/store.js'
 import { api, post, del, refreshBoot } from '../lib/api.js'
 import { Avatar, Button, Field } from '../ui.jsx'
 import { signOut } from '../lib/session.js'
@@ -109,6 +109,38 @@ function MailAccess({ u }) {
   )
 }
 
+const mailPrefs = stored('os:mail-view')
+const SWIPE_OPTS = [
+  ['archive', 'Archive'],
+  ['delete', 'Delete'],
+  ['read', 'Mark read / unread'],
+  ['star', 'Star / unstar'],
+  ['none', 'Off'],
+]
+
+function MailPrefs() {
+  const v = { pane: 'right', density: 'spacious', swipeRight: 'archive', swipeLeft: 'delete', ...mailPrefs.value }
+  const set = (patch) => (mailPrefs.value = { ...v, ...patch })
+  return (
+    <div class="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 16 }}>
+      <h2>Mail</h2>
+      <p class="muted" style={{ margin: '-6px 0 0', fontSize: 13 }}>Swipe gestures on touch screens (this device).</p>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+        <Field label="Swipe right">
+          <select class="select" value={v.swipeRight} onChange={(e) => set({ swipeRight: e.target.value })}>
+            {SWIPE_OPTS.map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
+          </select>
+        </Field>
+        <Field label="Swipe left">
+          <select class="select" value={v.swipeLeft} onChange={(e) => set({ swipeLeft: e.target.value })}>
+            {SWIPE_OPTS.map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
+          </select>
+        </Field>
+      </div>
+    </div>
+  )
+}
+
 export function Account() {
   const u = user.value
   const [name, setName] = useState(u.name)
@@ -182,6 +214,7 @@ export function Account() {
           )}
         </form>
         <Notifications />
+        <MailPrefs />
         {!u.demo && <MailAccess u={u} />}
         <Connect view="MailImport" />
         <Connect view="Tokens" />
