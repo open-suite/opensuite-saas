@@ -658,6 +658,81 @@ function Splitter({ mail, below }) {
   return <div class="mail-split" role="separator" tabIndex={0} aria-orientation={below ? 'horizontal' : 'vertical'} aria-label="Resize the message list" onPointerDown={down} onKeyDown={keys} onDblClick={() => setView({ [key]: undefined })} />
 }
 
+// MobileFolderSheet is a two-step themed picker for phones: pick a mailbox at
+// the top (when the person belongs to groups or shared mailboxes), then pick
+// one of its folders below — keeping the list short even with many groups.
+function MobileFolderSheet({ groupId, current, words, onPick, onSettings, onClose }) {
+  useBack(true, onClose)
+  const [picked, setPicked] = useState(groupId || '')
+  const all = [null, ...myGroups.value]
+  const g = myGroups.value.find((x) => x.id === picked) || null
+  const gb = boxFor(g)
+  const list = gb.mailboxes.value
+  return (
+    <div class="mail-sheet-back" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div class="mail-sheet" role="dialog" aria-modal="true" aria-label="Choose mailbox and folder">
+        <header class="mail-sheet-head">
+          <h2>Mailboxes</h2>
+          <IconButton icon={X} label="Close" onClick={onClose} />
+        </header>
+        {all.length > 1 && (
+          <div class="mail-sheet-boxes" role="tablist" aria-label="Mailbox">
+            {all.map((mb) => {
+              const id = mb?.id || ''
+              const b = boxFor(mb)
+              const n = b.byRole('inbox')?.unreadEmails || 0
+              const Icon = !mb ? MailIcon : mb.person ? UserRound : Users
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={picked === id}
+                  class={cx('mail-sheet-box', picked === id && 'on')}
+                  onClick={() => setPicked(id)}
+                >
+                  <Icon size={15} />
+                  <span class="ellipsis">{mb ? shortName(mb) : 'My mail'}</span>
+                  {n > 0 && <span class="n">{n}</span>}
+                </button>
+              )
+            })}
+          </div>
+        )}
+        <div class="mail-sheet-folders">
+          {list.flatMap((m) => {
+            const Icon = folderIcon[m.role] || Folder
+            const n = m.role === 'drafts' ? m.totalEmails : m.unreadEmails
+            const active = (groupId || '') === picked && current === m.id && !words
+            const row = (
+              <button key={m.id} type="button" class={cx('folder', active && 'on')} onClick={() => { onPick(g, m.id); onClose() }}>
+                <Icon size={17} /><span class="label">{label(m)}</span>{n > 0 && <span class="n">{n}</span>}
+              </button>
+            )
+            if (!g && m.role === 'inbox') {
+              return [
+                row,
+                <button key={STARRED} type="button" class={cx('folder', !groupId && current === STARRED && !words && 'on')} onClick={() => { onPick(null, STARRED); onClose() }}>
+                  <Star size={17} /><span class="label">Starred</span>
+                </button>,
+                <button key={UNREAD} type="button" class={cx('folder', !groupId && current === UNREAD && !words && 'on')} onClick={() => { onPick(null, UNREAD); onClose() }}>
+                  <MailIcon size={17} /><span class="label">Unread</span>
+                </button>,
+              ]
+            }
+            return [row]
+          })}
+          {g && !g.person && mayManage(g) && (
+            <button type="button" class="folder" onClick={() => { onClose(); onSettings(g.id) }}>
+              <Settings2 size={17} /><span class="label">Group settings</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // The keys are Gmail's, so people coming from it need learn nothing.
 const shortcuts = [
   ['c', 'Write a message'], ['j / k', 'Next / previous conversation'], ['o', 'Open the first conversation'], ['u or Esc', 'Back to the list'],
@@ -735,6 +810,7 @@ export function Mail() {
   const [, redraw] = useState(0)
   const [compose, setCompose] = useState(null)
   const [settings, setSettings] = useState(null) // the group whose settings are open
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [unreadOnly, setUnreadOnly] = useState(false)
   const [selected, setSelected] = useState(() => new Set())
   const lastSelIdx = useRef(-1)
@@ -1078,10 +1154,8 @@ export function Mail() {
     { heading: 'Density' },
     pick('Spacious', Rows3, view.density === 'spacious', { density: 'spacious' }),
     pick('Compact', Rows4, view.density === 'compact', { density: 'compact' }),
-    { heading: 'Swipe right (mobile)' },
-    ...SWIPE_ACTIONS.map(([k, lbl, Icon]) => pick(lbl, Icon, view.swipeRight === k, { swipeRight: k })),
-    { heading: 'Swipe left (mobile)' },
-    ...SWIPE_ACTIONS.map(([k, lbl, Icon]) => pick(lbl, Icon, view.swipeLeft === k, { swipeLeft: k })),
+    { sep: true },
+    { label: 'Mail settings', icon: Settings2, onSelect: () => navigate('/account') },
   ]
   const pickerLabel = current === STARRED ? 'Starred'
     : current === UNREAD ? 'Unread'
@@ -1089,25 +1163,6 @@ export function Mail() {
     : folder ? (home.group ? `${shortName(home.group)} · ${label(folder)}` : label(folder))
     : 'Inbox'
   const PickerIcon = current === STARRED ? Star : current === UNREAD ? MailIcon : (folderIcon[folder?.role] || (home.group ? Users : Folder))
-  const pickerItems = [null, ...myGroups.value].flatMap((g) => {
-    const gb = boxFor(g)
-    return [
-      { heading: g ? shortName(g) : 'My mail' },
-      ...gb.mailboxes.value.flatMap((m) => {
-        const n = m.role === 'drafts' ? m.totalEmails : m.unreadEmails
-        const name = (g && m.role === 'inbox' ? shortName(g) + ' · Inbox' : label(m)) + (n > 0 ? ` (${n})` : '')
-        const item = { label: name, icon: folderIcon[m.role] || Folder, active: home === gb && current === m.id && !words, onSelect: () => choose(g, m.id) }
-        if (!g && m.role === 'inbox') {
-          return [
-            item,
-            { label: 'Starred', icon: Star, active: home === own && current === STARRED && !words, onSelect: () => choose(null, STARRED) },
-            { label: 'Unread', icon: MailIcon, active: home === own && current === UNREAD && !words, onSelect: () => choose(null, UNREAD) },
-          ]
-        }
-        return [item]
-      }),
-    ]
-  })
   const allSelectedRead = selectedRows.length > 0 && selectedRows.every((r) => r.e.keywords?.$seen)
   const sized = {}
   if (view.listW) sized['--list-w'] = view.listW + 'px'
@@ -1154,28 +1209,22 @@ export function Mail() {
       </aside>
 
       <section class="mail-list" aria-label="Messages">
-        {/* On a phone the sidebar is hidden: a themed folder/group picker sits beside Compose. */}
+        {/* On a phone the sidebar is hidden: a two-step themed mailbox/folder sheet sits beside Compose. */}
         <div class="mail-narrow">
-          <Menu
-            class="mail-picker"
-            trigger={
-              <button type="button" class="mail-picker-btn" aria-label="Choose mailbox or folder">
-                <PickerIcon size={16} />
-                <span class="ellipsis">{pickerLabel}</span>
-                <ChevronDown size={15} class="muted" />
-              </button>
-            }
-            items={pickerItems}
-          />
+          <button type="button" class="mail-picker-btn" aria-label="Choose mailbox or folder" onClick={() => setPickerOpen(true)}>
+            <PickerIcon size={16} />
+            <span class="ellipsis">{pickerLabel}</span>
+            <ChevronDown size={15} class="muted" />
+          </button>
           <Button kind="primary" icon={PenSquare} onClick={() => startCompose()}>Compose</Button>
         </div>
         <div class="mail-search">
           <Search size={15} />
-          <input class="input" type="search" placeholder="Search (from:, is:unread, before:2025…)" value={typed} onInput={(e) => setTyped(e.target.value)} />
+          <input class="input" type="search" placeholder="Search mail" value={typed} onInput={(e) => setTyped(e.target.value)} />
           {current !== UNREAD && (
             <IconButton icon={Filter} label={unreadOnly ? 'Show all messages' : 'Show unread only'} active={unreadOnly} onClick={() => setUnreadOnly(!unreadOnly)} />
           )}
-          <Menu align="right" class="mail-view" trigger={<IconButton icon={SlidersHorizontal} label="Layout and gestures" />} items={viewMenu} />
+          <Menu align="right" class="mail-view" trigger={<IconButton icon={SlidersHorizontal} label="Layout" />} items={viewMenu} />
         </div>
         {selectedRows.length > 0 && (
           <div class="mail-bulk" role="toolbar" aria-label="Selected conversations">
@@ -1297,6 +1346,7 @@ export function Mail() {
           </>
         )}
       </section>
+      {pickerOpen && <MobileFolderSheet groupId={groupId} current={current} words={words} onPick={choose} onSettings={setSettings} onClose={() => setPickerOpen(false)} />}
       {compose && partsReady.value && <Compose key={compose.n} init={compose} onClose={() => setCompose(null)} onFail={startCompose} />}
       {settings && partsReady.value && <GroupSettings id={settings} onClose={() => setSettings(null)} />}
       {forever && (
