@@ -25,6 +25,13 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 REMOTE=/root/opensuite-bundle
 
 echo "== build web"
+# Optional private site-specific custom apps (e.g. OS_CUSTOM_APPS=../my-apps):
+# each subdirectory with manifest.js is staged into web/src/custom-apps/local/
+# (gitignored) so it bundles into this deployment without touching upstream.
+if [ -n "${OS_CUSTOM_APPS:-}" ]; then
+  mkdir -p "$ROOT/web/src/custom-apps/local"
+  rsync -az --delete "$OS_CUSTOM_APPS/" "$ROOT/web/src/custom-apps/local/"
+fi
 npm --prefix "$ROOT/web" ci --silent
 npm --prefix "$ROOT/web" run build --silent
 

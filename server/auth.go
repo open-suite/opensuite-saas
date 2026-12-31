@@ -512,6 +512,7 @@ func (s *Server) bootWithoutDocs(u *User) map[string]any {
 		"mailDomains": s.mailDomainsFor(u.OrgID), "demo": s.demoOpen(u.OrgID)}
 	base["people"] = s.people(u.OrgID)
 	base["groups"] = s.orgGroups(u.OrgID, u)
+	base["apps"] = s.userApps(u)
 	// Mailboxes others opened to u, and who reads whose (delegates.go).
 	base["delegated"] = s.delegatedTo(u)
 	base["mailReaders"] = s.mailReaders(u)

@@ -2,7 +2,7 @@ import { defineConfig } from 'vite'
 import preact from '@preact/preset-vite'
 import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 // The person-segmentation runtime behind call backgrounds is served from our
@@ -35,6 +35,7 @@ function offlineShell() {
     apply: 'build',
     closeBundle() {
       const dist = join(import.meta.dirname, 'dist')
+      if (!existsSync(join(dist, 'index.html'))) return
       mkdirSync(join(dist, SEG), { recursive: true })
       const wasm = join(import.meta.dirname, 'node_modules/@mediapipe/tasks-vision/wasm')
       for (const name of readdirSync(wasm)) copyFileSync(join(wasm, name), join(dist, SEG, name))

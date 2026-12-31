@@ -2,9 +2,9 @@ import './lib/px.js'
 import { render } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
 import { signal } from '@preact/signals'
-import { Home as HomeIcon, Mail as MailIcon, MessageSquare, Video, FolderOpen, Settings, LogOut, User, CalendarDays, Users, Search as SearchIcon, LayoutGrid } from 'lucide-preact'
+import { Home as HomeIcon, Mail as MailIcon, MessageSquare, Video, FolderOpen, Settings, LogOut, User, CalendarDays, Users, Search as SearchIcon, LayoutGrid, Puzzle } from 'lucide-preact'
 import './style.css'
-import { boot, user, isAdmin, unread, confirmed, warmPhotos, clearErrors } from './lib/store.js'
+import { boot, user, isAdmin, unread, confirmed, warmPhotos, clearErrors, customApps } from './lib/store.js'
 import { path, parts, navigate } from './lib/router.js'
 import { refreshBoot } from './lib/api.js'
 import { startUpdates } from './lib/update.js'
@@ -29,6 +29,7 @@ import { MeetHome } from './apps/meet.jsx'
 import { Account, Connect, loadConnect } from './apps/account.jsx'
 import { SearchPalette, SearchPage, SearchButton, openSearch } from './apps/search.jsx'
 import { MoreSheet, moreOpen, openMore, closeMore } from './apps/more.jsx'
+import { installedBySlug } from './custom-apps/registry.js'
 
 // The three heavy engines load on their own and are fetched in the
 // background right after start, so opening one never waits on a download.
@@ -66,6 +67,27 @@ function Heavy({ name, ...props }) {
   return View ? <View {...props} /> : <div class="page" />
 }
 
+const loadedCustom = signal({})
+const loadingCustom = new Set()
+function loadCustom(slug) {
+  const def = installedBySlug[slug]
+  if (!def || loadingCustom.has(slug)) return
+  loadingCustom.add(slug)
+  def.load().then((m) => {
+    loadedCustom.value = { ...loadedCustom.value, [slug]: m.default }
+    idle(() => m.prewarm?.())
+  }, () => loadingCustom.delete(slug))
+}
+
+function CustomAppView({ slug, sub }) {
+  const allowed = customApps.value.some((a) => a.slug === slug)
+  const def = installedBySlug[slug]
+  const View = loadedCustom.value[slug]
+  useEffect(() => { if (allowed && def) loadCustom(slug) }, [slug, allowed])
+  if (!allowed || !def) return <Home />
+  return View ? <View slug={slug} sub={sub} /> : <div class="page" />
+}
+
 const online = signal(navigator.onLine)
 addEventListener('online', () => (online.value = true))
 addEventListener('offline', () => (online.value = false))
@@ -83,11 +105,15 @@ function Rail({ section }) {
       {count > 0 && <span class="count">{count > 99 ? '99+' : count}</span>}
     </a>
   )
+  const myApps = customApps.value
+    .map((a) => installedBySlug[a.slug])
+    .filter(Boolean)
   const extra = [
     { key: 'search', icon: SearchIcon, label: 'Search', onSelect: openSearch },
     { key: 'meet', to: '/meet', icon: Video, label: 'Meet' },
     { key: 'docs', to: '/files', icon: FolderOpen, label: 'Files' },
     { key: 'contacts', to: '/contacts', icon: Users, label: 'Contacts' },
+    ...myApps.map((a) => ({ key: 'app:' + a.slug, to: '/app/' + a.slug, icon: a.icon || Puzzle, label: a.name })),
     isAdmin.value && { key: 'admin', to: '/admin', icon: Settings, label: 'Admin' },
   ].filter(Boolean)
   // The account page marks no section on the wide rail; on a phone it is in More.
@@ -105,6 +131,7 @@ function Rail({ section }) {
         {link('/meet', 'meet', Video, 'Meet')}
         {link('/files', 'docs', FolderOpen, 'Files')}
         {link('/contacts', 'contacts', Users, 'Contacts')}
+        {myApps.map((a) => link('/app/' + a.slug, 'app:' + a.slug, a.icon || Puzzle, a.name))}
       </span>
       <button type="button" class={cx('rail-link rail-more', (moreOpen.value || inMore) && 'on')} aria-haspopup="dialog" aria-expanded={moreOpen.value} onClick={() => (moreOpen.value ? closeMore() : openMore())}>
         <LayoutGrid size={20} strokeWidth={1.9} />
@@ -154,6 +181,7 @@ function App() {
     startContacts()
     idle(() => {
       Object.keys(heavy).forEach((name) => (name !== 'admin' || isAdmin.value) && load(name))
+      customApps.value.forEach((a) => loadCustom(a.slug))
       loadConnect()
       warmPdf()
       if (isAdmin.value) {
@@ -190,7 +218,7 @@ function App() {
   // Files" needs the picker, which the shell otherwise brings.
   if (p[0] === 'mail' && p[1] === 'compose') return <><ComposeWindow /><FilePicker /><Toasts /></>
 
-  const section = { d: 'docs', s: 'docs', p: 'docs', files: 'docs', account: '' }[p[0]] ?? (p[0] || 'home')
+  const section = p[0] === 'app' && p[1] ? 'app:' + p[1] : ({ d: 'docs', s: 'docs', p: 'docs', files: 'docs', account: '' }[p[0]] ?? (p[0] || 'home'))
   let view
   switch (p[0]) {
     case undefined: view = <Home />; break
@@ -203,6 +231,7 @@ function App() {
     case 'd': view = <Heavy name="editor" id={p[1]} key={p[1]} />; break
     case 's': view = <Heavy name="sheet" id={p[1]} key={p[1]} />; break
     case 'p': view = <Heavy name="slides" id={p[1]} key={p[1]} />; break
+    case 'app': view = <CustomAppView slug={p[1]} sub={p.slice(2)} />; break
     case 'admin': view = isAdmin.value ? <Heavy name="admin" /> : <Home />; break
     case 'account': view = <Account />; break
     case 'search': view = <SearchPage />; break
