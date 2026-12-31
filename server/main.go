@@ -284,6 +284,9 @@ func main() {
 	go s.delegateSyncAll()
 	go s.pushStart(ctx)
 	go s.chatWatch(ctx)
+	for _, start := range customAppStart {
+		go start(s, ctx)
+	}
 	if s.demo != nil {
 		go s.demoSchedule(ctx)
 	}
