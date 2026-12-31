@@ -93,6 +93,7 @@ function makeBox(group) {
   // Users and group admins may write in a group's mailbox; viewers only read.
   box.maySend = () => !box.group || box.group.role !== 'viewer'
   box.address = () => (box.group ? box.group.email : boot.value?.mail?.address)
+  box.sendAs = () => (box.group ? box.group.sendAs || [] : boot.value?.mail?.sendAs || [])
 
   const persist = debounce(() => {
     // Keep the device copy bounded: summaries for what is listed, bodies for
@@ -566,7 +567,42 @@ function makeBox(group) {
     after.finally(unhold)
     return done
   }
-  async function sendNow({ replaces, answers, threadId, ...m }) {
+  async function sendNow({ replaces, answers, threadId, fromEmail, fromName, ...m }) {
+    if (fromEmail && fromEmail.toLowerCase() !== (box.address() || '').toLowerCase()) {
+      const email = draftEmail(m)
+      email.from = [{ name: fromName || (box.group ? senderName(box.group) : user.value?.name), email: fromEmail }]
+      const local = showLocal(email, { ...m, threadId }, box.byRole('sent')?.id, { $seen: true })
+      const old = await replaces
+      if (old) {
+        box.hide(old)
+        persist.flush()
+      }
+      try {
+        const res = await api('POST', '/api/mail/send-external' + groupQuery(box.group), {
+          fromEmail,
+          fromName: fromName || (box.group ? senderName(box.group) : user.value?.name) || '',
+          to: m.to || [],
+          cc: m.cc || [],
+          bcc: m.bcc || [],
+          subject: m.subject || '',
+          html: m.html || '',
+          text: m.text || '',
+          inReplyTo: m.inReplyTo || [],
+          references: m.references || [],
+          attachments: (m.attachments || []).map(({ blobId, name, type }) => ({ blobId, name, type })),
+          replaces: old || '',
+          answers: answers || '',
+        }, { passive: true })
+        settle(local, res.id || null)
+        box.changed()
+        box.refreshCounts()
+        return { queued: false }
+      } catch (e) {
+        settle(local, null)
+        box.changed()
+        throw e
+      }
+    }
     if (!box.identity.value) throw new Error("This mailbox can't send yet. Try again in a moment.")
     const key = newId()
     const email = draftEmail(m)

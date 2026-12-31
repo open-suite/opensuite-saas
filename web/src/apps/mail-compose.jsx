@@ -82,9 +82,25 @@ function AddressField({ id, value, onValue, autofocus }) {
   )
 }
 
-// The mailboxes a person may send from: their own, and the groups where they
-// are a user or a group admin.
-const senders = () => [own, ...myGroups.value.filter((g) => g.role !== 'viewer').map(boxFor)]
+// The mailboxes and synced external addresses a person may send from: their
+// own, and the groups where they are a user or a group admin.
+const senders = () => {
+  const meName = user.value?.name || ''
+  const out = [{ key: '', box: own, email: own.address(), name: meName, label: `${meName} <${own.address()}>` }]
+  for (const sa of own.sendAs()) {
+    const nm = sa.name || meName
+    out.push({ key: `|${sa.email}`, box: own, email: sa.email, name: nm, label: `${nm} <${sa.email}>` })
+  }
+  for (const g of myGroups.value.filter((g) => g.role !== 'viewer')) {
+    const b = boxFor(g)
+    out.push({ key: g.id, box: b, email: g.email, name: g.name, label: `${g.name} <${g.email}>` })
+    for (const sa of g.sendAs || []) {
+      const nm = sa.name || g.name
+      out.push({ key: `${g.id}|${sa.email}`, box: b, email: sa.email, name: nm, label: `${nm} <${sa.email}>` })
+    }
+  }
+  return out
+}
 
 // loose reads an address field for a draft: what is not an address yet is
 // kept as a name, so a half-typed field comes back as it was.
@@ -143,7 +159,9 @@ export function Compose({ init, onClose, onFail, popped = false }) {
   const [showCc, setShowCc] = useState(!!(init.cc || init.bcc))
   const body = useRef()
   const fileInput = useRef()
-  const from = senders().find((b) => (b.group?.id || '') === (f.from || '')) || own
+  const choices = senders()
+  const sender = choices.find((c) => c.key === (f.from || '')) || choices[0]
+  const from = sender.box
   // Carried-over attachments are used as they are in their own mailbox.
   const [files, setFiles] = useState(() => (init.box === from ? (init.attachments || []).map((a) => ({ ...a, source: { mail: a, box: init.box } })) : []))
   // d.id is the saved copy in d.box; d.shown the copy on screen (a local id
@@ -308,10 +326,11 @@ export function Compose({ init, onClose, onFail, popped = false }) {
     const next = { ...f, from: e.target.value }
     setF(next)
     touch()
-    const box = senders().find((b) => (b.group?.id || '') === next.from) || own
+    const nextSender = senders().find((c) => c.key === next.from) || senders()[0]
+    if (nextSender.box === from) return
     const again = files.map((a) => a.source)
     setFiles([])
-    again.forEach((source) => upload(source, box))
+    again.forEach((source) => upload(source, nextSender.box))
   }
   const submit = () => {
     let to, cc, bcc
@@ -333,13 +352,14 @@ export function Compose({ init, onClose, onFail, popped = false }) {
     const html = body.current.innerHTML
     const text = body.current.innerText
     // Only a reply sent from the group it came to marks who answered it.
-    const answers = from.group && from.group.id === init.from ? init.answers : undefined
+    const initGroup = String(init.from || '').split('|')[0]
+    const answers = from.group && from.group.id === initGroup ? init.answers : undefined
     // A save still on its way lands first, so the copy it makes is the one
     // the sent message replaces (box.send waits for it, not the screen).
     const old = d.chain.then(() => (d.box === from ? d.id : null))
     unshow()
     onClose()
-    from.send({ to, cc, bcc, subject: f.subject, html: `<div>${html}</div>`, text, attachments: files, inReplyTo: f.inReplyTo, references: f.references, answers, threadId: f.threadId, replaces: old })
+    from.send({ fromEmail: sender.email, fromName: sender.name, to, cc, bcc, subject: f.subject, html: `<div>${html}</div>`, text, attachments: files, inReplyTo: f.inReplyTo, references: f.references, answers, threadId: f.threadId, replaces: old })
       .then(({ queued }) => {
         if (d.id && d.box !== from) d.box.dropDraft(d.id).catch(() => {})
         // Offline, it waits in Sent and goes by itself once back online.
@@ -391,7 +411,6 @@ export function Compose({ init, onClose, onFail, popped = false }) {
       cmd(list)()
     }
   }
-  const choices = senders()
   const title = f.subject || 'New message'
   useLayoutEffect(() => {
     if (popped) document.title = title
@@ -418,8 +437,8 @@ export function Compose({ init, onClose, onFail, popped = false }) {
         {choices.length > 1 && (
           <div class="line">
             <label for="c-from">From</label>
-            <select id="c-from" class="gr-from" value={from.group?.id || ''} onChange={changeFrom}>
-              {choices.map((b) => <option key={b.group?.id || ''} value={b.group?.id || ''}>{b.group ? `${b.group.name} <${b.group.email}>` : `${user.value.name} <${b.address()}>`}</option>)}
+            <select id="c-from" class="gr-from" value={sender.key} onChange={changeFrom}>
+              {choices.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
             </select>
           </div>
         )}

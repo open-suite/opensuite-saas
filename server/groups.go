@@ -78,8 +78,9 @@ type Group struct {
 	Members     []GroupMember `json:"members"`
 	// As the caller sees it: their role, and for members the mailbox's
 	// account id, which names the group in the mail engine's change feed.
-	Role      string `json:"role,omitempty"`
-	AccountID string `json:"accountId,omitempty"`
+	Role      string   `json:"role,omitempty"`
+	AccountID string   `json:"accountId,omitempty"`
+	SendAs    []SendAs `json:"sendAs,omitempty"`
 
 	orgID, mailID string
 }
@@ -139,6 +140,9 @@ func (s *Server) orgGroups(orgID string, viewer *User) []Group {
 		for i := range out {
 			if out[i].Role = out[i].roleOf(viewer.ID); out[i].Role != "" {
 				out[i].AccountID = out[i].mailID
+				if out[i].Role != "viewer" {
+					out[i].SendAs = s.syncedSendAs(orgID, out[i].mailID, s.groupSender(&out[i]))
+				}
 			}
 		}
 	}
