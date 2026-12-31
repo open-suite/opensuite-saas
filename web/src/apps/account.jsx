@@ -1,11 +1,25 @@
 import { useEffect, useState } from 'preact/hooks'
 import { signal } from '@preact/signals'
-import { boot, user, org, patchBoot, toast, setOwnPhoto, stored } from '../lib/store.js'
+import {
+  Home as HomeIcon, Mail as MailIcon, CalendarDays, MessageSquare, Video, FolderOpen, Users, Settings, Puzzle,
+  ChevronUp, ChevronDown, X, Plus, GripVertical, ReplyAll, Archive, Trash2, Forward, Star, Reply, RotateCcw,
+} from 'lucide-preact'
+import { boot, user, org, isAdmin, customApps, patchBoot, toast, setOwnPhoto, stored } from '../lib/store.js'
 import { api, post, del, refreshBoot } from '../lib/api.js'
-import { Avatar, Button, Field } from '../ui.jsx'
+import { Avatar, Button, Field, IconButton } from '../ui.jsx'
 import { signOut } from '../lib/session.js'
 import { endingSessions } from '../lib/matrix.js'
 import { MailReaders } from './mail-readers.jsx'
+import { installedBySlug } from '../custom-apps/registry.js'
+import {
+  navPins,
+  DEFAULT_THREAD_ACTIONS,
+  DEFAULT_THREAD_CUTOFF,
+  DEFAULT_NAV_PINS,
+  MAX_NAV_PINS,
+  normalizeThreadActions,
+  resolveNavPins,
+} from '../lib/prefs.js'
 
 // Tokens, agents' tokens, the connect-an-app screen (connect.jsx) and the
 // mail import card (mailimport.jsx) are their own chunks: fetched at idle
@@ -118,24 +132,214 @@ const SWIPE_OPTS = [
   ['none', 'Off'],
 ]
 
-function MailPrefs() {
-  const v = { pane: 'right', density: 'spacious', swipeRight: 'archive', swipeLeft: 'delete', ...mailPrefs.value }
-  const set = (patch) => (mailPrefs.value = { ...v, ...patch })
+const THREAD_ACTION_META = {
+  replyAll: { label: 'Reply all', icon: ReplyAll },
+  archive: { label: 'Archive', icon: Archive },
+  delete: { label: 'Delete', icon: Trash2 },
+  forward: { label: 'Forward', icon: Forward },
+  star: { label: 'Star / unstar', icon: Star },
+  unread: { label: 'Mark unread', icon: MailIcon },
+  reply: { label: 'Reply to sender only', icon: Reply },
+}
+
+function NavPrefs() {
+  const myApps = customApps.value.map((a) => installedBySlug[a.slug]).filter(Boolean)
+  const allNav = [
+    { key: 'home', label: 'Home', icon: HomeIcon },
+    { key: 'mail', label: 'Mail', icon: MailIcon },
+    { key: 'calendar', label: 'Calendar', icon: CalendarDays },
+    { key: 'chat', label: 'Chat', icon: MessageSquare },
+    { key: 'meet', label: 'Meet', icon: Video },
+    { key: 'docs', label: 'Files', icon: FolderOpen },
+    { key: 'contacts', label: 'Contacts', icon: Users },
+    ...myApps.map((a) => ({ key: 'app:' + a.slug, label: a.name, icon: a.icon || Puzzle })),
+    isAdmin.value && { key: 'admin', label: 'Admin', icon: Settings },
+  ].filter(Boolean)
+
+  const { pinned, more } = resolveNavPins(navPins.value, allNav)
+  const keys = pinned.map((p) => p.key)
+
+  const save = (next) => {
+    navPins.value = next.slice(0, MAX_NAV_PINS)
+  }
+  const move = (idx, delta) => {
+    const next = [...keys]
+    const to = idx + delta
+    if (to < 0 || to >= next.length) return
+    ;[next[idx], next[to]] = [next[to], next[idx]]
+    save(next)
+  }
+  const replaceOrAdd = (key) => {
+    if (keys.includes(key)) return
+    // Replace the last slot when already at 4, or append if fewer
+    const next = keys.length >= MAX_NAV_PINS ? [...keys.slice(0, MAX_NAV_PINS - 1), key] : [...keys, key]
+    save(next)
+  }
+  const remove = (key) => {
+    const rest = keys.filter((k) => k !== key)
+    const fallback = more[0]?.key
+    save(fallback ? [...rest, fallback] : rest)
+  }
+  const isDefault = keys.length === DEFAULT_NAV_PINS.length && keys.every((k, i) => k === DEFAULT_NAV_PINS[i])
+
   return (
     <div class="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 16 }}>
+      <div class="row" style={{ justifyContent: 'space-between' }}>
+        <h2>Mobile navigation bar</h2>
+        {!isDefault && <Button kind="ghost" icon={RotateCcw} onClick={() => (navPins.value = null)}>Reset</Button>}
+      </div>
+      <p class="muted" style={{ margin: '-6px 0 0', fontSize: 13 }}>
+        Choose the {MAX_NAV_PINS} apps pinned to the bottom bar on phones (this device). Everything else stays in <strong>More</strong>.
+      </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {pinned.map((it, i) => {
+          const Icon = it.icon
+          return (
+            <div key={it.key} class="row" style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid var(--line)', background: 'var(--canvas)', gap: 10 }}>
+              <Icon size={16} class="muted" />
+              <span class="grow" style={{ fontWeight: 550 }}>{it.label}</span>
+              <span class="badge">Slot {i + 1}</span>
+              <IconButton icon={ChevronUp} label="Move up" size={16} disabled={i === 0} onClick={() => move(i, -1)} />
+              <IconButton icon={ChevronDown} label="Move down" size={16} disabled={i === pinned.length - 1} onClick={() => move(i, 1)} />
+              <IconButton icon={X} label={`Remove ${it.label}`} size={16} disabled={more.length === 0} onClick={() => remove(it.key)} />
+            </div>
+          )
+        })}
+      </div>
+      {more.length > 0 && (
+        <div>
+          <div class="muted" style={{ fontSize: 12.5, marginBottom: 8 }}>In <strong>More</strong> — tap an app to pin it to the bar:</div>
+          <div class="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+            {more.map((it) => {
+              const Icon = it.icon
+              return (
+                <Button key={it.key} icon={Plus} onClick={() => replaceOrAdd(it.key)}>
+                  <Icon size={14} />{it.label}
+                </Button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function MailPrefs() {
+  const v = {
+    pane: 'right',
+    density: 'spacious',
+    swipeRight: 'archive',
+    swipeLeft: 'delete',
+    threadCutoff: DEFAULT_THREAD_CUTOFF,
+    ...mailPrefs.value,
+  }
+  const order = normalizeThreadActions(v.threadActions)
+  const cutoff = Math.max(1, Math.min(order.length, Number.isFinite(Number(v.threadCutoff)) ? Math.round(Number(v.threadCutoff)) : DEFAULT_THREAD_CUTOFF))
+  const [dragIdx, setDragIdx] = useState(null)
+
+  const set = (patch) => (mailPrefs.value = { ...v, ...patch })
+  const moveAction = (from, to) => {
+    if (to < 0 || to >= order.length || from === to) return
+    const next = [...order]
+    const [picked] = next.splice(from, 1)
+    next.splice(to, 0, picked)
+    set({ threadActions: next })
+  }
+  const isDefaultToolbar = cutoff === DEFAULT_THREAD_CUTOFF && order.every((id, i) => id === DEFAULT_THREAD_ACTIONS[i])
+
+  return (
+    <div class="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 16 }}>
       <h2>Mail</h2>
-      <p class="muted" style={{ margin: '-6px 0 0', fontSize: 13 }}>Swipe gestures on touch screens (this device).</p>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
-        <Field label="Swipe right">
-          <select class="select" value={v.swipeRight} onChange={(e) => set({ swipeRight: e.target.value })}>
-            {SWIPE_OPTS.map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
-          </select>
-        </Field>
-        <Field label="Swipe left">
-          <select class="select" value={v.swipeLeft} onChange={(e) => set({ swipeLeft: e.target.value })}>
-            {SWIPE_OPTS.map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
-          </select>
-        </Field>
+      <div>
+        <div class="muted" style={{ fontSize: 13, marginBottom: 10 }}>Swipe gestures on touch screens (this device).</div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+          <Field label="Swipe right">
+            <select class="select" value={v.swipeRight} onChange={(e) => set({ swipeRight: e.target.value })}>
+              {SWIPE_OPTS.map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
+            </select>
+          </Field>
+          <Field label="Swipe left">
+            <select class="select" value={v.swipeLeft} onChange={(e) => set({ swipeLeft: e.target.value })}>
+              {SWIPE_OPTS.map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
+            </select>
+          </Field>
+        </div>
+      </div>
+
+      <div style={{ paddingTop: 14, borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div class="row" style={{ justifyContent: 'space-between' }}>
+          <div>
+            <h3>Conversation toolbar</h3>
+            <p class="muted" style={{ fontSize: 12.5, marginTop: 2 }}>
+              Drag or reorder actions and choose how many stay visible before moving into the ⋯ menu.
+            </p>
+          </div>
+          {!isDefaultToolbar && (
+            <Button kind="ghost" icon={RotateCcw} onClick={() => set({ threadActions: DEFAULT_THREAD_ACTIONS, threadCutoff: DEFAULT_THREAD_CUTOFF })}>
+              Reset
+            </Button>
+          )}
+        </div>
+
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div class="row" style={{ justifyContent: 'space-between', fontSize: 13 }}>
+            <span>Visible in top bar</span>
+            <strong>{cutoff} in bar · {order.length - cutoff} in menu</strong>
+          </div>
+          <input
+            type="range"
+            min={1}
+            max={order.length}
+            value={cutoff}
+            onInput={(e) => set({ threadCutoff: Number(e.target.value) })}
+            style={{ width: '100%', accentColor: 'var(--accent)' }}
+          />
+        </label>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+          {order.map((id, i) => {
+            const meta = THREAD_ACTION_META[id]
+            if (!meta) return null
+            const Icon = meta.icon
+            const inBar = i < cutoff
+            return (
+              <div key={id}>
+                {i === cutoff && (
+                  <div class="row" style={{ gap: 8, margin: '6px 0 8px', fontSize: 11.5, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    <span style={{ flex: 1, height: 1, background: 'var(--line-strong)' }} />
+                    <span>Moved to ⋯ menu</span>
+                    <span style={{ flex: 1, height: 1, background: 'var(--line-strong)' }} />
+                  </div>
+                )}
+                <div
+                  class="row"
+                  draggable
+                  onDragStart={() => setDragIdx(i)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => { if (dragIdx != null) moveAction(dragIdx, i); setDragIdx(null) }}
+                  onDragEnd={() => setDragIdx(null)}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--line)',
+                    background: inBar ? 'var(--bg)' : 'var(--canvas)',
+                    opacity: dragIdx === i ? 0.5 : 1,
+                    gap: 8,
+                    cursor: 'grab',
+                  }}
+                >
+                  <GripVertical size={15} class="muted" />
+                  <Icon size={15} class="muted" />
+                  <span class="grow" style={{ fontWeight: inBar ? 550 : 450 }}>{meta.label}</span>
+                  <span class={inBar ? 'badge badge-accent' : 'badge'}>{inBar ? 'In bar' : 'Menu'}</span>
+                  <IconButton icon={ChevronUp} label="Move up" size={16} disabled={i === 0} onClick={() => moveAction(i, i - 1)} />
+                  <IconButton icon={ChevronDown} label="Move down" size={16} disabled={i === order.length - 1} onClick={() => moveAction(i, i + 1)} />
+                </div>
+              </div>
+            )
+          })}
+        </div>
       </div>
     </div>
   )
@@ -214,6 +418,7 @@ export function Account() {
           )}
         </form>
         <Notifications />
+        <NavPrefs />
         <MailPrefs />
         {!u.demo && <MailAccess u={u} />}
         <Connect view="MailImport" />
