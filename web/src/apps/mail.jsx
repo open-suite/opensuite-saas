@@ -393,8 +393,11 @@ const shownFiles = (email) => (email.attachments || []).filter((a) => !(a.cid &&
 // (thread), each once (the copy in Sent and the one received are one file):
 // the last message is often a reply without them.
 function draftFor(mode, email, box, thread = [email]) {
-  const from = box.maySend() ? box.group?.id || '' : ''
-  const mine = (a) => [box.address(), own.address()].some((m) => m && a.email?.toLowerCase() === m.toLowerCase())
+  const sendAsList = box.sendAs ? box.sendAs() : []
+  const msgAddrs = [...(email.to || []), ...(email.cc || []), ...(email.from || [])].map((a) => a.email?.toLowerCase()).filter(Boolean)
+  const matchedSendAs = sendAsList.find((sa) => msgAddrs.includes(sa.email.toLowerCase()))
+  const from = box.maySend() ? (matchedSendAs ? `${box.group?.id || ''}|${matchedSendAs.email}` : box.group?.id || '') : ''
+  const mine = (a) => [box.address(), own.address(), ...sendAsList.map((sa) => sa.email)].some((m) => m && a.email?.toLowerCase() === m.toLowerCase())
   const re = (p, s = '') => (new RegExp('^' + p + ':', 'i').test(s) ? s : `${p}: ${s}`)
   const refs = [...(email.references || []), ...(email.messageId || [])]
   if (mode === 'forward') {

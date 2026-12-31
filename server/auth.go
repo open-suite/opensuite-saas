@@ -523,7 +523,12 @@ func (s *Server) bootWithoutDocs(u *User) map[string]any {
 		"token":  u.MxToken,
 		"server": s.cfg.MatrixName,
 	}
-	base["mail"] = map[string]any{"ready": u.MailReady, "address": u.Email, "accountId": u.MailID}
+	base["mail"] = map[string]any{
+		"ready":     u.MailReady,
+		"address":   u.Email,
+		"accountId": u.MailID,
+		"sendAs":    s.syncedSendAs(u.OrgID, u.MailID, u.Name),
+	}
 	return base
 }
 

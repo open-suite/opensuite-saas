@@ -93,6 +93,8 @@ type Server struct {
 	testSink      func(account string) mailSink
 	// importFollowGap overrides how often a following import checks (tests).
 	importFollowGap time.Duration
+	// testSMTPSend intercepts outbound external SMTP in unit tests (mailsend.go).
+	testSMTPSend func(host string, port int, user, pass, from string, rcpts []string, raw []byte) error
 }
 
 func env(k, def string) string {
@@ -381,6 +383,7 @@ func (s *Server) routes() http.Handler {
 
 	// mail: one JMAP endpoint, proxied with the caller's mailbox credentials
 	m.HandleFunc("POST /api/mail/jmap", s.auth(s.handleJMAP))
+	m.HandleFunc("POST /api/mail/send-external", s.auth(s.handleMailSendExternal))
 	m.HandleFunc("GET /api/mail/blob/{blob}/{name}", s.auth(s.handleMailBlob))
 	m.HandleFunc("GET /api/mail/zip/{name}", s.auth(s.handleMailZip))
 	m.HandleFunc("POST /api/mail/upload", s.auth(s.handleMailUpload))
