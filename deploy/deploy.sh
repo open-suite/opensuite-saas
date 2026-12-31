@@ -27,10 +27,21 @@ REMOTE=/root/opensuite-bundle
 echo "== build web"
 # Optional private site-specific custom apps (e.g. OS_CUSTOM_APPS=../my-apps):
 # each subdirectory with manifest.js is staged into web/src/custom-apps/local/
-# (gitignored) so it bundles into this deployment without touching upstream.
+# and any _server/*.go files are staged into server/custom_local_*.go (both
+# gitignored) so private apps bundle cleanly without touching upstream.
+cleanup_custom_apps() {
+  rm -rf "$ROOT/web/src/custom-apps/local" "$ROOT/server"/custom_local_*.go
+}
 if [ -n "${OS_CUSTOM_APPS:-}" ]; then
+  trap cleanup_custom_apps EXIT
   mkdir -p "$ROOT/web/src/custom-apps/local"
-  rsync -az --delete "$OS_CUSTOM_APPS/" "$ROOT/web/src/custom-apps/local/"
+  rsync -az --delete --exclude='_server' "$OS_CUSTOM_APPS/" "$ROOT/web/src/custom-apps/local/"
+  rm -f "$ROOT/server"/custom_local_*.go
+  if [ -d "$OS_CUSTOM_APPS/_server" ]; then
+    for f in "$OS_CUSTOM_APPS/_server"/*.go; do
+      [ -e "$f" ] && cp "$f" "$ROOT/server/custom_local_$(basename "$f")"
+    done
+  fi
 fi
 npm --prefix "$ROOT/web" ci --silent
 npm --prefix "$ROOT/web" run build --silent

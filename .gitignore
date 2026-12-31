@@ -10,3 +10,4 @@ server/data/
 tests/.state.json
 tests/.state-*.json
 web/src/custom-apps/local/
+server/custom_local_*.go

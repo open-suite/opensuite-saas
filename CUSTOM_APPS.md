@@ -130,20 +130,26 @@ Never invent a separate visual style or hardcode colours. Reuse Open Suite's tok
 
 ---
 
-## 6. Optional custom Go endpoints
+## 6. Optional custom Go endpoints & background pollers
 
-Most apps need zero Go code because `/api/apps/{slug}/records` handles versioned CRUD and permissions. If a private app needs custom server logic (e.g. calling an external API or running a custom query), add a Go file in `server/` that registers routes in `init()` using `s.appAuth(slug, tab, write, handler)`:
+Most apps need zero Go code because `/api/apps/{slug}/records` handles versioned CRUD and permissions. If a private app needs custom server logic (e.g. proxying/caching an upstream API or running a background poller), place `.go` files inside `<OS_CUSTOM_APPS>/_server/`. `deploy/deploy.sh` stages them into `server/custom_local_*.go` (gitignored) during the build and cleans them up on exit. Register routes via `customAppRoutes` and background workers via `customAppStart`:
 
 ```go
 package main
 
-import "net/http"
+import (
+	"context"
+	"net/http"
+)
 
 func init() {
 	customAppRoutes = append(customAppRoutes, func(s *Server, m *http.ServeMux) {
 		m.HandleFunc("GET /api/apps/ops/summary", s.appAuth("ops", "sales", false, func(w http.ResponseWriter, r *http.Request, u *User, a AppAccess) {
 			ok(w, map[string]any{"orgId": u.OrgID, "role": a.Role})
 		}))
+	})
+	customAppStart = append(customAppStart, func(s *Server, ctx context.Context) {
+		// Background cache sync loop under ctx
 	})
 }
 ```

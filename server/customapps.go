@@ -6,6 +6,7 @@ package main
 // and 100 ms speed without bloating core Open Suite for other organisations.
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -63,6 +64,10 @@ func init() {
 // customAppRoutes lets optional site-specific Go files register extra routes
 // from init() without modifying server/main.go.
 var customAppRoutes []func(*Server, *http.ServeMux)
+
+// customAppStart lets optional site-specific Go files launch background
+// workers (e.g. cache pollers) under the server's lifetime context.
+var customAppStart []func(*Server, context.Context)
 
 var (
 	appSlugRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
