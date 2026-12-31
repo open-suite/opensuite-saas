@@ -30,6 +30,7 @@ import { Account, Connect, loadConnect } from './apps/account.jsx'
 import { SearchPalette, SearchPage, SearchButton, openSearch } from './apps/search.jsx'
 import { MoreSheet, moreOpen, openMore, closeMore } from './apps/more.jsx'
 import { installedBySlug } from './custom-apps/registry.js'
+import { navPins, resolveNavPins } from './lib/prefs.js'
 
 // The three heavy engines load on their own and are fetched in the
 // background right after start, so opening one never waits on a download.
@@ -92,14 +93,13 @@ const online = signal(navigator.onLine)
 addEventListener('online', () => (online.value = true))
 addEventListener('offline', () => (online.value = false))
 
-// On a phone the rail is a bottom bar with the four sections people go to
-// most, and More (apps/more.jsx) for the rest. Home is the start screen with
-// recent documents and today; Mail and Chat carry the unread counts;
-// Calendar is where the day is. Everything else (rail-extra) is in More.
+// On a phone the rail is a bottom bar with the four pinned sections (user
+// configurable under Your account -> Mobile navigation bar), and More
+// (apps/more.jsx) for the rest.
 function Rail({ section }) {
   const u = user.value
   const link = (to, key, Icon, label, count) => (
-    <a href={to} class={cx('rail-link', section === key && 'on')} aria-current={section === key ? 'page' : undefined}>
+    <a key={key} href={to} class={cx('rail-link', section === key && 'on')} aria-current={section === key ? 'page' : undefined}>
       <Icon size={20} strokeWidth={1.9} />
       {label}
       {count > 0 && <span class="count">{count > 99 ? '99+' : count}</span>}
@@ -108,14 +108,24 @@ function Rail({ section }) {
   const myApps = customApps.value
     .map((a) => installedBySlug[a.slug])
     .filter(Boolean)
-  const extra = [
-    { key: 'search', icon: SearchIcon, label: 'Search', onSelect: openSearch },
+  const allNav = [
+    { key: 'home', to: '/', icon: HomeIcon, label: 'Home' },
+    { key: 'mail', to: '/mail', icon: MailIcon, label: 'Mail', count: unread.value.mail },
+    { key: 'calendar', to: '/calendar', icon: CalendarDays, label: 'Calendar' },
+    { key: 'chat', to: section !== 'chat' && lastChat.value ? '/chat/' + encodeURIComponent(lastChat.value) : '/chat', icon: MessageSquare, label: 'Chat', count: unread.value.chat },
     { key: 'meet', to: '/meet', icon: Video, label: 'Meet' },
     { key: 'docs', to: '/files', icon: FolderOpen, label: 'Files' },
     { key: 'contacts', to: '/contacts', icon: Users, label: 'Contacts' },
     ...myApps.map((a) => ({ key: 'app:' + a.slug, to: '/app/' + a.slug, icon: a.icon || Puzzle, label: a.name })),
     isAdmin.value && { key: 'admin', to: '/admin', icon: Settings, label: 'Admin' },
   ].filter(Boolean)
+
+  const { pinned, more } = resolveNavPins(navPins.value, allNav)
+  const extra = [
+    { key: 'search', icon: SearchIcon, label: 'Search', onSelect: openSearch },
+    ...more,
+  ]
+  const pinnedHasAdmin = pinned.some((it) => it.key === 'admin')
   // The account page marks no section on the wide rail; on a phone it is in More.
   const here = parts.value[0] === 'account' ? 'account' : section
   const inMore = here === 'account' || extra.some((it) => it.key === section)
@@ -123,15 +133,9 @@ function Rail({ section }) {
     <nav class="rail" aria-label="Open Suite">
       <a href="/" class="rail-logo" aria-label="Home"><Logo size={32} /></a>
       <span class="rail-extra"><SearchButton on={section === 'search'} /></span>
-      {link('/', 'home', HomeIcon, 'Home')}
-      {link('/mail', 'mail', MailIcon, 'Mail', unread.value.mail)}
-      {link('/calendar', 'calendar', CalendarDays, 'Calendar')}
-      {link(section !== 'chat' && lastChat.value ? '/chat/' + encodeURIComponent(lastChat.value) : '/chat', 'chat', MessageSquare, 'Chat', unread.value.chat)}
+      {pinned.map((it) => link(it.to, it.key, it.icon, it.label, it.count))}
       <span class="rail-extra">
-        {link('/meet', 'meet', Video, 'Meet')}
-        {link('/files', 'docs', FolderOpen, 'Files')}
-        {link('/contacts', 'contacts', Users, 'Contacts')}
-        {myApps.map((a) => link('/app/' + a.slug, 'app:' + a.slug, a.icon || Puzzle, a.name))}
+        {more.filter((it) => it.key !== 'admin').map((it) => link(it.to, it.key, it.icon, it.label, it.count))}
       </span>
       <button type="button" class={cx('rail-link rail-more', (moreOpen.value || inMore) && 'on')} aria-haspopup="dialog" aria-expanded={moreOpen.value} onClick={() => (moreOpen.value ? closeMore() : openMore())}>
         <LayoutGrid size={20} strokeWidth={1.9} />
@@ -141,7 +145,7 @@ function Rail({ section }) {
       {moreOpen.value && <MoreSheet items={extra} section={here} me={u} onSignOut={signOut} />}
       <div class="rail-spacer" />
       <span class="rail-extra">
-        {isAdmin.value && link('/admin', 'admin', Settings, 'Admin')}
+        {isAdmin.value && !pinnedHasAdmin && link('/admin', 'admin', Settings, 'Admin')}
         <Menu
           align="up"
           fixed

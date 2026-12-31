@@ -21,6 +21,7 @@ import { mailHtml, readerHtml } from '../lib/mail-html.js'
 import { Avatar, Button, Empty, IconButton, Menu, Modal } from '../ui.jsx'
 import { Invitation } from './agenda.jsx'
 import { addressBook } from '../lib/contacts.js'
+import { splitThreadActions } from '../lib/prefs.js'
 
 const folderIcon = { inbox: Inbox, sent: Send, drafts: FileEdit, archive: Archive, trash: Trash2, junk: ShieldAlert }
 const folderName = { inbox: 'Inbox', sent: 'Sent', drafts: 'Drafts', archive: 'Archive', trash: 'Trash', junk: 'Spam' }
@@ -1299,24 +1300,39 @@ export function Mail() {
           <Empty icon={MailOpen} title={openId ? '' : 'Select a conversation'} text={openId ? '' : group?.person ? `${group.name} lets you read their mail. You can't send from it or change it.` : group && !writer ? `You can read mail sent to ${group.name}. Only its members can reply.` : 'Press c to write, j and k to move through the list, ? for all shortcuts.'} />
         ) : (
           <>
-            <div class="read-bar">
-              <IconButton icon={ArrowLeft} label="Back to list" class="read-back" onClick={() => read(null)} />
-              {writer && <IconButton icon={ReplyAll} label="Reply all (r)" onClick={() => answer('all')} />}
-              <IconButton icon={Forward} label="Forward (f)" onClick={() => answer('forward')} />
-              {writer && <Menu align="left" trigger={<IconButton icon={MoreVertical} label="More reply options" />} items={[
-                { label: 'Reply to sender only', icon: Reply, onSelect: () => answer('reply') },
-              ]} />}
-              {writer && <span class="read-sep" />}
-              {writer && <IconButton icon={Archive} label="Archive (e)" onClick={() => fileAway('archive', 'Archive')} />}
-              {writer && <IconButton icon={Trash2} label={inTrash ? 'Delete for ever' : 'Delete (#)'} onClick={remove} />}
-              {writer && <IconButton icon={Star} label={starred ? 'Unstar' : 'Star'} active={starred} onClick={() => box.setKeyword(said.map((e) => e.id), '$flagged', !starred)} />}
-              {/* A group's read state is shared; only those who answer its mail change it back. */}
-              {writer && <IconButton icon={MailIcon} label="Mark unread" onClick={() => { box.markUnread(said.map((e) => e.id)); read(null) }} />}
-              <span class="grow" />
-              {writer && <Menu align="right" trigger={<Button class="btn-ghost read-move" icon={Folder} aria-label="Move"><span>Move</span></Button>} items={box.mailboxes.value.filter((m) => m.id !== current).map((m) => ({
-                label: label(m), icon: folderIcon[m.role] || Folder, onSelect: () => moveHere(m.id, `Moved to ${label(m)}.`),
-              }))} />}
-            </div>
+            {(() => {
+              const allActions = {
+                ...(writer && { replyAll: { id: 'replyAll', icon: ReplyAll, label: 'Reply all (r)', menuLabel: 'Reply all', onSelect: () => answer('all') } }),
+                ...(writer && { archive: { id: 'archive', icon: Archive, label: 'Archive (e)', menuLabel: 'Archive', onSelect: () => fileAway('archive', 'Archive') } }),
+                ...(writer && { delete: { id: 'delete', icon: Trash2, label: inTrash ? 'Delete for ever' : 'Delete (#)', menuLabel: inTrash ? 'Delete for ever' : 'Delete', danger: true, onSelect: remove } }),
+                forward: { id: 'forward', icon: Forward, label: 'Forward (f)', menuLabel: 'Forward', onSelect: () => answer('forward') },
+                ...(writer && { star: { id: 'star', icon: Star, label: starred ? 'Unstar' : 'Star', menuLabel: starred ? 'Unstar' : 'Star', active: starred, onSelect: () => box.setKeyword(said.map((e) => e.id), '$flagged', !starred) } }),
+                ...(writer && { unread: { id: 'unread', icon: MailIcon, label: 'Mark unread', menuLabel: 'Mark unread', onSelect: () => { box.markUnread(said.map((e) => e.id)); read(null) } } }),
+                ...(writer && { reply: { id: 'reply', icon: Reply, label: 'Reply to sender only', menuLabel: 'Reply to sender only', onSelect: () => answer('reply') } }),
+              }
+              const { visible, overflow } = splitThreadActions(allActions, view.threadActions, view.threadCutoff)
+              return (
+                <div class="read-bar">
+                  <IconButton icon={ArrowLeft} label="Back to list" class="read-back" onClick={() => read(null)} />
+                  {visible.map((a) => <IconButton key={a.id} icon={a.icon} label={a.label} active={a.active} onClick={a.onSelect} />)}
+                  {overflow.length > 0 && (
+                    <Menu
+                      align="left"
+                      trigger={<IconButton icon={MoreVertical} label="More actions" />}
+                      items={[
+                        ...overflow.map((a) => ({ label: a.menuLabel, icon: a.icon, danger: a.danger, active: a.active, onSelect: a.onSelect })),
+                        { divider: true },
+                        { label: 'Customize toolbar…', icon: Settings2, onSelect: () => navigate('/account') },
+                      ]}
+                    />
+                  )}
+                  <span class="grow" />
+                  {writer && <Menu align="right" trigger={<Button class="btn-ghost read-move" icon={Folder} aria-label="Move"><span>Move</span></Button>} items={box.mailboxes.value.filter((m) => m.id !== current).map((m) => ({
+                    label: label(m), icon: folderIcon[m.role] || Folder, onSelect: () => moveHere(m.id, `Moved to ${label(m)}.`),
+                  }))} />}
+                </div>
+              )
+            })()}
             {/* Ids repeat between mailboxes: without the mailbox in the key, one's message kept the text of another's. */}
             <div class="read-scroll" key={threadKey(group, openId)} ref={readEl}>
               <h1>{topic(said[0].subject)}</h1>
