@@ -386,6 +386,9 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("POST /api/mail/docs", s.auth(s.handleMailDocCreate))
 	m.HandleFunc("POST /api/calendar/freebusy", s.auth(s.handleFreeBusy))
 
+	// custom apps (customapps.go)
+	s.routesCustomApps(m)
+
 	// the public API, its OAuth server and the MCP server
 	s.routesAPI(m)
 	s.routesOAuth(m)

@@ -8,6 +8,7 @@ import { cx, when, whenFull, bytes, copyText } from '../lib/util.js'
 import { Avatar, Button, Empty, Field, IconButton, Menu, Modal } from '../ui.jsx'
 import { Connect } from './account.jsx'
 import { GroupsAdmin } from './groups-admin.jsx'
+import { AppsAdmin } from './apps-admin.jsx'
 import { groups, addressProblem } from '../lib/groups.js'
 import { overview, setDomains, setLeaving, loadAdmin } from '../lib/admin.js'
 import { MailImport } from './mailimport.jsx'
@@ -474,7 +475,7 @@ export default function Admin() {
     loadAdmin()
     refreshBoot()
   }, [])
-  const tabs = [['people', 'People'], ['groups', 'Groups'], ['domains', 'Domains'], ['import', 'Import mail'], ['organisation', 'Organisation'], user.value.operator && ['operator', 'All organisations']].filter(Boolean)
+  const tabs = [['people', 'People'], ['groups', 'Groups'], ['apps', 'Apps'], ['domains', 'Domains'], ['import', 'Import mail'], ['organisation', 'Organisation'], user.value.operator && ['operator', 'All organisations']].filter(Boolean)
   return (
     <div class="page">
       <div class="page-inner">
@@ -482,6 +483,7 @@ export default function Admin() {
         <div class="tabs">{tabs.map(([k, label]) => <a key={k} href={'/admin/' + k} class={cx('tab', tab === k && 'on')}>{label}</a>)}</div>
         {tab === 'people' && <People />}
         {tab === 'groups' && <GroupsAdmin />}
+        {tab === 'apps' && <AppsAdmin />}
         {tab === 'domains' && <Domains />}
         {tab === 'import' && <MailImport admin />}
         {tab === 'organisation' && <Organisation />}

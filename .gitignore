@@ -9,3 +9,4 @@ server/data/
 .DS_Store
 tests/.state.json
 tests/.state-*.json
+web/src/custom-apps/local/

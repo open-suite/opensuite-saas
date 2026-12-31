@@ -28,6 +28,14 @@ however useful it is; find a way that keeps the speed or leave it out.
   change to loading, routing, the editors or the data layers.
 - Sovereign: European hosting, no US service in the data path.
 
+## Custom apps (added 2026-12-31)
+
+Read [`CUSTOM_APPS.md`](CUSTOM_APPS.md) before creating or modifying a custom app.
+- Drop-in frontend apps live in `web/src/custom-apps/<slug>/` (tracked) or `web/src/custom-apps/local/<slug>/` (gitignored, staged via `OS_CUSTOM_APPS=/path` in `deploy/deploy.sh`).
+- Backend permissions + versioned delta record store live in `server/customapps.go`; `boot.apps` carries the caller's enabled & accessible apps so the rail paints in 0 ms.
+- Admin enable/disable and per-user/group/tab access rules live in **Admin → Apps** (`web/src/apps/apps-admin.jsx`).
+- Example reference app: `web/src/custom-apps/boards/` (Kanban board).
+
 ## How the 100 ms rule is met (do not break these)
 
 - The service worker serves `/?shell` (no user data) for every navigation;
