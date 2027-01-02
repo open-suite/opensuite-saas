@@ -391,26 +391,43 @@ quick reconnect are not offline.
 
 ## Mail drafts and folder actions (added 2026-12-05)
 
-- Compose keeps its message in the Drafts folder of the mailbox it is sent
-  from (`box.saveDraft`): 2 s after a change, at once on close, and when
-  another message or another screen takes its place. A message cannot be
-  edited, so each save is a new one that replaces the last; `send` replaces
-  the draft in its own request. Nothing is kept only on the device. A save
-  shows in Drafts at once under a local id (`showLocal`/`settle`, shared
-  with `send`); opening that row before the server answers continues the
-  save (`box.pending`). Forward carries the files of the whole
-  conversation, each once.
+- A message being written belongs to its mailbox (`box.drafts`,
+  `lib/mail-drafts.js`), not to the window (2027-01-02, after Gareth lost a
+  draft on a phone with a bad connection). It is on the device 300 ms after
+  a change, files included, and in Drafts on the server 2 s after one, at
+  once on close, when another message or screen takes its place, and when
+  the app goes to the background. What the server does not have yet is tried
+  again after 2, 5 and then every 15 s, at `online`, and at the next start.
+- A message cannot be edited, so each save is a new one that replaces the
+  last. Each carries a mark of its own (`os-save-…`): when no answer came,
+  the next save looks that mark up first, so there is no second draft.
+  `os-draft-…` stays the same through every save: by it a device that shows
+  an old copy finds the newer one (`latest`).
+- Losing the connection is told once, by the app. A file that could not go
+  up says so on itself and goes by itself later; no message per file.
+- One tab looks after a draft or a waiting send (`lib/lock.js`).
 - Sending is one state on the server, never two (2026-12-17, after a
   Kenton Asian send that went out, came back as a draft and was sent
   again): the store, the draft's removal and the submission are one
   request, which the server finishes even if the page goes away
   (`context.WithoutCancel` in `handleJMAP`); an app update waits for a send
-  in flight and for the device copy (`box.send` registers `beforeUpdate`);
-  the replaced draft leaves the device copy the moment the send starts.
-  Only a 4xx is a refusal (saved back to Drafts). No answer at all is
-  `err.unknown`: nothing is saved, the lists are re-read, and the window
-  comes back saying to check Sent; closing it keeps it in Drafts. Do not
-  add retries or a resend on that path.
+  in flight and for the device copy (`box.send` registers `beforeUpdate`).
+  The message is in the outbox on the device before the server is asked,
+  with a mark (`os-out-…`) that is looked up before it is ever sent again.
+  Only a 4xx is a refusal (a draft again, and the window comes back). Mail
+  sent through an outside account has no such mark to look up, so it is
+  never sent again by itself (`sendOutside`).
+- On touch screens compose fits what the on-screen keyboard leaves
+  (`useKeyboardFit`, `mail.css`): what does not fit scrolls, Send stays. On
+  a phone on its side that is about 58 px, so the actions stand beside the
+  text. Desktop emulation has no such keyboard: after a change here, check
+  in Chrome on an Android emulator (`adb reverse tcp:PORT tcp:PORT`, tap
+  with `adb shell input tap`, and compare Send's bottom edge with the `ime`
+  frame in `adb shell dumpsys window`), upright and on its side, with Cc and
+  four attachments.
+- `tests/e2e-drafts-offline.cjs` has each of these on a bad connection. Run
+  it alone: side by side its parts starve the shared browser.
+- Forward carries the files of the whole conversation, each once.
 - New messages are from the person's own address on every mailbox screen;
   only a reply to a group's mail goes from the group. Keyboard shortcuts
   are Gmail's (list in `shortcuts`, compose keys in `Compose`'s `onKey`).

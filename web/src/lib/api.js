@@ -25,7 +25,7 @@ export function tracked(promise) {
 }
 
 export async function api(method, path, body, opts = {}) {
-  const init = { method, credentials: 'same-origin', headers: {} }
+  const init = { method, credentials: 'same-origin', headers: {}, signal: opts.signal }
   if (body instanceof Blob || body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
     init.body = body
     if (opts.type) init.headers['Content-Type'] = opts.type
