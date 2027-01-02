@@ -3,9 +3,9 @@
 // browser is idle) and kept out of the code every first visit downloads.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Send, Paperclip, X, Bold, Italic, List, FolderOpen, Trash2, Minus, Maximize2, Minimize2, ExternalLink } from 'lucide-preact'
-import { attachFile, pickFromFiles } from '../lib/files.js'
+import { pickFromFiles } from '../lib/files.js'
 import { demoOutside, toast, user } from '../lib/store.js'
-import { own, boxFor, myGroups, attachmentURL, splitAddrs, addrText } from '../lib/mail.js'
+import { own, boxFor, myGroups, splitAddrs, addrText } from '../lib/mail.js'
 import { cx, bytes } from '../lib/util.js'
 import { mailNodes } from '../lib/mail-html.js'
 import { Avatar, Button, IconButton } from '../ui.jsx'
@@ -110,22 +110,23 @@ const loose = (text) => splitAddrs(text).map((s) => {
   return s.includes('@') ? { email: s } : { name: s, email: '' }
 })
 
-// mailFile fetches an attachment of a message, to attach it from another
-// mailbox (a forward from a group someone only views goes from their own).
-async function mailFile(a, box) {
-  const res = await fetch(attachmentURL(a, box.group, '&dl=1'), { credentials: 'same-origin' })
-  if (!res.ok) throw new Error(`"${a.name || 'attachment'}" could not be attached.`)
-  return new File([await res.blob()], a.name || 'attachment', { type: a.type })
+// fieldsOf is what the window shows for a draft still on this device.
+const fieldsOf = ({ from, to, cc, bcc, ...m }) => {
+  const line = (l) => (l || []).map(addrText).filter(Boolean).join(', ')
+  return { ...m, from: from || '', to: line(to), cc: line(cc), bcc: line(bcc) }
 }
 
-// Compose writes a message. It is kept in the Drafts folder of the mailbox
-// it goes from while it is written: a moment after each change, at once when
-// the window is closed, and when another message or another screen takes
-// its place. init: the fields, plus attachments carried over from a message
-// in box (a forward, a draft) and draftId when it resumes a draft. A send
-// the server refused comes back with saving: the save of its draft, made
-// whether or not the window is still wanted. One whose answer never came
-// waits in the outbox (box.send) and the window stays closed.
+// Compose writes a message. The message is a draft of the mailbox it goes from
+// (box.drafts, lib/mail-drafts.js), which keeps it on the device and in
+// Drafts while it is written: on the device a moment after each change, in
+// Drafts two seconds after, and at once when the window is closed, when the
+// app goes to the background, and when another message or another screen
+// takes its place. init: the fields, plus attachments carried over from a
+// message in box (a forward, a draft), draftId when it takes up a draft from
+// the server (email: that message; again: turns a newer one into an init),
+// or draft, one of box.drafts, to go on with (the other fields then come from
+// it). A send the server refused comes back that way. One whose answer never
+// came waits in the outbox (box.send) and the window stays closed.
 //
 // The window can be minimised to its title bar, made full screen, or popped
 // out into a browser window of its own (popOut): the message is saved and
@@ -153,102 +154,116 @@ function useKeyboardFit(root) {
 }
 
 export function Compose({ init, onClose, onFail, popped = false }) {
-  const [f, setF] = useState(init)
+  const [f, setF] = useState(() => (init.draft ? fieldsOf(init.draft.m) : init))
   const [size, setSize] = useState('normal') // normal | min | max
   const [leaving, setLeaving] = useState(false) // popping out: hidden until saved
-  const [showCc, setShowCc] = useState(!!(init.cc || init.bcc))
+  const [showCc, setShowCc] = useState(!!(f.cc || f.bcc))
   const body = useRef()
   const fileInput = useRef()
   const choices = senders()
   const sender = choices.find((c) => c.key === (f.from || '')) || choices[0]
   const from = sender.box
-  // Carried-over attachments are used as they are in their own mailbox.
-  const [files, setFiles] = useState(() => (init.box === from ? (init.attachments || []).map((a) => ({ ...a, source: { mail: a, box: init.box } })) : []))
-  // d.id is the saved copy in d.box; d.shown the copy on screen (a local id
-  // while its save is on the way, then the saved one's).
-  const draft = useRef({ id: init.draftId || null, box: init.draftId ? init.box : null, shown: init.draftId || init.shownId ? [init.box, init.draftId || init.shownId] : null, chain: Promise.resolve(), dirty: false, timer: 0, over: false, html: '', text: '' })
+  // draft: the message in box.drafts. Files carried over are used as they
+  // are in their own mailbox; for another they are sent over (below).
+  const [draft, setDraft] = useState(() => init.draft || from.drafts.open({ id: init.draftId, email: init.email, files: init.box === from ? (init.attachments || []).map((a) => ({ ...a, source: { mail: a, group: from.group?.id } })) : [] }))
+  const files = draft.files.value
+  // t: what is written and not yet handed to the draft; over: this window is
+  // done with the message.
+  const t = useRef({ html: '', text: '', dirty: false, note: 0, save: 0, over: false })
+  const answersIn = useRef(String(f.from || '').split('|')[0]) // the group a reply was started in
   const now = useRef()
-  now.current = { f, files, from }
-  // unshow takes this message's copy off the screen at once.
-  const unshow = () => {
-    const d = draft.current
-    if (d.shown) d.shown[0].hide(d.shown[1])
-    d.shown = null
-  }
+  now.current = { f, from, draft }
 
-  // keep saves the message as it is now. Its row in Drafts is there at once,
-  // in place of the copy saved before; the server's save follows any still
-  // on its way and replaces that copy. It resolves to the saved copy's id
-  // (null if the save failed).
+  // stow hands the message as it is now to the draft, which puts it on the
+  // device; keep also saves it in Drafts. keep resolves to the saved copy's
+  // id (null while the server does not have it).
+  const stow = (always = false) => {
+    clearTimeout(t.current.note)
+    if (!t.current.dirty && !always) return
+    t.current.dirty = false
+    const { f, from, draft } = now.current
+    from.drafts.change(draft, { from: f.from, to: loose(f.to), cc: loose(f.cc), bcc: loose(f.bcc), subject: f.subject, html: t.current.html, text: t.current.text, inReplyTo: f.inReplyTo, references: f.references, threadId: f.threadId, answers: f.answers })
+  }
   const keep = () => {
-    const d = draft.current
-    clearTimeout(d.timer)
-    if (!d.dirty) return d.chain
-    d.dirty = false
-    const { f, files, from } = now.current
-    const m = { to: loose(f.to), cc: loose(f.cc), bcc: loose(f.bcc), subject: f.subject, html: d.html, text: d.text, attachments: files.filter((a) => !a.uploading), inReplyTo: f.inReplyTo, references: f.references, threadId: f.threadId }
-    const had = !!d.shown
-    unshow()
-    const before = d.chain
-    const { local, saved } = from.saveDraft(m, { replaces: before.then(() => (d.box === from ? d.id : null)), fresh: !had })
-    d.shown = [from, local]
-    d.chain = before.then(() => saved).then((id) => {
-      if (d.id && d.box !== from) d.box.dropDraft(d.id).catch(() => {})
-      d.id = id
-      d.box = from
-      if (d.shown?.[1] === local) d.shown = [from, id]
-      return id
-    }).catch((e) => {
-      // Offline the text stays here and the offline bar says so already.
-      if (e.status !== 0) toast(e.message, 'error')
-      return null
-    })
-    return d.chain
+    clearTimeout(t.current.save)
+    stow()
+    return now.current.from.drafts.save(now.current.draft)
   }
   const touch = () => {
-    const d = draft.current
-    d.dirty = true
-    clearTimeout(d.timer)
-    d.timer = setTimeout(keep, 2000)
+    const c = t.current
+    c.dirty = true
+    clearTimeout(c.note)
+    c.note = setTimeout(stow, 300)
+    clearTimeout(c.save)
+    c.save = setTimeout(keep, 2000)
+  }
+  const unsaved = () => t.current.dirty || now.current.draft.rev !== now.current.draft.saved
+  // leave is the window's end; the draft goes on without it. It resolves
+  // once the server has it or could not be reached.
+  const leave = () => {
+    clearTimeout(t.current.save)
+    stow()
+    t.current.over = true
+    return now.current.from.drafts.close(now.current.draft)
+  }
+  const fill = (html) => {
+    body.current.replaceChildren(mailNodes(html || ''))
+    t.current.html = body.current.innerHTML
+    t.current.text = body.current.innerText
   }
 
   // Before the first paint, so the window opens with its text (a reply's
   // quote, a resumed draft) rather than blank for a frame.
   useLayoutEffect(() => {
-    if (init.saving) {
-      const d = draft.current
-      d.chain = init.saving.then((id) => id && Object.assign(d, { id, box: init.box, shown: !d.shown || d.shown[1] === init.shownId ? [init.box, id] : d.shown })).catch(() => {})
-    }
+    from.drafts.reopen(draft)
     // What it starts with may be a stranger's markup (a quote, a draft made
     // elsewhere), so it comes in as nodes built from an allow-list and is
     // never given to this page as HTML to parse.
-    body.current.replaceChildren(mailNodes(init.html || ''))
-    draft.current.html = body.current.innerHTML
-    draft.current.text = body.current.innerText
-    if (init.to) body.current.focus()
-    if (init.box && init.box !== from) (init.attachments || []).forEach((a) => upload({ mail: a, box: init.box }, from))
+    fill(f.html)
+    if (f.to) body.current.focus()
+    if (init.box && init.box !== from && !init.draft) (init.attachments || []).forEach((a) => add({ mail: a, group: init.box.group?.id }))
+    // The device's copy of a draft opens at once; should another device have
+    // written a newer one, that takes its place while nothing is typed here.
+    if (init.draftId) {
+      from.drafts.latest(draft).then((email) => {
+        if (!email || t.current.over) return
+        if (unsaved()) return toast('This draft was also changed on another device. Both are in Drafts.')
+        const next = init.again(email)
+        from.drafts.renew(draft, email, next.attachments.map((a) => ({ ...a, source: { mail: a, group: from.group?.id } })))
+        setF(next)
+        setShowCc(!!(next.cc || next.bcc))
+        fill(next.html)
+      }).catch(() => {})
+    }
     // Switching to a new build of the app waits for it to be in Drafts; if a
     // dirty draft cannot be saved (offline), return false so applyUpdate stays put.
     const unhold = beforeUpdate(async () => {
-      const wasDirty = draft.current.dirty
+      const had = unsaved()
       const id = await keep()
-      return !wasDirty || !!id
+      return !had || !!id
     })
+    // A phone may end an app in the background without another word.
+    const away = () => document.visibilityState === 'hidden' && !t.current.over && unsaved() && keep()
+    document.addEventListener('visibilitychange', away)
+    addEventListener('pagehide', away)
     // A popped-out window closed by the browser: the last changes are saved,
     // and the browser asks first if they might not be yet.
-    const leave = (e) => {
-      if (draft.current.over || !draft.current.dirty) return
+    const closing = (e) => {
+      if (t.current.over || !unsaved()) return
       keep()
       e.preventDefault()
     }
-    if (popped) addEventListener('beforeunload', leave)
+    if (popped) addEventListener('beforeunload', closing)
     // Replaced by another message or left with the screen: kept in Drafts.
     return () => {
       unhold()
-      removeEventListener('beforeunload', leave)
-      if (draft.current.over || !draft.current.dirty) return
-      keep()
-      toast('Your unsent message is in Drafts.')
+      document.removeEventListener('visibilitychange', away)
+      removeEventListener('pagehide', away)
+      removeEventListener('beforeunload', closing)
+      if (t.current.over) return
+      const had = unsaved()
+      leave()
+      if (had) toast('Your unsent message is in Drafts.')
     }
   }, [])
   const set = (k) => (e) => {
@@ -262,8 +277,7 @@ export function Compose({ init, onClose, onFail, popped = false }) {
   // A popped-out window stays open until what it asked the server is done.
   const shut = (work) => (popped ? work.finally(() => window.close()) : work)
   const close = () => {
-    shut(keep())
-    draft.current.over = true
+    shut(leave())
     onClose()
   }
   // Back and Escape close the window, keeping the message in Drafts. A
@@ -271,11 +285,10 @@ export function Compose({ init, onClose, onFail, popped = false }) {
   // to a window of its own (popOut closes it once its draft is saved).
   useBack(size !== 'min' && !popped && !leaving, close)
   const discard = () => {
-    const d = draft.current
-    clearTimeout(d.timer)
-    d.over = true
-    unshow()
-    shut(d.chain.then(() => d.id && d.box.dropDraft(d.id)).catch(() => {}))
+    clearTimeout(t.current.note)
+    clearTimeout(t.current.save)
+    t.current.over = true
+    shut(Promise.resolve(from.drafts.discard(draft)))
     onClose()
   }
   // popOut saves the message and opens it in a window of its own. The
@@ -285,52 +298,47 @@ export function Compose({ init, onClose, onFail, popped = false }) {
   const popOut = () => {
     const w = window.open('', '', 'popup,width=720,height=780')
     if (!w) return toast('Allow pop-ups for this site to open the message in its own window.', 'error')
-    const d = draft.current
-    d.dirty = true
+    t.current.dirty = true
     setLeaving(true)
     keep().then((id) => {
-      const e = id && d.box.emails.value[id]
+      const e = id && from.emails.value[id]
       if (!e) {
         w.close()
         setLeaving(false)
         return
       }
       const q = new URLSearchParams({ draft: id, thread: e.threadId })
-      if (d.box.group) q.set('group', d.box.group.id)
+      if (from.group) q.set('group', from.group.id)
       w.location.href = '/mail/compose?' + q
-      d.over = true
+      leave()
       onClose()
     })
   }
   // Attachments live in the mailbox the message is sent from; each keeps
   // where it came from, so it can follow a change of sender.
-  const upload = async (source, box) => {
-    if (source.mail && source.box === box) return setFiles((x) => [...x, { ...source.mail, source }])
-    const was = source.file || source.node || source.mail
-    const tmp = { name: was.name, size: was.size, uploading: true, source }
-    setFiles((x) => [...x, tmp])
-    try {
-      const up = source.file ? await box.uploadAttachment(source.file) : source.node ? await attachFile(source.node, box.group) : await box.uploadAttachment(await mailFile(source.mail, source.box))
-      setFiles((x) => x.map((y) => (y === tmp ? { ...up, source } : y)))
-    } catch (e) {
-      setFiles((x) => x.filter((y) => y !== tmp))
-      toast(e.message, 'error')
-    }
+  const add = (source) => {
+    // With what is written so far: the draft is saved as each file is up.
+    stow(true)
+    return from.drafts.attach(draft, source)
   }
-  const attach = (list) => [...list].forEach((file) => upload({ file }, from).then(touch))
+  const attach = (list) => [...list].forEach((file) => add({ file }))
   const attachFromFiles = async () => {
     const node = await pickFromFiles({ title: 'Attach from Files', action: 'Attach' })
-    if (node) upload({ node }, from).then(touch)
+    if (node) add({ node: { id: node.id, name: node.name, size: node.size, mime: node.mime } })
   }
   const changeFrom = (e) => {
     const next = { ...f, from: e.target.value }
     setF(next)
-    touch()
     const nextSender = senders().find((c) => c.key === next.from) || senders()[0]
-    if (nextSender.box === from) return
-    const again = files.map((a) => a.source)
-    setFiles([])
-    again.forEach((source) => upload(source, nextSender.box))
+    if (nextSender.box === from) return touch()
+    // To another mailbox: a draft of that one, and this one's is no more.
+    const d = nextSender.box.drafts.open()
+    now.current = { f: next, from: nextSender.box, draft: d }
+    setDraft(d)
+    stow(true)
+    draft.files.value.forEach((a) => a.source && nextSender.box.drafts.attach(d, a.source))
+    from.drafts.discard(draft)
+    touch()
   }
   const submit = () => {
     let to, cc, bcc
@@ -342,38 +350,29 @@ export function Compose({ init, onClose, onFail, popped = false }) {
       return toast(e.message, 'error')
     }
     if (!to.length && !cc.length && !bcc.length) return toast('Add at least one recipient.', 'error')
-    if (files.some((x) => x.uploading)) return toast('Wait for attachments to finish uploading.', 'error')
+    if (files.some((x) => x.state === 'waiting')) return toast("Not every attachment is uploaded. They go by themselves once there is a connection; then send.", 'error')
+    if (files.some((x) => x.state)) return toast('Wait for attachments to finish uploading.', 'error')
     // The window closes at once and the message shows as being sent; if the
     // server refuses it, the window comes back as it was, with the reason.
-    const d = draft.current
-    clearTimeout(d.timer)
-    d.dirty = false
-    d.over = true
-    const html = body.current.innerHTML
-    const text = body.current.innerText
+    t.current.html = body.current.innerHTML
+    t.current.text = body.current.innerText
+    stow(true)
+    clearTimeout(t.current.save)
+    t.current.over = true
+    const { html, text } = t.current
     // Only a reply sent from the group it came to marks who answered it.
-    const initGroup = String(init.from || '').split('|')[0]
-    const answers = from.group && from.group.id === initGroup ? init.answers : undefined
-    // A save still on its way lands first, so the copy it makes is the one
-    // the sent message replaces (box.send waits for it, not the screen).
-    const old = d.chain.then(() => (d.box === from ? d.id : null))
-    unshow()
+    const answers = from.group && from.group.id === answersIn.current ? f.answers : undefined
     onClose()
-    from.send({ fromEmail: sender.email, fromName: sender.name, to, cc, bcc, subject: f.subject, html: `<div>${html}</div>`, text, attachments: files, inReplyTo: f.inReplyTo, references: f.references, answers, threadId: f.threadId, replaces: old })
+    from.send({ draft, fromEmail: sender.email, fromName: sender.name, to, cc, bcc, subject: f.subject, html: `<div>${html}</div>`, text, attachments: files, inReplyTo: f.inReplyTo, references: f.references, answers, threadId: f.threadId })
       .then(({ queued }) => {
-        if (d.id && d.box !== from) d.box.dropDraft(d.id).catch(() => {})
         // Offline, it waits in Sent and goes by itself once back online.
         toast(queued ? "You're offline. It will send when you're back online." : 'Sent')
         if (popped && !queued) window.close()
       })
       .catch((e) => {
-        const kept = files.filter((a) => !a.uploading)
+        // Refused, so not sent: a draft again, here and in Drafts.
         toast(e.message, 'error')
-        // Refused, so not sent. The text is kept in Drafts, should Mail have
-        // been left meanwhile: the copy the server stored, else a new save
-        // over the old draft.
-        const saving = e.draft ? null : old.then((was) => from.saveDraft({ to: loose(f.to), cc: loose(f.cc), bcc: loose(f.bcc), subject: f.subject, html, text, attachments: kept, inReplyTo: f.inReplyTo, references: f.references, threadId: f.threadId }, { replaces: was }).saved).catch(() => null)
-        onFail({ ...f, html, box: from, attachments: kept, draftId: e.draft || null, saving })
+        onFail({ draft: e.draft || draft, box: from })
       })
   }
   const cmd = (c) => () => {
@@ -429,6 +428,7 @@ export function Compose({ init, onClose, onFail, popped = false }) {
       <div ref={root} class={cx('compose', min && 'compose-min', size === 'max' && 'compose-max', popped && 'compose-popped', leaving && 'compose-leaving')} role="dialog" aria-label={title} onKeyDown={onKey}>
         <header onClick={onBar}>
           <span class="grow ellipsis">{title}</span>
+          {(draft.state.value === 'held' || draft.state.value === 'refused') && <span class="compose-held" role="status">Saved on this device</span>}
           {!popped && <IconButton icon={Minus} label={min ? 'Restore' : 'Minimise'} onClick={toggleMin} />}
           {!popped && !min && <IconButton icon={size === 'max' ? Minimize2 : Maximize2} label={size === 'max' ? 'Exit full screen' : 'Full screen'} class="compose-wide" onClick={() => setSize(size === 'max' ? 'normal' : 'max')} />}
           {!popped && !min && <IconButton icon={ExternalLink} label="Open in a new window" class="compose-wide" onClick={popOut} />}
@@ -453,8 +453,8 @@ export function Compose({ init, onClose, onFail, popped = false }) {
         <div class="line"><label for="c-subj">Subject</label><input id="c-subj" value={f.subject} onInput={set('subject')} /></div>
         <div class="compose-body" ref={body} contentEditable role="textbox" aria-multiline="true" aria-label="Message"
           onInput={() => {
-            draft.current.html = body.current.innerHTML
-            draft.current.text = body.current.innerText
+            t.current.html = body.current.innerHTML
+            t.current.text = body.current.innerText
             touch()
           }}
           onPaste={(e) => {
@@ -471,17 +471,18 @@ export function Compose({ init, onClose, onFail, popped = false }) {
             } else {
               body.current.appendChild(frag)
             }
-            draft.current.html = body.current.innerHTML
-            draft.current.text = body.current.innerText
+            t.current.html = body.current.innerHTML
+            t.current.text = body.current.innerText
             touch()
           }}
           onDrop={(e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); attach(e.dataTransfer.files) } }} />
         {files.length > 0 && (
           <div class="atts" style={{ paddingTop: 10 }}>
-            {files.map((a, i) => (
-              <span class="att" key={i}>
-                <Paperclip size={14} /><span class="ellipsis">{a.name}</span><span class="muted">{a.uploading ? 'Uploading' : bytes(a.size)}</span>
-                <button class="x" aria-label="Remove" onClick={() => { setFiles(files.filter((x) => x !== a)); touch() }}><X size={14} /></button>
+            {files.map((a) => (
+              <span class={cx('att', a.state === 'waiting' && 'att-waiting')} key={a.fid}>
+                <Paperclip size={14} /><span class="ellipsis">{a.name}</span><span class="muted">{a.state === 'uploading' ? 'Uploading' : a.state ? 'Not uploaded yet' : bytes(a.size)}</span>
+                {a.state === 'waiting' && <button class="att-retry" onClick={() => from.drafts.retry(draft)}>Retry</button>}
+                <button class="x" aria-label="Remove" onClick={() => { from.drafts.detach(draft, a); touch() }}><X size={14} /></button>
               </span>
             ))}
           </div>

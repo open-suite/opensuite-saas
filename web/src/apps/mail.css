@@ -157,6 +157,9 @@
 .compose .addr-field { position: relative; flex: 1; display: flex; min-width: 0; }
 .compose .addr-field .suggest { top: calc(100% + 1px); }
 .compose .mc-demo { margin: 8px 16px 0; }
+.compose-held { flex: none; color: var(--muted); font-size: 12px; font-weight: 500; }
+.att-waiting { border-style: dashed; }
+.att-retry { border: 0; background: transparent; padding: 0; color: var(--accent); font: inherit; font-weight: 600; }
 .compose-body { flex: 1; overflow: auto; padding: 14px 16px; outline: none; line-height: 1.55; }
 .compose-body blockquote { margin: 8px 0 0; padding-left: 12px; border-left: 3px solid var(--line-strong); color: var(--muted); }
 /* Deep quotes go no further in (deepQuotes in mail.jsx does this for reading). */
