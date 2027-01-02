@@ -9,11 +9,12 @@ import { signal } from '@preact/signals'
 import { boot, people, peopleByMx, user, toast, meetings } from '../lib/store.js'
 import { parts, query, navigate, up, useBack } from '../lib/router.js'
 import {
-  rooms, chatReady, roomTitle, directPeer, nameOf, sendText, sendFile, markRead, sendTyping, loadOlder,
+  rooms, chatReady, roomTitle, directPeer, nameOf, sendText, sendMessage, retry, uploaded, markRead, sendTyping, loadOlder,
   createRoom, inviteTo, leaveRoom, mediaUrl, shown, isDraft, directRoom, draftRoom, muted, setMuted,
   react, editMessage, deleteMessage, loadThread, fetchEvent,
 } from '../lib/matrix.js'
-import { layout, listNames, meetCodeIn, shotBox, keepsEnd, MEET_NOTE } from '../lib/chat-view.js'
+import { layout, listNames, meetCodeIn, shotBox, tileBox, lineOf, pastedFiles, keepsEnd, MEET_NOTE } from '../lib/chat-view.js'
+import { drafts, draftKey, setDraftText, addFiles, removeFile, takeDraft } from '../lib/chat-drafts.js'
 import { editOf, reactionGroups, threadOf, lastMine } from '../lib/chat-rel.js'
 import { QUICK, findEmoji, recentEmoji, noteEmoji } from '../lib/emoji.js'
 import { newMeeting, meetLink } from '../lib/docs.js'
@@ -45,28 +46,49 @@ function preview(room) {
   const last = [...room.timeline].reverse().find((e) => e.kind !== 'note' && e.kind !== 'gone')
   if (!last) return 'No messages yet'
   const who = last.sender === boot.value.chat.userId ? 'You: ' : ''
-  return who + (last.kind === 'text' ? editOf(room, last)?.body || last.body : last.kind === 'image' ? 'Photo' : last.body || 'File')
+  return who + lineOf({ ...last, body: editOf(room, last)?.body ?? last.body })
 }
 
 // Shot draws a picture from the device when it can (the sender's own copy,
-// or one already read), and holds its final size while it loads.
-function Shot({ e }) {
-  const [src, setSrc] = useState(() => e.local || shown.get(e.url + ':t') || null)
+// or one already read), and holds its final size while it loads. Among
+// others in its message it is a tile.
+function Shot({ f, tile }) {
+  const [src, setSrc] = useState(() => f.local || shown.get(f.url + ':t') || null)
   useEffect(() => {
-    if (src || !e.url) return
+    if (src || !f.url) return
     let live = true
-    mediaUrl(e.url, true).then((u) => live && setSrc(u)).catch(() => {})
+    mediaUrl(f.url, true).then((u) => live && setSrc(u)).catch(() => {})
     return () => (live = false)
-  }, [e.url])
-  const box = shotBox(e.w, e.h)
-  if (!src) return <div class="shot shot-wait" role="img" aria-label={e.body} style={box || { width: 240, height: 180 }} />
-  const full = async () => window.open(e.local || (await mediaUrl(e.url)), '_blank', 'noopener')
-  return <img class="shot" src={src} alt={e.body} style={box} onClick={full} />
+  }, [f.url])
+  const box = tile ? tileBox(f.w, f.h) : shotBox(f.w, f.h)
+  const cls = cx('shot', tile && 'ch-tile')
+  if (!src) return <div class={cls + ' shot-wait'} role="img" aria-label={f.name} style={box || { width: 240, height: 180 }} />
+  const full = async () => window.open(f.local || (await mediaUrl(f.url)), '_blank', 'noopener')
+  return <img class={cls} src={src} alt={f.name} style={box} onClick={full} />
 }
 
-async function saveFile(e) {
+// Files: what a message carries, pictures first, and how far they are while
+// they upload (drawn over them, so nothing moves when it is done).
+function Files({ e }) {
+  const pics = e.files.filter((f) => f.kind === 'image')
+  const rest = e.files.filter((f) => f.kind !== 'image')
+  const part = e.pending && !e.failed ? uploaded.value[e.txn] : undefined
+  return (
+    <div class="ch-files">
+      {pics.length > 0 && <div class="ch-pics">{pics.map((f, i) => <Shot key={i} f={f} tile={pics.length > 1} />)}</div>}
+      {rest.map((f, i) => (
+        <button key={i} class="att" style={{ marginTop: 4, background: 'transparent' }} onClick={() => saveFile(f)}>
+          <FileDown size={15} /><span class="ellipsis">{f.name}</span>{f.size > 0 && <span class="muted">{bytes(f.size)}</span>}
+        </button>
+      ))}
+      {part !== undefined && <div class="ch-up" role="progressbar" aria-label="Sending" aria-valuenow={Math.round(part * 100)}><i style={{ width: part * 100 + '%' }} /></div>}
+    </div>
+  )
+}
+
+async function saveFile(f) {
   try {
-    saveUrl(e.local || (await mediaUrl(e.url)), e.body)
+    saveUrl(f.local || (await mediaUrl(f.url)), f.name)
   } catch {
     toast("That file couldn't be downloaded.", 'error')
   }
@@ -168,14 +190,14 @@ function Actions({ room, e, inThread }) {
       {QUICK.map((k) => <button key={k} type="button" class="icon-btn ch-quick" title={'React with ' + k} aria-label={'React with ' + k} onClick={() => toggleReaction(room.id, e.id, k)}>{k}</button>)}
       <EmojiButton onPick={(k) => toggleReaction(room.id, e.id, k)} />
       {!inThread && <IconButton icon={MessageSquareText} label="Reply in thread" size={16} onClick={() => navigate(threadPath(room.id, e.id))} />}
-      {mine && e.kind === 'text' && <IconButton icon={Pencil} label="Edit message" size={16} onClick={() => (editing.value = e.id)} />}
+      {mine && <IconButton icon={Pencil} label="Edit message" size={16} onClick={() => (editing.value = e.id)} />}
       {mine && <IconButton icon={Trash2} label="Delete message" size={16} onClick={() => (deleting.value = { roomId: room.id, e })} />}
     </div>
   )
 }
 
 // EditBox edits a message in place: Enter saves, Escape cancels, and an
-// emptied message is offered for deletion.
+// emptied message is offered for deletion (one with files just loses its text).
 function EditBox({ room, e, body }) {
   const [text, setText] = useState(body)
   const ta = useRef()
@@ -193,7 +215,7 @@ function EditBox({ room, e, body }) {
   const save = () => {
     const next = text.trim()
     editing.value = null
-    if (!next) deleting.value = { roomId: room.id, e }
+    if (!next && !e.files) deleting.value = { roomId: room.id, e }
     else if (next !== body) editMessage(room.id, e, next).catch(() => toast("Your edit couldn't be saved. Try again.", 'error'))
   }
   return (
@@ -221,7 +243,8 @@ function ThreadLink({ room, e, info }) {
 
 function Message({ room, e, first, inThread }) {
   const name = nameOf(e.sender, room)
-  const edit = e.kind === 'text' ? editOf(room, e) : null
+  const edit = editOf(room, e)
+  const body = edit?.body ?? e.body
   const info = !inThread && threadOf(room, e)
   const isEditing = editing.value === e.id
   const tap = (ev) => {
@@ -244,16 +267,11 @@ function Message({ room, e, first, inThread }) {
       <div class="gutter">{first ? <Avatar name={name} id={peopleByMx.value[e.sender]?.id || e.sender} size={34} /> : <time class="ch-at">{clock(e.ts)}</time>}</div>
       <div class="grow">
         {first && <div class="who"><b>{name}</b><time>{clock(e.ts)}</time></div>}
-        {isEditing ? <EditBox room={room} e={e} body={edit?.body || e.body} /> : e.kind === 'text' && <Text body={edit?.body || e.body} edited={!!edit} />}
-        {e.kind === 'image' && <Shot e={e} />}
-        {e.kind === 'file' && (
-          <button class="att" style={{ marginTop: 4, background: 'transparent' }} onClick={() => saveFile(e)}>
-            <FileDown size={15} /><span class="ellipsis">{e.body}</span>{e.size && <span class="muted">{bytes(e.size)}</span>}
-          </button>
-        )}
+        {isEditing ? <EditBox room={room} e={e} body={body} /> : body && <Text body={body} edited={!!edit} />}
+        {e.files && <Files e={e} />}
         {e.failed && (
           <div class="muted" style={{ fontSize: 12 }}>
-            Not sent. Check your connection and try again. <button type="button" class="ch-link" onClick={() => deleteMessage(room.id, e)}>Remove</button>
+            Not sent. Check your connection. <button type="button" class="ch-link" onClick={() => retry(room.id, e)}>Try again</button> · <button type="button" class="ch-link" onClick={() => deleteMessage(room.id, e)}>Remove</button>
           </div>
         )}
         <Reactions room={room} e={e} />
@@ -361,7 +379,7 @@ function Thread({ room, rootId }) {
   }, [replies.length])
   const count = threadOf(room, root || { id: rootId })?.count || 0
   return (
-    <aside class="chat-thread" aria-label="Thread">
+    <aside class="chat-thread" aria-label="Thread" {...dropsInto(draftKey(room.id, rootId))}>
       <div class="chat-head">
         <IconButton icon={ArrowLeft} label="Back" class="only-narrow" onClick={close} />
         <div class="grow" style={{ minWidth: 0 }}>
@@ -382,35 +400,66 @@ function Thread({ room, rootId }) {
   )
 }
 
+// dropsInto lets files be dropped anywhere on a conversation or a thread;
+// they wait in its box like any others.
+const dropsInto = (key) => ({
+  onDragOver: (e) => e.dataTransfer?.types.includes('Files') && e.preventDefault(),
+  onDrop: (e) => {
+    if (!e.dataTransfer?.files.length) return
+    e.preventDefault()
+    addFiles(key, e.dataTransfer.files)
+  },
+})
+
+// Waiting: the files that go with the message being written.
+function Waiting({ id, files }) {
+  return (
+    <div class="ch-wait" role="list" aria-label="Files to send">
+      {files.map((f) => (
+        <div key={f.id} role="listitem" class={cx('ch-wait-item', f.kind === 'image' && 'pic')} title={f.name}>
+          {f.kind === 'image' ? <img src={f.local} alt={f.name} /> : <><FileDown size={15} /><span class="ellipsis">{f.name}</span><span class="muted">{bytes(f.size)}</span></>}
+          <button type="button" class="ch-wait-x" aria-label={'Remove ' + f.name} onMouseDown={keepFocus} onClick={() => removeFile(id, f.id)}><X size={13} /></button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// Composer writes a message: text, files, or both. However a file comes, it
+// waits here until the message is sent.
 function Composer({ room, thread }) {
-  const [text, setText] = useState('')
+  const key = draftKey(room.id, thread)
+  const { text, files } = drafts.value[key] || { text: '', files: [] }
   const ta = useRef()
   const file = useRef()
   useEffect(() => {
-    setText('')
     ta.current?.focus()
-  }, [room.id, thread])
+  }, [key])
   useLayoutEffect(() => {
     const el = ta.current
     el.style.height = 'auto'
     el.style.height = Math.min(180, el.scrollHeight) + 'px'
   }, [text])
-  const submit = () => {
-    const body = text.trim()
-    if (!body) return
-    setText('')
-    sendText(room.id, body, thread)
+  const submit = async () => {
+    if (!text.trim() && !files.length) return
+    const draft = takeDraft(key)
+    // Only a picture added this very moment is still being measured.
+    if (files.length) await Promise.all(files.map((f) => f.ready))
+    const good = files.filter((f) => !f.bad)
+    if (text.trim() || good.length) sendMessage(room.id, text.trim(), good, thread)
+    draft.sent()
   }
-  const attach = async (files) => {
-    for (const f of files) await sendFile(room.id, f, thread)
+  const attach = (list) => {
+    addFiles(key, list)
+    ta.current?.focus()
   }
   // A file from the drive goes into the conversation as a copy, so everyone
   // in it can open it whatever the original is shared with.
   const fromFiles = async () => {
-    const node = await pickFromFiles({ title: 'Send a file', action: 'Send' })
+    const node = await pickFromFiles({ title: 'Attach a file', action: 'Attach' })
     if (!node) return
     try {
-      await attach([await fetchFile(node)])
+      attach([await fetchFile(node)])
     } catch (e) {
       toast(e.message, 'error')
     }
@@ -419,7 +468,7 @@ function Composer({ room, thread }) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault()
       submit()
-    } else if (e.key === 'ArrowUp' && !text) {
+    } else if (e.key === 'ArrowUp' && !text && !files.length) {
       // Up in an empty box edits one's last message, as in other chat apps.
       const last = lastMine(thread ? room.threads?.[thread] || [] : room.timeline, boot.value.chat.userId)
       if (last) {
@@ -429,15 +478,16 @@ function Composer({ room, thread }) {
     }
   }
   return (
-    <div class="composer" onDrop={(e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); attach(e.dataTransfer.files) } }} onDragOver={(e) => e.preventDefault()}>
+    <div class="composer">
+      {files.length > 0 && <Waiting id={key} files={files} />}
       <textarea ref={ta} rows={1} placeholder={thread ? 'Reply…' : 'Message ' + roomTitle(room)} value={text}
-        onInput={(e) => { setText(e.target.value); sendTyping(room.id) }}
+        onInput={(e) => { setDraftText(key, e.target.value); sendTyping(room.id) }}
         onKeyDown={onKeyDown}
-        onPaste={(e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); attach(f) } }} />
+        onPaste={(e) => { const f = pastedFiles(e.clipboardData); if (f.length) { e.preventDefault(); attach(f) } }} />
       <IconButton icon={Paperclip} label="Attach a file" onClick={() => file.current.click()} />
-      <IconButton icon={FolderOpen} label="Send from Files" onClick={fromFiles} />
+      <IconButton icon={FolderOpen} label="Attach from Files" onClick={fromFiles} />
       <input ref={file} type="file" multiple hidden onChange={(e) => { attach([...e.target.files]); e.target.value = '' }} />
-      <IconButton icon={SendHorizontal} label="Send" class={text.trim() ? 'on' : ''} onClick={submit} />
+      <IconButton icon={SendHorizontal} label="Send" class={text.trim() || files.length ? 'on' : ''} onClick={submit} />
     </div>
   )
 }
@@ -568,7 +618,7 @@ export function Chat() {
         </div>
       </aside>
 
-      <section class="chat-main">
+      <section class="chat-main" {...(room && dropsInto(draftKey(room.id)))}>
         {!room ? (
           <Empty icon={MessageSquare} title="Pick a conversation" text="Choose a person or group on the left." />
         ) : (

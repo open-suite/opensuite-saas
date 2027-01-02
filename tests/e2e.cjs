@@ -238,6 +238,8 @@ const cell = (col, row) => ({ x: 46 + 90 * col - 45, y: 24 + 25 * row - 12 }) //
         requestAnimationFrame(each)
       })
       await A.setInputFiles('.composer input[type=file]', { name: 'e2e-photo.png', mimeType: 'image/png', buffer: photoPng(1000, 750) })
+      await A.waitForSelector('.ch-wait-item') // it waits in the box until it is sent
+      await A.press('.composer textarea', 'Enter')
       await A.waitForSelector('.timeline .bubble-row:last-child:not(.pending) img.shot', { timeout: 20000 })
       await A.waitForTimeout(500)
       const shots = await A.evaluate(() => window.__shots)

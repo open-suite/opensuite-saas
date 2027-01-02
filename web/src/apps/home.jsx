@@ -3,6 +3,7 @@ import { user, org, docs, meetings } from '../lib/store.js'
 import { navigate } from '../lib/router.js'
 import { openNew, docPath, newMeeting } from '../lib/docs.js'
 import { rooms, roomTitle } from '../lib/matrix.js'
+import { lineOf } from '../lib/chat-view.js'
 import { lists, emails, boxByRole } from '../lib/mail.js'
 import { when } from '../lib/util.js'
 import { Avatar, Empty } from '../ui.jsx'
@@ -70,13 +71,13 @@ export function Home() {
           <section class="card">
             <div class="card-head"><h2>Chat</h2><a href="/chat">Open chat</a></div>
             {chats.length === 0 ? <Empty icon={MessageSquare} title="No conversations yet" text="Message a colleague to get started." /> : chats.map((r) => {
-              const last = [...r.timeline].reverse().find((e) => e.kind !== 'note')
+              const last = [...r.timeline].reverse().find((e) => e.kind !== 'note' && e.kind !== 'gone')
               return (
                 <a class="list-row" href={'/chat/' + encodeURIComponent(r.id)} key={r.id}>
                   <Avatar name={roomTitle(r)} id={r.id} size={28} />
                   <span class="grow" style={{ minWidth: 0 }}>
                     <div class="ellipsis" style={{ fontWeight: r.unread ? 650 : 450 }}>{roomTitle(r)}</div>
-                    <div class="sub ellipsis">{last ? (last.kind === 'text' ? last.body : last.kind === 'image' ? 'Photo' : 'File') : 'No messages yet'}</div>
+                    <div class="sub ellipsis">{last ? lineOf(last) : 'No messages yet'}</div>
                   </span>
                   {r.unread > 0 && <span class="count">{r.unread}</span>}
                 </a>

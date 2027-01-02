@@ -794,6 +794,37 @@ Notifications); `tests/e2e-push.cjs`.
   `tests/e2e.cjs`). Its short waits are 3 s, not 1 s: background tabs poll
   slowly and a 1 s wait failed with the element already on screen.
 
+## Chat: files in messages, drafts, the outbox (added 2027-01-02)
+
+- **Nothing is sent before Send.** A paste, a drop anywhere on the
+  conversation or thread, the file picker and Files all call `addFiles`
+  (`lib/chat-drafts.js`); the files wait in the box. They are uploaded on
+  Send, not before, so a picture taken out again never left the device. Any
+  new way in (sharing from a phone) should call `addFiles` too.
+- **One message is one event**, whatever it carries (`contentOf`, `partsOf`
+  in `lib/chat-rel.js`; `chatContent`, `chatParts` in `server/chatfiles.go`:
+  keep them in step). One file is the standard file message, its text the
+  caption (`body` beside `filename`). Several are a gallery, MSC4274:
+  msgtype `dm.filament.gallery` (the proposal's name until it is accepted;
+  `m.gallery` is read too), files in `itemtypes`, text in `body`. So edits,
+  deletions, reactions, threads, receipts and notifications need nothing
+  special. Without a text `body` holds the file names, for apps that show
+  only that and for the engine's search, which reads only `body`: a file
+  sent with a text is found there by the text, not by its name.
+- In the app such a message is `{ kind: 'files', body, files }`, a single
+  picture from before included. An edit changes the text only.
+- **Drafts** are kept per conversation and thread, in memory and on the
+  device (`chat-draft:`, `chat-file:`). **The outbox** (`chat-out:`) holds
+  each message until the engine confirms it: one that failed says "Not
+  sent", with Try again and Remove, also after a reload. Trying again reuses
+  the transaction id, so a message that had arrived is not sent twice, and
+  files already uploaded are not uploaded again.
+- Limits: 50 MB a file (the engine's and nginx's), 20 files a message.
+- Live check: `tests/e2e-chat-files.cjs`; pure part: `tests/chat-files-unit.mjs`.
+  Both, and `e2e-chat-actions.cjs`, run locally against Tuwunel in podman
+  with a proxy that sends `/_matrix/` to it, as nginx does, except
+  `createRoom`, `invite` and `push`, which go to the app.
+
 ## Chat: names, the organisation boundary, sessions (added 2026-12-22)
 
 The chat engine knows nothing of organisations: any account on it can invite
