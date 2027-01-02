@@ -22,6 +22,9 @@ export function ask(what, body = {}) {
 // long as the URL is.
 const blobs = new Map()
 
+// blobOf is the file behind an object URL; only in the app.
+export const blobOf = (url) => blobs.get(url)
+
 if (inApp) {
   port.onmessage = (e) => {
     const m = JSON.parse(e.data)

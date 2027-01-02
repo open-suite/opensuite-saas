@@ -17,7 +17,7 @@ import { layout, listNames, meetCodeIn, shotBox, keepsEnd, MEET_NOTE } from '../
 import { editOf, reactionGroups, threadOf, lastMine } from '../lib/chat-rel.js'
 import { QUICK, findEmoji, recentEmoji, noteEmoji } from '../lib/emoji.js'
 import { newMeeting, meetLink } from '../lib/docs.js'
-import { inApp } from '../lib/android.js'
+import { blobOf, inApp } from '../lib/android.js'
 import { openPreview } from '../lib/pdf.js'
 import { cx, clock, dayLabel, bytes, when, saveUrl } from '../lib/util.js'
 import { Avatar, Button, Empty, Field, IconButton, Menu, Modal, keepFocus } from '../ui.jsx'
@@ -65,7 +65,7 @@ function Shot({ e }) {
   const full = async () => {
     const url = e.local || (await mediaUrl(e.url))
     // The Android app has no tab to open it in: the attachment viewer.
-    if (inApp) openPreview({ at: 0, list: [{ item: { name: e.body, mime: 'image/*', size: e.size }, src: url, download: url }] })
+    if (inApp) openPreview({ at: 0, list: [{ item: { name: e.body, mime: blobOf(url)?.type, size: blobOf(url)?.size }, src: url, download: url }] })
     else window.open(url, '_blank', 'noopener')
   }
   return <img class="shot" src={src} alt={e.body} style={box} onClick={full} />
