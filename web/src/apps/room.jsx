@@ -380,8 +380,11 @@ export function prewarm() {
 function PreviewVideo({ track }) {
   const ref = useRef()
   useEffect(() => {
-    track.attach(ref.current)
-    return () => track.detach(ref.current)
+    // Kept, as the ref is empty by the time of the clean-up, and detach()
+    // without an element takes the picture from every tile, the call's too.
+    const el = ref.current
+    track.attach(el)
+    return () => track.detach(el)
   }, [track])
   return <video ref={ref} class="mirror" autoplay playsinline muted />
 }
