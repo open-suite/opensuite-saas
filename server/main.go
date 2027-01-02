@@ -377,6 +377,8 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("GET /api/push", s.auth(s.handlePushGet))
 	m.HandleFunc("POST /api/push/subscribe", s.auth(s.handlePushSubscribe))
 	m.HandleFunc("POST /api/push/unsubscribe", s.auth(s.handlePushUnsubscribe))
+	m.HandleFunc("POST /api/push/app", s.auth(s.handlePushApp))
+	m.HandleFunc("GET /api/push/stream", s.auth(s.handlePushStream))
 	m.HandleFunc("POST /api/push/calls/{code}/decline", s.auth(s.handleCallDecline))
 	m.HandleFunc("POST /_matrix/push/v1/notify", s.handlePushGateway)
 	m.HandleFunc("POST /api/meet/events", s.handleMeetEvents)
@@ -430,6 +432,7 @@ func (s *Server) janitor(ctx context.Context) {
 		case <-t.C:
 			s.sessionsExpire()
 			s.tokensJanitor()
+			s.pushAppJanitor()
 			s.purgeTrashedDocs()
 			s.w.Exec(`DELETE FROM doc_updates WHERE doc_id NOT IN (SELECT id FROM docs)`)
 			s.filesJanitor()

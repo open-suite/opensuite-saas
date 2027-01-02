@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -242,6 +243,15 @@ func (s *Server) pushTo(userID, want string, m pushMsg) int {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	for _, x := range subs {
+		if strings.HasPrefix(x.endpoint, pushAppPrefix) {
+			// Our own app: over its connection to this server (pushapp.go).
+			if s.pushAppSend(x.id, m, body, o.TTL) {
+				mu.Lock()
+				sent++
+				mu.Unlock()
+			}
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
