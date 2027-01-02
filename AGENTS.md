@@ -870,8 +870,10 @@ Notifications); `tests/e2e-push.cjs`.
 - **Nothing is sent before Send.** A paste, a drop anywhere on the
   conversation or thread, the file picker and Files all call `addFiles`
   (`lib/chat-drafts.js`); the files wait in the box. They are uploaded on
-  Send, not before, so a picture taken out again never left the device. Any
-  new way in (sharing from a phone) should call `addFiles` too.
+  Send, not before, so a picture taken out again never left the device.
+  Sharing from another app (`apps/share.jsx`) goes through `addShared`, which
+  adds its text and files to what is already in that box. Any new way in
+  should do the same.
 - **One message is one event**, whatever it carries (`contentOf`, `partsOf`
   in `lib/chat-rel.js`; `chatContent`, `chatParts` in `server/chatfiles.go`:
   keep them in step). One file is the standard file message, its text the
