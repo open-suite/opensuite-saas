@@ -57,6 +57,16 @@ func TestJMAPPolicyHardening(t *testing.T) {
 			403,
 		},
 		{
+			"mail search: #emailIds on SearchSnippet/get allowed",
+			`{"methodCalls":[["Email/query",{"filter":{"text":"a*"}},"q"],["SearchSnippet/get",{"filter":{"text":"a*"},"#emailIds":{"resultOf":"q","name":"Email/query","path":"/ids"}},"s"]]}`,
+			200,
+		},
+		{
+			"#emailIds on any other method refused",
+			`{"methodCalls":[["Email/get",{"#emailIds":{"resultOf":"q","name":"Email/query","path":"/ids"}},"1"]]}`,
+			403,
+		},
+		{
 			"#ids on Email/get allowed",
 			`{"methodCalls":[["Email/get",{"#ids":{"resultOf":"q","name":"Email/query","path":"/ids"}},"1"]]}`,
 			200,
