@@ -8,6 +8,7 @@ import { fetchBlob, sendBlob } from './progress.js'
 import { kvGet, kvSet, kvDel } from './idb.js'
 import { debounce, idle } from './util.js'
 import { beforeUpdate } from './update.js'
+import { picturesIn } from './chat-view.js'
 import { draftKey, moveDraft, restoreDrafts, keepOut, dropOut } from './chat-drafts.js'
 import { toEvent, contentOf, absorb, restore, patchSent, slim, inviterOf, shownName } from './chat-rel.js'
 
@@ -801,5 +802,5 @@ export function mediaUrl(mxc, thumb, size = 0) {
 // device is idle, so opening one paints them at once.
 export function warmMedia() {
   const recent = Object.values(rooms.value).sort((a, b) => b.ts - a.ts).slice(0, 10)
-  for (const r of recent) for (const e of r.timeline) for (const f of e.files || []) if (f.kind === 'image') mediaUrl(f.url, true).catch(() => {})
+  for (const r of recent) for (const url of picturesIn(r.timeline)) mediaUrl(url, true).catch(() => {})
 }

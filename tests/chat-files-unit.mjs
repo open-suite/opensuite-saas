@@ -92,3 +92,13 @@ test('a paste with pictures gives files; a paste of cells or formatted text stay
   assert.deepEqual(view.pastedFiles(paste({ 'text/plain': '1\t2', 'text/html': '<table>' }, [f])), []) // cells, with their picture
   assert.deepEqual(view.pastedFiles(paste({ 'text/plain': 'hi' }, [])), [])
 })
+
+test('only pictures the server has are fetched ahead, not those of an unsent message', () => {
+  const pic = (url) => ({ kind: 'image', name: 'a.png', url })
+  const timeline = [
+    { kind: 'text', body: 'hello' },
+    { kind: 'files', files: [pic('mxc://x/1'), { kind: 'file', name: 'a.pdf', url: 'mxc://x/2' }, pic('mxc://x/3')] },
+    { kind: 'files', failed: true, files: [pic(undefined)] },
+  ]
+  assert.deepEqual(view.picturesIn(timeline), ['mxc://x/1', 'mxc://x/3'])
+})
