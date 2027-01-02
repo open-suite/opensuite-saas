@@ -107,6 +107,29 @@ function standIn() {
     const mail = await app.evaluate(() => ({ subject: [...document.querySelectorAll('input')].map((i) => i.value).includes('Plans'), body: document.querySelector('[contenteditable=true]')?.innerText }))
     check(mail.subject && /See <b>this<\/b>\s+https:\/\/example\.com\/b/.test(mail.body || ''), 'a new mail has the subject, the text as typed, and the attachment', mail)
 
+    // Shared with no connection, and the app gone before it is back.
+    await app.click('.compose header [aria-label="Save and close"]')
+    await app.context().setOffline(true)
+    await share({ text: 'From the train', subject: 'Offline', files: [picture] })
+    await app.click('text=New mail')
+    await app.waitForSelector('.att-waiting:has-text("Holiday.png")', { timeout: 10000 })
+    await app.waitForTimeout(1000)
+    await app.goto('about:blank')
+    await app.context().setOffline(false)
+    await app.goto(BASE + '/mail')
+    await app.waitForSelector('.rail')
+    const drafts = () => app.evaluate(async () => {
+      const ask = (methodCalls) => fetch('/api/mail/jmap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ methodCalls }) }).then((r) => r.json()).then((r) => r.methodResponses.map((x) => x[1]))
+      const [, g] = await ask([['Email/query', { filter: { hasKeyword: '$draft' } }, 'q'], ['Email/get', { '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' }, properties: ['subject', 'preview', 'attachments'] }, 'g']])
+      return g.list.map((e) => [e.subject, e.preview, (e.attachments || []).map((a) => a.name).join()].join(' | ')).sort()
+    })
+    const want = (l) => l.length === 2 && l[0] === 'Offline | From the train | Holiday.png' && l[1].startsWith('Plans | ') && l[1].endsWith(' | Holiday.png')
+    let kept = []
+    for (let n = 0; n < 30 && !want(kept); n++) { await app.waitForTimeout(500); kept = await drafts() }
+    await app.waitForTimeout(2000)
+    kept = await drafts()
+    check(want(kept), 'shared mail is in Drafts once each, file and all, also when shared offline and the app was closed', kept)
+
     if (await app.evaluate(() => fetch('/api/boot').then((r) => r.json()).then((x) => x.chat?.ready))) {
       const added = await app.evaluate(() => fetch('/api/admin/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Grace Hopper', username: 'grace' }) }).then((r) => r.status))
       if (added >= 300) throw new Error('adding a colleague: ' + added)
@@ -132,29 +155,6 @@ function standIn() {
       await app.waitForSelector('.timeline .bubble-row:not(.pending) .ch-tile', { timeout: 15000 })
       check((await app.$$('.timeline .bubble-row')).length === 1 && sends.filter((u) => /\/send\//.test(u)).length === 1, 'Enter sends it all as one message')
     } else console.log('  --  chat does not run here; sharing to a conversation not checked')
-
-    // Shared with no connection, and the app gone before it is back.
-    await app.click('.compose header [aria-label="Save and close"]')
-    await app.context().setOffline(true)
-    await share({ text: 'From the train', subject: 'Offline', files: [picture] })
-    await app.click('text=New mail')
-    await app.waitForSelector('.att-waiting:has-text("Holiday.png")', { timeout: 10000 })
-    await app.waitForTimeout(1000)
-    await app.goto('about:blank')
-    await app.context().setOffline(false)
-    await app.goto(BASE + '/mail')
-    await app.waitForSelector('.rail')
-    const drafts = () => app.evaluate(async () => {
-      const ask = (methodCalls) => fetch('/api/mail/jmap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ methodCalls }) }).then((r) => r.json()).then((r) => r.methodResponses.map((x) => x[1]))
-      const [, g] = await ask([['Email/query', { filter: { hasKeyword: '$draft' } }, 'q'], ['Email/get', { '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' }, properties: ['subject', 'preview', 'attachments'] }, 'g']])
-      return g.list.map((e) => [e.subject, e.preview, (e.attachments || []).map((a) => a.name).join()].join(' | ')).sort()
-    })
-    const want = (l) => l.length === 2 && l[0] === 'Offline | From the train | Holiday.png' && l[1].startsWith('Plans | ') && l[1].endsWith(' | Holiday.png')
-    let kept = []
-    for (let n = 0; n < 30 && !want(kept); n++) { await app.waitForTimeout(500); kept = await drafts() }
-    await app.waitForTimeout(2000)
-    kept = await drafts()
-    check(want(kept), 'shared mail is in Drafts once each, file and all, also when shared offline and the app was closed', kept)
 
     const whole = await app.evaluate(async () => {
       const bytes = new Uint8Array(2_000_001).map((_, i) => i * 7)
