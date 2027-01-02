@@ -64,6 +64,16 @@ type Grant struct {
 	Client   string // the connected app's client id, "" for a plain token
 }
 
+// barred says whether an operation is closed to the caller because it came
+// through a connected app. What a person allows on the consent screen is
+// their mail, chat and files. An assistant also reads what strangers write
+// (mail above all), so a text that talks it into something must not be able
+// to add people, reset passwords, or make a token that outlives the
+// connection. A plain API token, made for a purpose, can.
+func (g *Grant) barred(op *apiOp) bool {
+	return g != nil && g.Client != "" && (op.Admin || op.Keys)
+}
+
 type Token struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`

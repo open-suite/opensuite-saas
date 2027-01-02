@@ -975,6 +975,22 @@ func (s *Server) fileToMail(r *http.Request, u *User, id string) (*jmapPart, int
 	if n == nil || role == "" || n.Kind != "file" {
 		return nil, 404, "That file doesn't exist."
 	}
+	f, err := os.Open(s.filePath(n.ID))
+	if err != nil {
+		return nil, 404, "That file doesn't exist."
+	}
+	defer f.Close()
+	name, ctype := fileIdentity(n.Name, n.Mime, func() string {
+		t := newPeeker(f).sniff()
+		f.Seek(0, io.SeekStart)
+		return t
+	})
+	return s.bytesToMail(r, u, name, ctype, f, n.Size)
+}
+
+// bytesToMail puts a file in the mail engine, for the mailbox the request
+// works in, as something to attach.
+func (s *Server) bytesToMail(r *http.Request, u *User, name, ctype string, body io.Reader, size int64) (*jmapPart, int, string) {
 	if !u.MailReady || s.cfg.MailURL == "" {
 		return nil, 503, "Your mailbox is being set up."
 	}
@@ -985,27 +1001,17 @@ func (s *Server) fileToMail(r *http.Request, u *User, id string) (*jmapPart, int
 	if !acct.maySend() {
 		return nil, 403, acct.viewerRefused()
 	}
-	if n.Size > maxMailCopy {
+	if size > maxMailCopy {
 		return nil, 413, "That file is too large to attach (50 MB limit). Share a link to it instead."
 	}
-	f, err := os.Open(s.filePath(n.ID))
-	if err != nil {
-		return nil, 404, "That file doesn't exist."
-	}
-	defer f.Close()
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "POST", s.cfg.MailURL+"/jmap/upload/"+url.PathEscape(acct.ID)+"/", f)
+	req, err := http.NewRequestWithContext(ctx, "POST", s.cfg.MailURL+"/jmap/upload/"+url.PathEscape(acct.ID)+"/", body)
 	if err != nil {
 		return nil, 500, "mail error"
 	}
-	req.ContentLength = n.Size
+	req.ContentLength = size
 	req.SetBasicAuth(u.Email, u.MailSecret)
-	name, ctype := fileIdentity(n.Name, n.Mime, func() string {
-		t := newPeeker(f).sniff()
-		f.Seek(0, io.SeekStart)
-		return t
-	})
 	req.Header.Set("Content-Type", ctype)
 	res, err := mailClient.Do(req)
 	if err != nil {
@@ -1018,7 +1024,7 @@ func (s *Server) fileToMail(r *http.Request, u *User, id string) (*jmapPart, int
 	if res.StatusCode >= 300 || json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&up) != nil || up.BlobID == "" {
 		return nil, 502, "The mail service refused that file."
 	}
-	return &jmapPart{BlobID: up.BlobID, Type: ctype, Name: name, Size: n.Size}, 0, ""
+	return &jmapPart{BlobID: up.BlobID, Type: ctype, Name: name, Size: size}, 0, ""
 }
 
 // ensureColumn adds a column to a table created by an earlier version.
