@@ -794,6 +794,13 @@ Notifications); `tests/e2e-push.cjs`.
   `tests/e2e.cjs`). Its short waits are 3 s, not 1 s: background tabs poll
   slowly and a 1 s wait failed with the element already on screen.
 
+## Staying signed in (added 2027-01-02)
+
+- A session lasts 30 days from its last use, not from sign-in: `keepSession`
+  (`server/auth.go`), called by `/api/boot` (every open and return to the
+  app), renews the row and the cookie at most once a day. An expired, ended
+  or suspended session is never renewed. Check: `TestSessionIsKeptWhileUsed`.
+
 ## Chat: names, the organisation boundary, sessions (added 2026-12-22)
 
 The chat engine knows nothing of organisations: any account on it can invite
@@ -884,6 +891,25 @@ the boundary (`server/chat.go`, `chatgate.go`; tests in `chat_test.go`).
   `create_upload_link` (`uploadlink.go`) makes a signed 30-minute address
   anyone can add files at, as the person who made it. nginx caps those at
   50 MB on servers whose `opensuite.conf` predates 28 December 2026.
+- **Documents in mail**: an attachment is a `blobId`, a `fileId` or a
+  `documentId`; the last is exported on the server (`documentToMail`, the same
+  code and permission check as `export_document`) as .docx, .xlsx or .pptx
+  unless `format` says otherwise. There is no PDF: the server has nothing
+  that lays out pages. A message takes 20 attachments and 50 MB of files and
+  documents, refused before any export where that can be known
+  (`resolveAttachments`); forwarding and sending a stored draft keep what the
+  message already has.
+- **Connected apps** (OAuth, `Grant.Client` set) never get the operations
+  marked `Admin` or `Keys` (`Grant.barred`), whoever connects: the consent
+  screen asks for a person's mail, chat and files, and a text in a mail can
+  try to steer the assistant. Plain API tokens keep them. Mark any new
+  operation that hands out credentials `Keys`. What a steered assistant could
+  still do is read, send and delete as that person; the limits are the
+  assistant's own approval prompts (the tools' annotations, `noWayBack`), 200
+  mails an hour, the read-only choice, and disconnecting.
+- **Connecting Claude**: Your account → Connect Claude (`ConnectClaude` in
+  `connect.jsx`; `/account?connect` opens on it). Its button is claude.ai's
+  documented link that fills in the connector's name and address.
 - **Demo reset** revokes every token and connection of the demo
   organisation's seed people and removes agents with the other members.
 - **Tests**: `server/api_test.go`, `content_test.go` (needs Node and the
