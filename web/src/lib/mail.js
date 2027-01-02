@@ -18,7 +18,7 @@ import { debounce, idle, newId } from './util.js'
 import { isPdf, keepPdf, pdfKey } from './pdf.js'
 import { parseICS } from './ics.js'
 import { makeDrafts, refused } from './mail-drafts.js'
-import { hold } from './lock.js'
+import { freed, hold } from './lock.js'
 import { parseMailSearch, jmapSearchFilter, matchesSearch } from './mail-search.js'
 
 export const mailReady = signal(false)
@@ -518,7 +518,7 @@ function makeBox(group) {
   }
 
   // The messages being written from this mailbox (lib/mail-drafts.js).
-  box.drafts = makeDrafts(box, { call, store, showLocal, settle, draftEmail, bumpDrafts, putFile })
+  box.drafts = makeDrafts(box, { call, store, showLocal, settle, draftEmail, bumpDrafts, putFile, takeUpAfter })
   // replaced: a draft on the server that a newer text, a send or a discard
   // on this device has yet to take away. It is not shown meanwhile.
   const replaced = (id) => box.drafts.stale(id) || outbox.some((item) => item.olds.includes(id))
@@ -748,7 +748,10 @@ function makeBox(group) {
       const key = at.slice(at.lastIndexOf(':') + 1)
       if (outbox.some((x) => x.key === key)) continue
       const lock = await hold('os-send-' + key)
-      if (!lock) continue // another tab is sending it
+      if (!lock) {
+        takeUpAfter('os-send-' + key) // another tab is sending it, or was
+        continue
+      }
       const s = await kvGet(at)
       if (!s || s.user !== boot.value?.mail?.address) {
         lock()
@@ -773,6 +776,16 @@ function makeBox(group) {
     await Promise.all([restoreOutbox(), box.drafts.restore((uid) => sending.has(uid))])
   }
   window.addEventListener('online', () => takeUp().catch(() => {}))
+  // takeUpAfter does so once the tab that has one of them is done or gone.
+  const waiting = new Set()
+  function takeUpAfter(name) {
+    if (waiting.has(name)) return
+    waiting.add(name)
+    freed(name).then(() => {
+      waiting.delete(name)
+      return takeUp()
+    }).catch(() => {})
+  }
 
   // start paints from the device, then asks the server.
   box.start = async () => {

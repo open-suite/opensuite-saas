@@ -457,7 +457,9 @@ quick reconnect are not offline.
   an old copy finds the newer one (`latest`).
 - Losing the connection is told once, by the app. A file that could not go
   up says so on itself and goes by itself later; no message per file.
-- One tab looks after a draft or a waiting send (`lib/lock.js`).
+- One tab looks after a draft or a waiting send (`lib/lock.js`); when it
+  closes, another takes them up (`takeUpAfter`). An old tab can still be
+  closing when the app is opened again.
 - Sending is one state on the server, never two (2026-12-17, after a
   Kenton Asian send that went out, came back as a draft and was sent
   again): the store, the draft's removal and the submission are one

@@ -38,8 +38,9 @@ const keyOf = (email) => Object.keys(email?.keywords || {}).find((k) => k.starts
 export const refused = (e) => e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status)
 
 // tools: what the mailbox (lib/mail.js) lends: call, store, showLocal, settle,
-// draftEmail, bumpDrafts, and send(source) to put a file in the mailbox.
-export function makeDrafts(box, { call, store, showLocal, settle, draftEmail, bumpDrafts, putFile }) {
+// draftEmail, bumpDrafts, putFile(source) to put a file in the mailbox, and
+// takeUpAfter(lock) to restore again once another tab lets go of a draft.
+export function makeDrafts(box, { call, store, showLocal, settle, draftEmail, bumpDrafts, putFile, takeUpAfter }) {
   const all = new Map() // uid -> draft
   const record = (d) => `${store()}:draft:${d.uid}`
   const fileRecord = (d, f) => `${store()}:draft-file:${d.uid}:${f.fid}`
@@ -109,6 +110,13 @@ export function makeDrafts(box, { call, store, showLocal, settle, draftEmail, bu
   }))
   async function run(d) {
     while (!d.gone && d.rev !== d.saved) {
+      // Written before this device knows the mailbox's folders (something
+      // shared into the app as it starts): it waits on the device for them.
+      if (!box.byRole('drafts')) {
+        d.state.value = 'held'
+        later()
+        return null
+      }
       const rev = d.rev
       show(d)
       if (d.state.value === 'saved') d.state.value = 'saving'
@@ -255,7 +263,10 @@ export function makeDrafts(box, { call, store, showLocal, settle, draftEmail, bu
       const uid = at.slice(at.lastIndexOf(':') + 1)
       if (all.has(uid)) continue
       const lock = await hold('os-draft-' + uid)
-      if (!lock) continue // open in another tab
+      if (!lock) {
+        takeUpAfter('os-draft-' + uid) // open in another tab, or one just closing
+        continue
+      }
       const r = await kvGet(at)
       if (!r || r.user !== boot.value?.mail?.address) {
         lock()
@@ -293,7 +304,7 @@ export function makeDrafts(box, { call, store, showLocal, settle, draftEmail, bu
       d.open = true
       if (all.has(d.uid)) return
       all.set(d.uid, d)
-      d.lock = hold('os-draft-' + d.uid)
+      d.lock = hold('os-draft-' + d.uid, true) // another tab may be looking whether it is free
     },
     // find: the draft a row of Drafts stands for, when it is one of these.
     find: (id) => [...all.values()].find((d) => !d.gone && (d.shown === id || d.olds.includes(id))) || null,

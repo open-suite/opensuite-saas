@@ -231,7 +231,11 @@ export function Compose({ init, onClose, onFail, popped = false }) {
     fill(f.html)
     if (f.to) body.current.focus()
     if (init.box && init.box !== from && !init.draft) (init.attachments || []).forEach((a) => add({ mail: a, group: init.box.group?.id }))
-    for (const file of init.files || []) add({ file }) // shared from another app
+    // Shared from another app, which has let go of it: a draft from the start.
+    if (init.files) {
+      touch()
+      attach(init.files)
+    }
     // The device's copy of a draft opens at once; should another device have
     // written a newer one, that takes its place while nothing is typed here.
     if (init.draftId) {
