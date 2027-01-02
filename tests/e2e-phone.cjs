@@ -34,13 +34,27 @@ const W = 390
     }
 
     await page.click('.rail a[href="/mail"]')
-    await page.waitForSelector('.mail-narrow select')
+    await page.waitForSelector('.mail-picker-btn')
     await page.waitForTimeout(500)
     await fits('mail')
-    const options = await page.$$eval('.mail-narrow select option', (os) => os.map((o) => o.textContent))
-    if (!options.some((o) => /^Sent/.test(o))) throw new Error('the folder picker has no Sent: ' + options.join(', '))
+    onScreen(await rect('.mail-picker-btn'), 'the folder button')
     if (await page.$('.mrow')) onScreen(await rect('.mrow .date'), 'the date of a message')
-    ok('mail fits, with folders ' + options.join(', '))
+    // The folders are in a sheet; choosing one closes it and shows that folder.
+    const goTo = async (name) => {
+      await page.click('.mail-picker-btn')
+      await page.waitForSelector('.mail-sheet-folders .folder')
+      onScreen(await rect('.mail-sheet'), 'the folder sheet')
+      await fits('the folder sheet')
+      const folders = await page.$$eval('.mail-sheet-folders .folder .label', (ls) => ls.map((l) => l.textContent))
+      if (!folders.includes(name)) throw new Error(`the folder picker has no ${name}: ` + folders.join(', '))
+      await page.click(`.mail-sheet-folders .folder:has(.label:text-is("${name}"))`)
+      await page.waitForSelector('.mail-sheet', { state: 'detached' })
+      await page.waitForSelector(`.mail-picker-btn:has-text("${name}")`)
+      return folders
+    }
+    const folders = await goTo('Sent')
+    await goTo('Inbox')
+    ok('mail fits, and its picker opens ' + folders.join(', '))
     await page.click('.mail-narrow button:has-text("Compose")')
     await page.waitForSelector('.compose')
     const c = await rect('.compose')
