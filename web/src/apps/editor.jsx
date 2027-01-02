@@ -798,7 +798,7 @@ export default function EditorView({ id }) {
   }
   const others = s ? [...s.awareness.getStates().entries()].filter(([cid, st]) => cid !== s.awareness.clientID && st.user).map(([, st]) => st.user) : []
   const unique = [...new Map(others.map((u) => [u.id, u])).values()]
-  const status = !s || s.state.loading ? '' : s.state.offline ?'Offline · saved on this device' : s.saved() ? 'Saved' : 'Saving…'
+  const status = !s || s.state.loading ? '' : s.state.offline ? 'Offline · saved on this device' : s.saved() ? 'Saved' : 'Saving…'
   const title = doc.title
   const page = s ? readPage(s.ydoc) : pageDefaults
   const shownPage = past ? readPage(past.ydoc) : page
