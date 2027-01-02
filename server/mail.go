@@ -939,13 +939,14 @@ func jmapExactObject(raw json.RawMessage) (map[string]json.RawMessage, bool) {
 }
 
 // jmapArgsOK blocks JMAP result-reference argument keys (#-prefixed) except
-// #ids on read-only */get methods, and blocks raw header:* properties that
+// #ids on read-only */get methods and #emailIds on SearchSnippet/get (mail
+// search, web/src/lib/search-sources.js), and blocks raw header:* properties that
 // could bypass From/To/Cc/Bcc policy checks on Email/set create.
 func jmapArgsOK(name string, args map[string]json.RawMessage) bool {
 	isGet := strings.HasSuffix(name, "/get")
 	for k := range args {
 		if strings.HasPrefix(k, "#") {
-			if !(isGet && k == "#ids") {
+			if !(isGet && k == "#ids") && !(name == "SearchSnippet/get" && k == "#emailIds") {
 				return false
 			}
 		}
