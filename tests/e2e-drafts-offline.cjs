@@ -5,8 +5,9 @@
 // all that is wrong. Mail goes only to the signed-in person; everything it
 // makes is removed again.
 //
-// The tabs have a phone's size and touch, but no on-screen keyboard: Send
-// above the keyboard is checked by hand on Android (AGENTS.md).
+// The tabs have a phone's size and touch, but no on-screen keyboard. One check
+// makes the tab as low as a keyboard leaves it; what Android does with a real
+// one is checked by hand (AGENTS.md).
 //
 //   OS_BASE=... OS_E2E_USER=... OS_E2E_PASS=... node tests/e2e-drafts-offline.cjs [words of a check's name]
 //
@@ -365,6 +366,28 @@ const [part, parts] = (process.env.OS_E2E_PART || '1/1').split('/').map(Number)
       await wait(7000)
       await close(page)
       await oneDraft(s, 'Slow file. Edited.', names.slice(0, 1))
+    })
+
+    await check('with Cc, Bcc and four attachments, Send is in what a keyboard leaves of the screen', async (page, s) => {
+      await write(page, s, 'Much above Send. '.repeat(40))
+      await page.click('.compose .line > button')
+      await attach(page, FILES.map((f, i) => ({ ...f, name: `supplier-invoice-december-${i}.txt` })))
+      await page.waitForFunction(() => document.querySelectorAll('.compose .att').length === 4)
+      // Upright, on its side with and without the keyboard, and a tablet.
+      for (const [width, height] of [[412, 508], [412, 460], [412, 200], [856, 295], [856, 58], [1180, 420]]) {
+        await page.setViewportSize({ width, height })
+        for (const end of ['.compose header', '.compose .att:last-child']) {
+          await page.evaluate((end) => document.querySelector(end).scrollIntoView(), end)
+          await wait(200)
+          const got = await page.evaluate(() => {
+            const send = document.querySelector('.compose footer .btn-primary')
+            const r = send.getBoundingClientRect()
+            return { top: r.top, bottom: r.bottom, hit: send.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 3)) }
+          })
+          if (got.top < 0 || got.bottom > height || !got.hit) throw new Error(`Send is out of reach at ${width}x${height}: ${JSON.stringify(got)}`)
+        }
+      }
+      await close(page)
     })
 
     const sentOnce = async (s, files = []) => {

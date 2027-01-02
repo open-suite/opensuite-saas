@@ -134,7 +134,7 @@ const fieldsOf = ({ from, to, cc, bcc, ...m }) => {
 // closes itself once the message is sent or saved.
 // useKeyboardFit keeps the window's --vv-top and --vv-h at the part of the
 // screen the keyboard leaves (the visual viewport). mail.css uses them on
-// phones only, so compose, Send included, always sits above the keyboard.
+// phones and touch screens, so compose, Send included, sits above the keyboard.
 function useKeyboardFit(root) {
   useLayoutEffect(() => {
     const vv = window.visualViewport
