@@ -420,15 +420,13 @@ function resumeOf(d, box, thread) {
   const tp = d.textBody?.[0]
   const html = (part?.type === 'text/html' && d.bodyValues?.[part.partId]?.value) || escapeHtml((tp && d.bodyValues?.[tp.partId]?.value) || '').replace(/\n/g, '<br>')
   const answered = d.inReplyTo?.length && thread.find((e) => e.id !== d.id && e.messageId?.[0] === d.inReplyTo[0])
-  // A draft whose save is still on its way is continued from that save.
-  const local = isLocal(d.id)
   return {
     ...blank(box.group?.id || ''),
     to: addrList(d.to), cc: addrList(d.cc), bcc: addrList(d.bcc), subject: d.subject || '',
     html,
     inReplyTo: d.inReplyTo, references: d.references, answers: answered?.id,
     attachments: d.attachments || [], box,
-    ...(local ? { shownId: d.id, saving: box.pending(d.id) } : { draftId: d.id }),
+    draftId: d.id, email: d, again: (newer) => resumeOf(newer, box, thread),
     threadId: isLocal(d.threadId) ? undefined : d.threadId,
   }
 }
@@ -1034,7 +1032,13 @@ export function Mail() {
   // resume opens a saved draft for writing, at once when its body is on the
   // device (the top of Drafts is fetched ahead).
   const resume = async (e, b = box) => {
-    if (!b.emails.value[e.id]?.bodyValues) await b.loadThread(e.threadId).catch((err) => toast(err.message, 'error'))
+    // One this device is still saving goes on from what it has.
+    const mine = b.drafts.find(e.id)
+    if (mine?.m) return startCompose({ draft: mine, box: b })
+    if (!b.emails.value[e.id]?.bodyValues) {
+      const err = await b.loadThread(e.threadId).then(() => null, (err) => err)
+      if (err) return toast(err.status === 0 ? "This draft was written on another device and isn't on this one yet. It opens once you're back online." : err.message, 'error')
+    }
     const d = b.emails.value[e.id]
     if (d?.bodyValues) startCompose(resumeOf(d, b, (b.threads.value[e.threadId] || []).map((id) => b.emails.value[id]).filter(Boolean)))
   }
