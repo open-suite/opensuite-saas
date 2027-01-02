@@ -4,7 +4,7 @@
 //   node --test tests/chat-unit.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { layout, listNames, meetCodeIn, shotBox, fileMessage, keepsEnd, MEET_NOTE } from '../web/src/lib/chat-view.js'
+import { layout, listNames, meetCodeIn, shotBox, keepsEnd, MEET_NOTE } from '../web/src/lib/chat-view.js'
 import { toEvent, absorb, restore, patchSent, editOf, reactionGroups, threadOf, lastMine, slim, inviterOf, shownName } from '../web/src/lib/chat-rel.js'
 import { findEmoji } from '../web/src/lib/emoji.js'
 
@@ -48,7 +48,7 @@ test('the newest meeting posted by the Meet button is found', () => {
     { kind: 'text', sender: '@ben', body: 'see ' + o + '/meet/uvw-xyza-bcd' },
     { kind: 'text', sender: '@ben', body: MEET_NOTE + 'https://elsewhere.example/meet/eee-ffff-ggg' },
     { kind: 'text', sender: '@ben', body: MEET_NOTE + o + '/meet/zzz-zzzz-zzz', failed: true },
-    { kind: 'image', sender: '@ben', body: 'x.png' },
+    { kind: 'files', sender: '@ben', body: '', files: [{ kind: 'image', name: 'x.png' }] },
   ]
   assert.deepEqual(meetCodeIn(tl, o), { code: 'klm-nopq-rst', sender: '@hana' })
   assert.equal(meetCodeIn([], o), null)
@@ -59,21 +59,6 @@ test('a picture with known dimensions has its size before it loads', () => {
   assert.deepEqual(shotBox(600, 1200), { width: 160, aspectRatio: '600 / 1200' })
   assert.deepEqual(shotBox(200, 100), { width: 200, aspectRatio: '200 / 100' })
   assert.equal(shotBox(undefined, 100), null)
-})
-
-test("a picture's echo has its final size from its first frame, and sends it", () => {
-  const file = { name: 'special.png', type: 'image/png', size: 4876 }
-  const { echo, content } = fileMessage(file, 'blob:x', { w: 640, h: 480 })
-  assert.deepEqual(echo, { kind: 'image', body: 'special.png', size: 4876, local: 'blob:x', w: 640, h: 480 })
-  assert.deepEqual(shotBox(echo.w, echo.h), { width: 420, aspectRatio: '640 / 480' })
-  assert.deepEqual(content('mxc://s/1'), { msgtype: 'm.image', body: 'special.png', url: 'mxc://s/1', info: { mimetype: 'image/png', size: 4876, w: 640, h: 480 } })
-})
-
-test('a file the browser cannot show as a picture is sent as a file', () => {
-  const { echo, content } = fileMessage({ name: 'scan.heic', type: 'image/heic', size: 9 }, 'blob:y', null)
-  assert.equal(echo.kind, 'file')
-  assert.equal(echo.w, undefined)
-  assert.deepEqual(content('mxc://s/2'), { msgtype: 'm.file', body: 'scan.heic', url: 'mxc://s/2', info: { mimetype: 'image/heic', size: 9 } })
 })
 
 test('the timeline keeps its end when the reader is there, and always after they send', () => {
@@ -190,7 +175,7 @@ test("a local echo goes at the end and is replaced by the server's copy in time 
 test('Up edits the newest message of one’s own that has been sent', () => {
   const tl = [
     { id: '$1', sender: '@ben', kind: 'text' },
-    { id: '$2', sender: '@ben', kind: 'image' },
+    { id: '$2', sender: '@ben', kind: 'files', body: '', files: [{ kind: 'image' }] },
     { id: '$3', sender: '@hana', kind: 'text' },
     { id: '~4', sender: '@ben', kind: 'text', pending: true },
   ]
