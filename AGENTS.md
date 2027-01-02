@@ -405,7 +405,9 @@ quick reconnect are not offline.
   an old copy finds the newer one (`latest`).
 - Losing the connection is told once, by the app. A file that could not go
   up says so on itself and goes by itself later; no message per file.
-- One tab looks after a draft or a waiting send (`lib/lock.js`).
+- One tab looks after a draft or a waiting send (`lib/lock.js`); when it
+  closes, another takes them up (`takeUpAfter`). An old tab can still be
+  closing when the app is opened again.
 - Sending is one state on the server, never two (2026-12-17, after a
   Kenton Asian send that went out, came back as a draft and was sent
   again): the store, the draft's removal and the submission are one
@@ -1330,6 +1332,23 @@ in its header. What must stay true:
   runs it with `go vet`, `go test ./...`, the web build, `tests/*-unit.mjs`
   and shellcheck on every push and pull request; it has no secrets and
   deploys nothing.
+
+## Android app
+
+`android/` (Kotlin, no Google libraries) shows the web app in a web view and
+adds notifications, sharing and calls; `android/README.md` has the build, the
+release and the checks. The seams:
+
+- `web/src/lib/android.js`: the bridge. `inApp` is true in the app; `ask()`
+  sends one request to `MainActivity.bridge`. A change there needs both sides,
+  and released apps stay in use: add requests, don't change what one means.
+- `server/pushapp.go`: the connection notifications come over. A device is a
+  `push_subs` row with an `app:` endpoint, tied to its session. `pushTo`
+  serves it and browsers alike. Keep the ping under nginx's 60 s.
+- `web/src/apps/share.jsx`: where something shared goes, for the app and for
+  the installed web app (`share_target`).
+- The package name and the signing key can never change once released. The key
+  is in Keychain on the owner's Mac (`android/release.sh`).
 
 ## Test deployment
 

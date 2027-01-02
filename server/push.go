@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -236,12 +237,23 @@ func (s *Server) pushTo(userID, want string, m pushMsg) int {
 		// A ring nobody sees within a minute is a missed call, sent as such.
 		o.TTL, o.Urgency = 60, "high"
 	case m.Kind == "chat":
-		o.TTL, o.Urgency = 4*3600, "high"
+		// No topic: with one, a message the phone has not had yet is replaced
+		// by the next in its conversation, and is never seen.
+		o.TTL, o.Urgency, o.Topic = 4*3600, "high", ""
 	}
 	sent := 0
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	for _, x := range subs {
+		if strings.HasPrefix(x.endpoint, pushAppPrefix) {
+			// Our own app: over its connection to this server (pushapp.go).
+			if s.pushAppSend(x.id, m, body, o.TTL) {
+				mu.Lock()
+				sent++
+				mu.Unlock()
+			}
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

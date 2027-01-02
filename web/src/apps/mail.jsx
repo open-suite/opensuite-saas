@@ -1,3 +1,4 @@
+import { takeMailShared } from '../lib/share.js'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { render, Fragment } from 'preact'
 import { computed, signal } from '@preact/signals'
@@ -851,7 +852,9 @@ export function Mail() {
   useEffect(() => {
     if (params.get('compose')) {
       // A link may name the recipient (from search or Contacts).
-      startCompose({ ...blank(), to: params.get('to') || '' })
+      // or carry what another app shared (apps/share.jsx).
+      const s = params.get('compose') === 'shared' && takeMailShared()
+      startCompose({ ...blank(), to: params.get('to') || '', ...(s && { subject: s.subject, files: s.files, html: s.text ? '<div>' + escapeHtml(s.text).replace(/\n/g, '<br>') + '</div>' : '' }) })
       navigate('/mail', { replace: true })
     } else if (params.get('open')) {
       // A link to a conversation (a search result, a toast): it opens in

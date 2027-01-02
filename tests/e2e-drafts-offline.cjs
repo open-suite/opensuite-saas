@@ -73,7 +73,7 @@ const [part, parts] = (process.env.OS_E2E_PART || '1/1').split('/').map(Number)
     if (!test(got)) throw new Error(`${what}, a moment later: ${JSON.stringify(got)}`)
     return got
   }
-  const oneDraft = (subject, text, files = []) => until(`Drafts on the server should have "${text}" once with [${files}]`, () => onServer('drafts', subject), (l) => l.length === 1 && l[0].text.includes(text) && l[0].files.join() === files.join())
+  const oneDraft = (subject, text, files = [], opts) => until(`Drafts on the server should have "${text}" once with [${files}]`, () => onServer('drafts', subject), (l) => l.length === 1 && l[0].text.includes(text) && l[0].files.join() === files.join(), opts)
 
   const open = async (beside) => {
     const page = await phone(beside)
@@ -216,6 +216,21 @@ const [part, parts] = (process.env.OS_E2E_PART || '1/1').split('/').map(Number)
       await oneDraft(s, 'Killed in the middle')
     })
 
+    await check('the app opened again while the old tab is still closing takes up its draft', async (page, s) => {
+      await offline(page, true)
+      await write(page, s, 'In the old tab')
+      await wait(1000)
+      const again = await open(first)
+      await toDrafts(again)
+      await wait(3000) // it has started, and the old tab still has the draft
+      await page.close()
+      await again.waitForSelector(row(s))
+      await reopen(again, s, 'In the old tab')
+      await offline(again, false)
+      await close(again)
+      await oneDraft(s, 'In the old tab')
+    })
+
     await check('left open, a draft saves by itself when the connection is back', async (page, s) => {
       await offline(page, true)
       await write(page, s, 'Still open.')
@@ -335,7 +350,7 @@ const [part, parts] = (process.env.OS_E2E_PART || '1/1').split('/').map(Number)
       if (await page.$$eval('.compose .att', (l) => l.length) !== 4) throw new Error('attachments are gone')
       await page.waitForSelector('.compose .att button:has-text("Retry")')
       broken = false
-      await oneDraft(s, 'Cut off.', names)
+      await oneDraft(s, 'Cut off.', names, { ms: 30000 }) // tried again every 15 s at the slowest
     })
 
     await check('attachments added offline outlive the app being closed', async (page, s) => {

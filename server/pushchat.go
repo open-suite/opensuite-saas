@@ -273,6 +273,17 @@ func (s *Server) callRing(u *User, code, event, room, caller, where string) {
 		calls.m[code] = c
 	}
 	c.ringing[u.ID] = true
+	// Called again from the same conversation: this ring has taken the
+	// earlier one's place (callTag), so that one's end must not stop it.
+	for k, old := range calls.m {
+		if old != c && old.room == room && old.ringing[u.ID] {
+			delete(old.ringing, u.ID)
+			if len(old.ringing) == 0 {
+				old.timer.Stop()
+				delete(calls.m, k)
+			}
+		}
+	}
 	calls.Unlock()
 	s.pushTo(u.ID, "calls", pushMsg{Kind: "call", Ring: true, Title: caller + " is calling", Body: where, Tag: callTag(room), URL: "/meet/" + code})
 }

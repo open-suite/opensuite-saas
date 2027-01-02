@@ -7,7 +7,8 @@ import { signal } from '@preact/signals'
 import { useEffect } from 'preact/hooks'
 import { BellRing } from 'lucide-preact'
 import { toast } from '../lib/store.js'
-import { ALL, PushError, canPush, pushLimit, setPush } from '../lib/push.js'
+import { ALL, PushError, canPush, pushLimit, pushPrefs, setPush } from '../lib/push.js'
+import { inApp } from '../lib/android.js'
 import { Button } from '../ui.jsx'
 
 const KEY = 'os-push-offer' // 'done': turned on here, or not wanted
@@ -34,6 +35,7 @@ export function PushPrompt({ class: cls }) {
   // A device already subscribed (turned on in Account) needs no offer.
   useEffect(() => {
     if (!o?.can || !canPush()) return
+    if (inApp) return void pushPrefs().then((p) => (p.chat || p.calls || p.mail) && finish())
     navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then((s) => s && finish(), () => {})
   }, [!!o])
   if (!o) return null

@@ -1,0 +1,10 @@
+.share { max-width: 640px; display: flex; flex-direction: column; gap: 14px; }
+.share h4 { margin: 6px 0 0; }
+.share-what { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.share-file { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.share-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
+.share-go { display: flex; gap: 10px; flex-wrap: wrap; }
+.share-go .btn { flex: 1; justify-content: center; min-height: 44px; }
+.share-list { display: flex; flex-direction: column; }
+.share-list button { display: flex; align-items: center; gap: 12px; padding: 9px 6px; min-height: 52px; background: none; border: 0; border-radius: 10px; font: inherit; color: inherit; text-align: left; }
+.share-list button:active { background: rgb(127 127 127 / 0.14); }

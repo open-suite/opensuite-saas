@@ -110,6 +110,7 @@ export async function wipeDevice() {
       await Promise.allSettled(dbs.filter((d) => d.name?.startsWith('os-doc-')).map((d) => deleteDb(d.name)))
     })(),
     globalThis.caches?.delete('os-chat-media'), // chat pictures (lib/matrix.js)
+    globalThis.caches?.delete('os-shared'), // shared from another app (lib/share.js)
   ])
   try {
     for (const k of Object.keys(localStorage)) if (/^os[:\-]/.test(k)) localStorage.removeItem(k)
