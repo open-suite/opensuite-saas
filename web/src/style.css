@@ -235,6 +235,57 @@ body:has(.modal-back) .toasts { top: 12px; bottom: auto; }
 .toast-act button:disabled { cursor: default; text-decoration: none; opacity: 0.8; }
 .toast-required { background: var(--accent); color: var(--accent-ink); }
 
+.toasts-said { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.toasts-said:empty { margin-top: -8px; }
+
+/* --- waits (ui.jsx Bar, Wait, Loading; lib/progress.js) ----------------- */
+/* Everything here is held back for 50 ms, so what is quick never flashes a
+   bar, and what is not shows one within 100 ms. Styles and not a timer: a
+   timer would run late on a busy page. */
+@keyframes wait-in { from { opacity: 0; } }
+.wait, .loading, .wait-over, .btn-busy > .wait-bar { animation: wait-in 1ms linear 50ms backwards; }
+/* Work nothing is held up by: shown when it takes a second. */
+.toast-wait { animation: wait-in 1ms linear 50ms backwards; }
+.toast-late, .wait-late { animation: wait-in 1ms linear 1s backwards; }
+.toast-wait:has(.wait-failed) { animation: none; }
+.wait-bar { display: block; position: relative; height: 5px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, currentColor 18%, transparent); }
+.wait-bar > i { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width 0.12s linear; }
+.wait-any > i { width: 35%; animation: bar-any 1.1s ease-in-out infinite; }
+@keyframes bar-any { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) {
+  .wait-bar > i { transition: none; }
+  .wait-any > i { width: 100%; opacity: 0.5; animation: none; }
+}
+.wait { display: flex; flex-direction: column; justify-content: center; gap: 5px; min-width: 0; font-size: 12px; line-height: 16px; color: var(--ink-2); cursor: default; }
+.wait-line { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+.wait-n { flex: none; font-variant-numeric: tabular-nums; }
+.wait-failed { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; color: var(--danger); animation: none; }
+.wait-why { min-width: 0; overflow-wrap: anywhere; }
+.wait-do { flex: none; display: inline-grid; place-items: center; min-height: 24px; padding: 0 2px; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 650; }
+.wait-do:hover { text-decoration: underline; }
+
+/* In the place of something on its way: a preview, a document, a list. */
+.loading { display: flex; flex-direction: column; gap: 8px; width: min(260px, 100%); margin: auto; padding: 24px 0; font-size: 13px; color: var(--muted); }
+.loading-failed { align-items: center; width: min(340px, 100%); padding: 24px 12px; text-align: center; animation: none; }
+.page > .loading { padding-top: 30vh; }
+.loading-over { position: absolute; inset: 0; pointer-events: none; height: fit-content; z-index: 1; }
+
+/* Over an editor. */
+.arriving { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; background: var(--canvas); animation: wait-in 1ms linear 50ms backwards; }
+.arriving > .loading { animation: none; }
+
+/* Over the button that started it. */
+.has-over { position: relative; }
+.wait-over { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; padding: 0 6px; border-radius: inherit; background: var(--bg); color: var(--ink); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: default; }
+.wait-over > .wait-bar { position: absolute; left: 4px; right: 4px; bottom: 3px; height: 3px; }
+.wait-over-failed { color: var(--danger); cursor: pointer; animation: none; }
+.btn-busy { position: relative; }
+.btn-busy > .wait-bar { position: absolute; left: 4px; right: 4px; bottom: 3px; height: 3px; }
+.btn-primary.btn-busy > .wait-bar > i { background: currentColor; }
+
+.toast-wait { width: min(340px, calc(100vw - 32px)); pointer-events: auto; background: var(--bg); color: var(--ink); border: 1px solid var(--line-strong); font-weight: 500; }
+.toast-wait .wait { font-size: 13px; line-height: 18px; }
+
 /* --- empty state ------------------------------------------------------ */
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 48px 24px; text-align: center; color: var(--muted); height: 100%; }
 .empty h3 { color: var(--ink); font-size: 15px; }

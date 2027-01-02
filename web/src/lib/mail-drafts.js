@@ -20,6 +20,11 @@ import { kvGet, kvSet, kvDel, kvKeys } from './idb.js'
 import { boot, toast } from './store.js'
 import { newId } from './util.js'
 import { hold } from './lock.js'
+import { setTransfer } from './progress.js'
+
+// How far a file's upload is, in lib/progress.js transfers. Not part of the
+// file's own state: that is written to the device each time it changes.
+export const uploadKey = (fid) => 'att-up:' + fid
 
 const RETRY = [2e3, 5e3, 15e3] // a line just back often drops the first request
 const SAVE_WAIT = 30e3 // a save is small: no answer by then is none
@@ -186,7 +191,7 @@ export function makeDrafts(box, { call, store, showLocal, settle, draftEmail, bu
   async function upload(d, { fid, name, source }) {
     setFile(d, fid, { state: 'uploading' })
     try {
-      const up = await putFile(source)
+      const up = await putFile(source, (loaded, total) => setTransfer(uploadKey(fid), { loaded, total }))
       if (d.gone || !d.files.value.some((f) => f.fid === fid)) return // taken off meanwhile
       setFile(d, fid, { ...up, name: up.name || name, state: '' })
       forgetFile(d, { fid, source })
@@ -205,6 +210,8 @@ export function makeDrafts(box, { call, store, showLocal, settle, draftEmail, bu
       // that happened, however many files were going up.
       setFile(d, fid, { state: 'waiting' })
       later()
+    } finally {
+      setTransfer(uploadKey(fid), null)
     }
     tidy(d)
   }

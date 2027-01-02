@@ -2,6 +2,7 @@
 // one place. Everything on this screen is drawn from what the device already
 // holds (lib/files.js), and every change shows before the server answers.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useComputed } from '@preact/signals'
 import {
   Folder, FolderPlus, FolderUp, FolderInput, File as FileIcon, FileText, FileImage, FileVideo, FileAudio, FileArchive, FileSpreadsheet,
   Presentation, Plus, Upload, MoreHorizontal, Trash2, Users, Pencil, RotateCcw, Search, Download, Share2, Link2, Clock, HardDrive,
@@ -20,8 +21,9 @@ import {
 import { markdownToHtml } from '../lib/markdown.js'
 import { viewer, loadViewer, pdfKey, prefetchPdf, isPdf, pdfOpen, closePdf } from '../lib/pdf.js'
 import { cx, when, whenFull, bytes, copyText, idle } from '../lib/util.js'
-import { Button, Empty, Field, IconButton, Menu, Modal, keepFocus } from '../ui.jsx'
-import { KindIcon, kindIcons, ShareDialog, importFile, importBlob } from './docs.jsx'
+import { during, fetchBlob, waits, forgetWait, downloadFile, downloadKey, doingOf, progressOf, loadedOf } from '../lib/progress.js'
+import { Bar, Button, DownloadLink, Empty, Failed, Field, IconButton, Loading, Menu, Modal, WaitOver, keepFocus } from '../ui.jsx'
+import { KindIcon, kindIcons, ShareDialog, importFile, openImport, readImport } from './docs.jsx'
 
 const typeIcons = {
   image: FileImage, picture: FileImage, video: FileVideo, film: FileVideo, audio: FileAudio, sound: FileAudio, pdf: FileText,
@@ -77,22 +79,47 @@ const isShared = (i) => i.access === 'org' || i.shares?.length > 0 || !!i.link
 // (the drive, or a public link).
 
 const PICTURE_MAX = 12 << 20
-const pictures = new Map() // src -> decoded Image, oldest first
-function warmPicture(src) {
-  if (pictures.has(src)) return
-  const img = new Image()
-  img.src = src
-  img.decode().catch(() => pictures.delete(src))
-  pictures.set(src, img)
-  for (const k of pictures.keys()) if (pictures.size > 24) pictures.delete(k)
+// src -> { url, done, ready, img }, oldest first. A picture is downloaded
+// here and not by its <img>, which does not say how far it is; url is then
+// this device's copy. done: it can be drawn without the network.
+const pictures = new Map()
+// load is how to get one that has no address of its own (a chat picture needs
+// the chat's token): it resolves to the device's copy.
+function loadPicture(src, size, priority, load) {
+  let p = pictures.get(src)
+  if (p) return p
+  p = { url: '', done: false }
+  p.ready = load ? load().then((url) => {
+    p.url = url
+    p.done = true
+  }) : fetchBlob(src, { key: src, size, priority }).then(({ blob }) => {
+    p.url = URL.createObjectURL(blob)
+    p.done = true
+    // Decoded ahead, and held, so showing it takes no time.
+    p.img = new Image()
+    p.img.src = p.url
+    p.img.decode().catch(() => {})
+  })
+  p.ready.catch(() => pictures.get(src) === p && pictures.delete(src))
+  pictures.set(src, p)
+  for (const [k, old] of pictures) {
+    if (pictures.size <= 24) break
+    if (!old.done) continue
+    pictures.delete(k)
+    if (old.img) URL.revokeObjectURL(old.url)
+  }
+  return p
 }
+// pictureHere says the browser has just drawn src itself (a thumbnail that is
+// the picture), so a view of it has nothing to wait for.
+export const pictureHere = (src) => pictures.has(src) || pictures.set(src, { url: src, done: true })
 
 // warmFile fetches a file that is about to be opened: pointed at, or next
 // to the one in the preview. how is prefetchPdf's: { draw, priority }.
 export function warmFile(i, src = contentUrl(i), how) {
   if (i.type !== 'file' || i.uploading) return
   if (isPdf(i)) prefetchPdf(pdfKey(src, i.updated), src, i.size, how)
-  else if (fileType(i) === 'image' && i.size < PICTURE_MAX) warmPicture(src)
+  else if (fileType(i) === 'image' && i.size < PICTURE_MAX) loadPicture(src, i.size, 'low')
   else if (shownConverted(i) && how?.convert !== false) {
     prepare(i, src).catch(() => {})
     keepFrameProcess()
@@ -240,7 +267,7 @@ export function Drive() {
   // While files are uploading, rows keep the places they had: each one
   // finishing would otherwise move under the pointer as its time and name
   // become the server's. The list settles when the last one is in.
-  const busy = Object.keys(uploads.value).length > 0
+  const busy = Object.values(uploads.value).some((u) => !u.failed)
   const placed = useRef(null) // { order, at: key -> index } of the last list drawn
   const rows = useMemo(() => {
     const base = view === 'folder' && !folder ? [] : listing(view, folderId)
@@ -311,23 +338,17 @@ export function Drive() {
     setSel(new Set())
   }
   const download = (list) => {
-    for (const i of list.filter((x) => x.type === 'file' && !x.uploading)) {
-      const a = document.createElement('a')
-      a.href = contentUrl(i, true)
-      a.download = i.name
-      document.body.append(a)
-      a.click()
-      a.remove()
-    }
+    for (const i of list) if (i.type === 'file' && !i.uploading) downloadFile(contentUrl(i, true), i.name, i.size)
   }
   const copyLink = async (i) => toast((await copyText(i.type === 'file' ? fileLink(i) : location.origin + itemHref(i))) ? 'Link copied' : "The link couldn't be copied.")
-  const openAs = async (i) => {
-    try {
+  const openAs = (i) => {
+    const from = location.pathname
+    during(openAsKey(i), { doing: 'Opening', name: i.name, from: contentUrl(i) }, async () => {
       const { file, html } = await prepare(i, contentUrl(i))
-      await importBlob(file, i.parent && folders.value[i.parent]?.role !== 'view' ? i.parent : '', html)
-    } catch (e) {
-      toast(e.message, 'error')
-    }
+      const made = await readImport(file, html)
+      // Someone who went elsewhere meanwhile is not pulled back.
+      if (location.pathname === from) openImport(made, i.parent && folders.value[i.parent]?.role !== 'view' ? i.parent : '')
+    })
   }
 
   const menuFor = (i) => i.trashed ? [
@@ -607,13 +628,26 @@ export function Drive() {
   )
 }
 
-function Progress({ item }) {
-  const u = uploads.value[item.id]
-  const pct = u?.total ? Math.round((u.loaded / u.total) * 100) : 0
+const openAsKey = (i) => 'openas:' + i.key
+
+// useBusy is what an item is waiting for: its upload, its download, or being
+// opened as a document. Only the item concerned draws again as that moves.
+function useBusy(item) {
+  const key = useComputed(() => (item.type === 'file' ? [openAsKey(item), downloadKey(contentUrl(item, true))].find((k) => waits.value[k]) : undefined)).value
+  useEffect(() => () => key && waits.peek()[key]?.failed && forgetWait(key), [key])
+  if (item.uploading) return { doing: 'Uploading', name: item.name, ...uploads.value[item.id] }
+  return key ? waits.value[key] : null
+}
+
+// Progress is how far that is, in place; after a failure, Retry (why it
+// failed is under the name, which has the room).
+function Progress({ w }) {
+  if (w.failed) return <button type="button" class="wait-do" onClick={(e) => { e.preventDefault(); e.stopPropagation(); w.retry() }}>Retry</button>
+  const part = progressOf(w)
   return (
-    <span class="upl" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={'Uploading ' + item.name}>
-      <span class="upl-bar"><span style={{ width: pct + '%' }} /></span>
-      <span class="upl-pct">{pct}%</span>
+    <span class="upl" title={doingOf(w)}>
+      <Bar part={part} label={`${doingOf(w)} ${w.name}`} />
+      <span class="upl-pct">{part === null ? loadedOf(w) : Math.floor(part * 100) + '%'}</span>
     </span>
   )
 }
@@ -630,7 +664,7 @@ function RowMenu({ item, menu }) {
   return (
     <span class="c-menu" onClick={(e) => { e.preventDefault(); e.stopPropagation() }}>
       {item.uploading
-        ? <IconButton icon={X} label="Cancel upload" onClick={() => cancelUpload(item.id)} />
+        ? <IconButton icon={X} label={uploads.value[item.id]?.failed ? 'Remove' : 'Cancel upload'} onClick={() => cancelUpload(item.id)} />
         : <Menu align="right" trigger={<IconButton icon={MoreHorizontal} label="More" />} items={menu} />}
     </span>
   )
@@ -638,15 +672,18 @@ function RowMenu({ item, menu }) {
 
 function Row({ item, me, picked, drop, onPick, onClick, menu, drag }) {
   const owner = peopleById.value[item.owner]
+  const w = useBusy(item)
   const Tag = item.uploading || (item.trashed && item.type !== 'file') ? 'div' : 'a' // a file in the trash can still be looked at
   return (
     <Tag class={cx('list-row drive-row hover', picked && 'picked', drop && 'drop')} href={Tag === 'a' ? itemHref(item) : undefined} data-key={item.key} tabIndex={Tag === 'a' ? undefined : 0} onClick={onClick} onPointerEnter={() => warmFile(item)} {...drag}>
       <Pick picked={picked} onPick={onPick} name={item.name} />
       <ItemIcon item={item} />
-      <span class="grow ellipsis name">{item.name}</span>
+      {w?.failed
+        ? <span class="grow drive-failed"><span class="ellipsis name">{item.name}</span><span class="drive-why">{w.failed}</span></span>
+        : <span class="grow ellipsis name">{item.name}</span>}
       {isShared(item) && <Users size={15} class="muted" aria-label="Shared" />}
-      {!item.uploading && <span class="muted ellipsis c-owner">{item.owner === me ? 'You' : owner?.name}</span>}
-      {item.uploading ? <span class="c-when c-up"><Progress item={item} /></span> : <span class="muted c-when" title={whenFull(item.updated * 1000)}>{when(item.updated * 1000)}</span>}
+      {!w && <span class="muted ellipsis c-owner">{item.owner === me ? 'You' : owner?.name}</span>}
+      {w ? <span class="c-when c-up"><Progress w={w} /></span> :<span class="muted c-when" title={whenFull(item.updated * 1000)}>{when(item.updated * 1000)}</span>}
       <span class="muted c-size">{item.type === 'file' ? bytes(item.size) : item.type === 'doc' ? docKinds[item.kind]?.name || '' : ''}</span>
       <RowMenu item={item} menu={menu} />
     </Tag>
@@ -654,18 +691,20 @@ function Row({ item, me, picked, drop, onPick, onClick, menu, drag }) {
 }
 
 function Tile({ item, picked, drop, onPick, onClick, menu, drag }) {
+  const w = useBusy(item)
   const Tag = item.uploading || (item.trashed && item.type !== 'file') ? 'div' : 'a' // a file in the trash can still be looked at
   const thumb = item.type === 'file' && !item.uploading && fileType(item) === 'image' && item.size < 6 << 20
   return (
     <Tag class={cx('ftile', picked && 'picked', drop && 'drop')} href={Tag === 'a' ? itemHref(item) : undefined} data-key={item.key} tabIndex={Tag === 'a' ? undefined : 0} onClick={onClick} onPointerEnter={() => warmFile(item)} {...drag}>
       <span class="ftile-art">
-        {thumb ? <img src={contentUrl(item)} alt="" loading="lazy" draggable={false} /> : <ItemIcon item={item} size={30} />}
+        {thumb ? <img src={contentUrl(item)} alt="" loading="lazy" draggable={false} onLoad={() => pictureHere(contentUrl(item))} />: <ItemIcon item={item} size={30} />}
         <Pick picked={picked} onPick={onPick} name={item.name} />
       </span>
       <span class="ftile-foot">
         <span class="grow" style={{ minWidth: 0 }}>
           <span class="ellipsis name" title={item.name}>{item.name}</span>
-          {item.uploading ? <Progress item={item} /> : <span class="sub ellipsis">{item.type === 'file' ? bytes(item.size) + ' · ' : ''}{when(item.updated * 1000)}</span>}
+          {w?.failed && <span class="drive-why">{w.failed}</span>}
+          {w ? <Progress w={w} /> : <span class="sub ellipsis">{item.type === 'file' ? bytes(item.size) + ' · ' : ''}{when(item.updated * 1000)}</span>}
         </span>
         <RowMenu item={item} menu={menu} />
       </span>
@@ -804,18 +843,52 @@ blockquote{margin:12px 0;padding-left:14px;border-left:3px solid ${v('--line-str
 }
 
 // PdfBody is the PDF viewer, whose code loads while the app is idle
-// (lib/pdf.js); in the rare case it is not in yet, the frame stays put.
+// (lib/pdf.js); in the rare case it is not in yet, this waits for it.
 function PdfBody(props) {
   const m = viewer.value
-  useEffect(() => { if (!m) loadViewer() }, [m])
-  return m ? <m.PdfPages {...props} /> : <div class="preview-stage" />
+  const [failed, setFailed] = useState(false)
+  const load = () => {
+    setFailed(false)
+    loadViewer().catch(() => setFailed(true))
+  }
+  useEffect(() => { if (!m) load() }, [m])
+  if (m) return <m.PdfPages {...props} />
+  return <div class="preview-stage">{failed ? <Failed why={LOST} onRetry={load} /> : <Loading from={props.cacheKey} name={props.name} />}</div>
+}
+
+const LOST = 'The connection was lost.'
+
+// Media plays a film or a sound, which the browser downloads as it plays.
+function Media({ item, src, film }) {
+  const [state, setState] = useState('') // '', 'ready', 'failed'
+  const [attempt, setAttempt] = useState(0)
+  const on = { src, controls: true, autoplay: true, onLoadedMetadata: () => setState('ready'), onError: () => setState('failed') }
+  if (state === 'failed') {
+    return <div class="preview-stage"><Failed why="This couldn't be played. The connection may be lost, or this browser can't play this kind of file." onRetry={() => { setState(''); setAttempt((n) => n + 1) }} /></div>
+  }
+  return (
+    <div class="preview-stage">
+      {film ? <video key={attempt} {...on} playsInline /> : <div class="preview-audio"><ItemIcon item={item} size={34} /><audio key={attempt} {...on} /></div>}
+      {!state && <Loading name={item.name} class="loading-over" />}
+    </div>
+  )
 }
 
 const IMAGE_ZOOMS = [0.1, 0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3, 4, 6, 8]
 
 // ImageView shows a picture fitted to the window; it zooms with the buttons,
 // + and - (0 fits it again), or a click, and scrolls when larger than the view.
-function ImageView({ src, name }) {
+function ImageView({ src, name, bytes: weight, load }) {
+  const [url, setUrl] = useState(() => (src.startsWith('blob:') ? src : pictures.get(src)?.done ? pictures.get(src).url : ''))
+  const [failed, setFailed] = useState(null) // { why, again: worth another try }
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    if (url) return
+    let live = true
+    const p = loadPicture(src, weight, 'high', load)
+    p.ready.then(() => live && setUrl(p.url), (e) => live && setFailed({ why: e.message, again: true }))
+    return () => { live = false }
+  }, [src, attempt])
   const img = useRef()
   const [zoom, setZoom] = useState(null) // null: fitted
   const [fit, setFit] = useState(1) // the scale fitting shows it at
@@ -847,10 +920,24 @@ function ImageView({ src, name }) {
     return () => removeEventListener('resize', measure)
   }, [zoom])
   const style = zoom !== null && size ? { width: size.w * zoom + 'px', height: size.h * zoom + 'px' } : undefined
+  // Evicted or not a picture after all: asked for once more, then given up on.
+  const broken = () => {
+    pictures.delete(src)
+    if (attempt) return setFailed({ why: "This picture can't be shown here. Download it to open it on your device." })
+    setUrl('')
+    setAttempt(1)
+  }
+  const retry = () => {
+    setFailed(null)
+    setAttempt((n) => n + 1)
+  }
+  if (failed?.again) return <div class="preview-stage"><Failed why={failed.why} onRetry={retry} /></div>
+  if (failed) return <div class="preview-stage"><Empty icon={FileImage} title={failed.why} text={name} /></div>
+  if (!url) return <div class="preview-stage"><Loading from={src} name={name} /></div>
   return (
     <div class="img-view">
       <div class={cx('img-stage', zoom === null ? 'fit' : 'zoomed')} data-ready={size ? '1' : undefined}>
-        <img ref={img} src={src} alt={name} style={style}
+        <img ref={img} src={url} alt={name} style={style} onError={broken}
           onLoad={(e) => { setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight }); measure() }}
           onClick={() => setZoom(zoom === null ? (fit < 1 ? 1 : Math.min(8, fit * 2)) : null)} />
       </div>
@@ -883,26 +970,30 @@ const typeName = (item) => typeNames[extOf(item.name)] || (extOf(item.name) ? ex
 // PreviewBody shows one file. src is where its content comes from, so the
 // same view serves the drive, a public link and a mail attachment.
 // turnPages: the left and right arrows are free to turn a PDF's pages.
-export function PreviewBody({ item, src, download, turnPages = false }) {
+export function PreviewBody({ item, src, download, load, turnPages = false }) {
   const type = fileType(item)
   const textual = type === 'text' || type === 'markdown'
   const converted = shownConverted(item)
   // A conversion made ahead (warmFile) is in the first frame.
   const [text, setText] = useState(() => (converted ? preparedNow(src)?.html ?? null : null))
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState('') // why
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (converted && preparedNow(src)) return setText(preparedNow(src).html)
     setText(null)
-    setFailed(false)
-    if (textual) fetchText(src).then(setText, () => setFailed(true))
-    if (converted) prepare(item, src).then((p) => setText(p.html), () => setFailed(true))
-  }, [src, textual, converted])
-  if (type === 'image') return <ImageView src={src} name={item.name} />
-  if (type === 'video') return <div class="preview-stage"><video src={src} controls autoplay playsInline /></div>
-  if (type === 'audio') return <div class="preview-stage"><div class="preview-audio"><ItemIcon item={item} size={34} /><audio src={src} controls autoplay /></div></div>
-  if (type === 'pdf') return <PdfBody src={src} cacheKey={pdfKey(src, item.updated)} name={item.name} download={download} turnPages={turnPages} />
-  if ((textual || converted) && !failed) {
-    if (text === null) return <div class="preview-stage" />
+    setFailed('')
+    let live = true
+    const fail = (e) => live && setFailed(e.message || "This file couldn't be shown.")
+    if (textual) fetchText(src, item.size).then((t) => live && setText(t), fail)
+    if (converted) prepare(item, src).then((p) => live && setText(p.html), fail)
+    return () => { live = false }
+  }, [src, textual, converted, attempt])
+  if (type === 'image') return <ImageView src={src} name={item.name} bytes={item.size} load={load} />
+  if (type === 'video' || type === 'audio') return <Media item={item} src={src} film={type === 'video'} />
+  if (type === 'pdf') return <PdfBody src={src} cacheKey={pdfKey(src, item.updated)} name={item.name} size={item.size} download={download} turnPages={turnPages} />
+  if (textual || converted) {
+    if (failed) return <div class="preview-stage"><Failed why={failed} onRetry={() => { setFailed(''); setAttempt((n) => n + 1) }} /></div>
+    if (text === null) return <div class="preview-stage"><Loading from={src} name={item.name} /></div>
     if (converted || type === 'markdown') {
       return <iframe class="preview-frame" title={item.name} sandbox={FRAME_SANDBOX} srcdoc={framed(converted ? text : markdownToHtml(text))} />
     }
@@ -956,11 +1047,11 @@ function Preview({ item, siblings, onShare, onOpenAs }) {
         </div>
         {siblings.length > 1 && <IconButton icon={ChevronLeft} label="Previous" disabled={!prev} onClick={() => navigate(itemHref(prev), { replace: true })} />}
         {siblings.length > 1 && <IconButton icon={ChevronRight} label="Next" disabled={!next} onClick={() => navigate(itemHref(next), { replace: true })} />}
-        {as && <Button icon={ExternalLink} onClick={onOpenAs}><span class="wide-only">{'Open as ' + docKinds[as].name.toLowerCase()}</span></Button>}
+        {as && <Button class="has-over" icon={ExternalLink} onClick={onOpenAs}><span class="wide-only">{'Open as ' + docKinds[as].name.toLowerCase()}</span><WaitOver k={openAsKey(item)} /></Button>}
         {item.trashed
           ? item.role === 'owner' && <Button icon={RotateCcw} onClick={() => trashItem(item, false)}><span class="wide-only">Restore</span></Button>
           : <Button icon={item.role === 'owner' ? Share2 : Users} onClick={onShare}><span class="wide-only">{item.role === 'owner' ? 'Share' : 'Who has access'}</span></Button>}
-        <a class="btn btn-primary" href={contentUrl(item, true)} download={item.name}><Download size={16} /><span class="wide-only">Download</span></a>
+        <DownloadLink class="btn btn-primary" href={contentUrl(item, true)} name={item.name} size={item.size}><Download size={16} /><span class="wide-only">Download</span></DownloadLink>
       </header>
       <PreviewBody key={item.id} item={item} src={contentUrl(item)} download={contentUrl(item, true)} />
     </div>
@@ -1015,9 +1106,11 @@ export function AttachmentPreview() {
         {list.length > 1 && <IconButton icon={ChevronRight} label="Next (→)" disabled={at === list.length - 1} onClick={() => step(1)} />}
       </header>
       <div class="preview-body">
-        <PreviewBody key={cur.src} item={item} src={cur.src} download={cur.download} turnPages={list.length === 1} />
+        <PreviewBody key={cur.src} item={item} src={cur.src} download={cur.download} load={cur.load} turnPages={list.length === 1} />
         <div class="preview-float" onMouseDown={keepFocus}>
-          <a class="btn btn-primary" href={cur.download} download={item.name} aria-label="Download" title={'Download ' + item.name}><Download size={16} /><span class="wide-only">Download</span></a>
+          {cur.save
+            ? <Button kind="primary" class="has-over" icon={Download} aria-label="Download" title={'Download ' + item.name} onClick={cur.save.run}><span class="wide-only">Download</span><WaitOver k={cur.save.key} /></Button>
+            : <DownloadLink class="btn btn-primary" href={cur.download} name={item.name} size={item.size} aria-label="Download" title={'Download ' + item.name}><Download size={16} /><span class="wide-only">Download</span></DownloadLink>}
         </div>
       </div>
     </div>

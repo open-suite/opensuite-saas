@@ -8,7 +8,9 @@ import { demoOutside, toast, user } from '../lib/store.js'
 import { own, boxFor, myGroups, splitAddrs, addrText } from '../lib/mail.js'
 import { cx, bytes } from '../lib/util.js'
 import { mailNodes } from '../lib/mail-html.js'
-import { Avatar, Button, IconButton } from '../ui.jsx'
+import { uploadKey } from '../lib/mail-drafts.js'
+import { progressOf, underWay } from '../lib/progress.js'
+import { Avatar, Bar, Button, IconButton } from '../ui.jsx'
 import { suggest } from '../lib/contacts.js'
 import { useBack } from '../lib/router.js'
 import { beforeUpdate } from '../lib/update.js'
@@ -151,6 +153,13 @@ function useKeyboardFit(root) {
       vv.removeEventListener('scroll', fit)
     }
   }, [])
+}
+
+// Uploading is how far an attachment's upload is, in its chip: a component
+// of its own, so the window is not drawn again as it moves.
+function Uploading({ f }) {
+  const part = progressOf({ from: uploadKey(f.fid) })
+  return <span class="muted">{part === null ? 'Uploading' : Math.floor(part * 100) + '%'}<Bar part={part} label={'Uploading ' + f.name} /></span>
 }
 
 export function Compose({ init, onClose, onFail, popped = false }) {
@@ -365,7 +374,7 @@ export function Compose({ init, onClose, onFail, popped = false }) {
     // Only a reply sent from the group it came to marks who answered it.
     const answers = from.group && from.group.id === answersIn.current ? f.answers : undefined
     onClose()
-    from.send({ draft, fromEmail: sender.email, fromName: sender.name, to, cc, bcc, subject: f.subject, html: `<div>${html}</div>`, text, attachments: files, inReplyTo: f.inReplyTo, references: f.references, answers, threadId: f.threadId })
+    underWay(from.send({ draft, fromEmail: sender.email, fromName: sender.name, to, cc, bcc, subject: f.subject, html: `<div>${html}</div>`, text, attachments: files, inReplyTo: f.inReplyTo, references: f.references, answers, threadId: f.threadId }), 'Sending', true)
       .then(({ queued }) => {
         // Offline, it waits in Sent and goes by itself once back online.
         toast(queued ? "You're offline. It will send when you're back online." : 'Sent')
@@ -482,7 +491,7 @@ export function Compose({ init, onClose, onFail, popped = false }) {
           <div class="atts" style={{ paddingTop: 10 }}>
             {files.map((a) => (
               <span class={cx('att', a.state === 'waiting' && 'att-waiting')} key={a.fid}>
-                <Paperclip size={14} /><span class="ellipsis">{a.name}</span><span class="muted">{a.state === 'uploading' ? 'Uploading' : a.state ? 'Not uploaded yet' : bytes(a.size)}</span>
+                <Paperclip size={14} /><span class="ellipsis">{a.name}</span>{a.state === 'uploading' ? <Uploading f={a} /> : <span class="muted">{a.state ? 'Not uploaded yet' : bytes(a.size)}</span>}
                 {a.state === 'waiting' && <button class="att-retry" onClick={() => from.drafts.retry(draft)}>Retry</button>}
                 <button class="x" aria-label="Remove" onClick={() => { from.drafts.detach(draft, a); touch() }}><X size={14} /></button>
               </span>

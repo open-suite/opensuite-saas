@@ -897,7 +897,7 @@ func (s *Server) handlePublicZip(w http.ResponseWriter, r *http.Request) {
 		}
 		f.Close()
 		if err != nil {
-			return // the zip is cut short; the browser reports a failed download
+			cutShort()
 		}
 	}
 	zw.Close()

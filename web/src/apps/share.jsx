@@ -4,11 +4,12 @@ import { useEffect, useState } from 'preact/hooks'
 import { FileText, FolderOpen, PenSquare, SendHorizontal, Share2 } from 'lucide-preact'
 import { boot, people, peopleByMx, toast } from '../lib/store.js'
 import { navigate } from '../lib/router.js'
-import { directPeer, directRoom, roomTitle, rooms, sendFile, sendText } from '../lib/matrix.js'
+import { directPeer, directRoom, roomTitle, rooms, sendMessage } from '../lib/matrix.js'
+import { outgoing } from '../lib/chat-drafts.js'
 import { uploadFiles } from '../lib/files.js'
 import { dropShared, mailShared, takeShared } from '../lib/share.js'
 import { bytes } from '../lib/util.js'
-import { Avatar, Button, Empty } from '../ui.jsx'
+import { Avatar, Button, Empty, Loading } from '../ui.jsx'
 import { listed, roomPath } from './chat.jsx'
 import './share.css'
 
@@ -36,7 +37,7 @@ export function Share() {
     }
   }, [])
 
-  if (s === undefined) return <div class="page" />
+  if (s === undefined) return <div class="page"><Loading doing="Reading what was shared" /></div>
   if (!s) return <div class="page"><Empty icon={Share2} title="Nothing to share" text="Choose Open Suite in another app's share menu, and what you share shows here." /></div>
 
   const leave = (path) => {
@@ -55,8 +56,8 @@ export function Share() {
     const files = s.files
     const body = text.trim()
     leave(roomPath(to.id))
-    for (const f of files) await sendFile(to.id, f)
-    if (body) sendText(to.id, body)
+    const ready = await outgoing(files)
+    if (body || ready.length) sendMessage(to.id, body, ready)
   }
 
   const me = boot.value.chat.userId

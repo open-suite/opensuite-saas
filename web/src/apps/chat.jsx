@@ -3,14 +3,15 @@ import {
   Plus, Paperclip, FolderOpen, SendHorizontal, Video, MoreHorizontal, UserPlus, LogOut, MessageSquare, ArrowLeft, FileDown, Bell, BellOff,
   SmilePlus, MessageSquareText, Pencil, Trash2, X,
 } from 'lucide-preact'
-import { pickFromFiles, fetchFile } from '../lib/files.js'
+import { pickFromFiles, fetchFile, contentUrl } from '../lib/files.js'
+import { during, underWay, waits, forgetWait } from '../lib/progress.js'
 import './chat.css'
 import { signal } from '@preact/signals'
 import { boot, people, peopleByMx, user, toast, meetings } from '../lib/store.js'
 import { parts, query, navigate, up, useBack } from '../lib/router.js'
 import {
   rooms, chatReady, roomTitle, directPeer, nameOf, sendText, sendMessage, retry, uploaded, markRead, sendTyping, loadOlder,
-  createRoom, inviteTo, leaveRoom, mediaUrl, shown, isDraft, directRoom, draftRoom, muted, setMuted,
+  createRoom, inviteTo, leaveRoom, mediaUrl, mediaKey, shown, isDraft, directRoom, draftRoom, muted, setMuted,
   react, editMessage, deleteMessage, loadThread, fetchEvent,
 } from '../lib/matrix.js'
 import { layout, listNames, meetCodeIn, shotBox, tileBox, lineOf, pastedFiles, keepsEnd, MEET_NOTE } from '../lib/chat-view.js'
@@ -18,10 +19,9 @@ import { drafts, draftKey, setDraftText, addFiles, removeFile, takeDraft } from 
 import { editOf, reactionGroups, threadOf, lastMine } from '../lib/chat-rel.js'
 import { QUICK, findEmoji, recentEmoji, noteEmoji } from '../lib/emoji.js'
 import { newMeeting, meetLink } from '../lib/docs.js'
-import { blobOf, inApp } from '../lib/android.js'
 import { openPreview } from '../lib/pdf.js'
 import { cx, clock, dayLabel, bytes, when, saveUrl } from '../lib/util.js'
-import { Avatar, Button, Empty, Field, IconButton, Menu, Modal, keepFocus } from '../ui.jsx'
+import { Avatar, Bar, Button, Empty, Field, IconButton, Loading, Menu, Modal, Wait, keepFocus } from '../ui.jsx'
 import { PushPrompt } from './push-prompt.jsx'
 
 export const roomPath = (id) => '/chat/' + encodeURIComponent(id)
@@ -54,24 +54,42 @@ function preview(room) {
 // Shot draws a picture from the device when it can (the sender's own copy,
 // or one already read), and holds its final size while it loads. Among
 // others in its message it is a tile.
-function Shot({ f, tile }) {
+function Shot({ f, tile, onOpen }) {
   const [src, setSrc] = useState(() => f.local || shown.get(f.url + ':t') || null)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (src || !f.url) return
     let live = true
-    mediaUrl(f.url, true).then((u) => live && setSrc(u)).catch(() => {})
+    setFailed(false)
+    mediaUrl(f.url, true).then((u) => live && setSrc(u)).catch(() => live && setFailed(true))
     return () => (live = false)
-  }, [f.url])
+  }, [f.url, attempt])
   const box = tile ? tileBox(f.w, f.h) : shotBox(f.w, f.h)
   const cls = cx('shot', tile && 'ch-tile')
-  if (!src) return <div class={cls + ' shot-wait'} role="img" aria-label={f.name} style={box || { width: 240, height: 180 }} />
-  const full = async () => {
-    const url = f.local || (await mediaUrl(f.url))
-    // The Android app has no tab to open it in: the attachment viewer.
-    if (inApp) openPreview({ at: 0, list: [{ item: { name: f.name, mime: blobOf(url)?.type, size: blobOf(url)?.size }, src: url, download: url }] })
-    else window.open(url, '_blank', 'noopener')
+  if (!src) {
+    return (
+      <div class={cls + ' shot-wait'} role={failed ? undefined : 'img'} aria-label={f.name} style={box || { width: 240, height: 180 }}>
+        {failed ? <><span>Not loaded</span><button type="button" class="wait-do" aria-label={'Retry ' + f.name} onClick={() => setAttempt((n) => n + 1)}>Retry</button></> : <Loading doing="" name={f.name} />}
+      </div>
+    )
   }
-  return <img class={cls} src={src} alt={f.name} style={box} onClick={full} />
+  return <img class={cls} src={src} alt={f.name} style={box} onClick={onOpen} />
+}
+
+// viewPics opens a message's pictures in the viewer, at the one clicked. One
+// that is not on the device yet downloads there, and shows how far it is (a
+// browser tab could only be opened before that, and would stay blank).
+function viewPics(pics, at) {
+  openPreview({
+    at,
+    list: pics.map((f) => ({
+      item: { name: f.name, mime: f.type || 'image/jpeg', size: f.size },
+      src: f.local || shown.get(f.url) || mediaKey(f.url),
+      load: () => mediaUrl(f.url, false, f.size),
+      save: { key: saveKey(f), run: () => saveFile(f) },
+    })),
+  })
 }
 
 // Files: what a message carries, pictures first, and how far they are while
@@ -82,24 +100,24 @@ function Files({ e }) {
   const part = e.pending && !e.failed ? uploaded.value[e.txn] : undefined
   return (
     <div class="ch-files">
-      {pics.length > 0 && <div class="ch-pics">{pics.map((f, i) => <Shot key={i} f={f} tile={pics.length > 1} />)}</div>}
+      {pics.length > 0 && <div class="ch-pics">{pics.map((f, i) => <Shot key={i} f={f} tile={pics.length > 1} onOpen={() => viewPics(pics, i)} />)}</div>}
       {rest.map((f, i) => (
-        <button key={i} class="att" style={{ marginTop: 4, background: 'transparent' }} onClick={() => saveFile(f)}>
-          <FileDown size={15} /><span class="ellipsis">{f.name}</span>{f.size > 0 && <span class="muted">{bytes(f.size)}</span>}
-        </button>
+        <span key={i} class="ch-file">
+          <button class="att" style={{ marginTop: 4, background: 'transparent' }} onClick={() => saveFile(f)}>
+            <FileDown size={15} /><span class="ellipsis">{f.name}</span>{f.size > 0 && <span class="muted">{bytes(f.size)}</span>}
+          </button>
+          <Wait k={saveKey(f)} class="ch-file-wait" />
+        </span>
       ))}
-      {part !== undefined && <div class="ch-up" role="progressbar" aria-label="Sending" aria-valuenow={Math.round(part * 100)}><i style={{ width: part * 100 + '%' }} /></div>}
+      {part !== undefined && <div class="ch-up"><Bar part={part < 1 ? part : null} label="Sending" /></div>}
     </div>
   )
 }
 
-async function saveFile(f) {
-  try {
-    await saveUrl(f.local || (await mediaUrl(f.url)), f.name)
-  } catch {
-    toast("That file couldn't be downloaded.", 'error')
-  }
-}
+const saveKey = (f) => 'chat-dl:' + (f.local || f.url)
+const saveFile = (f) =>
+  during(saveKey(f), { doing: 'Downloading', name: f.name, from: f.url && mediaKey(f.url) }, async () =>
+    saveUrl(f.local || (await mediaUrl(f.url, false, f.size)), f.name))
 
 function Text({ body, edited }) {
   // Links to our own meetings and documents open inside the app.
@@ -305,6 +323,7 @@ function Timeline({ room }) {
   const stick = useRef(true)
   const [older, setOlder] = useState(!!room.prev)
   const fetching = useRef(false)
+  const olderKey = 'older:' + room.id
   useStick(ref, stick)
 
   useLayoutEffect(() => {
@@ -328,16 +347,17 @@ function Timeline({ room }) {
   const onScroll = async () => {
     const el = ref.current
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-    if (el.scrollTop < 120 && older && !fetching.current) {
+    // After a failure only Retry asks again, not every scroll.
+    if (el.scrollTop < 120 && older && !fetching.current && !waits.peek()[olderKey]) {
       fetching.current = true
-      const before = el.scrollHeight
-      const more = await loadOlder(room.id).catch(() => false)
-      setOlder(more)
-      // Keep the reader's place while history is added above.
-      requestAnimationFrame(() => {
+      await during(olderKey, { doing: 'Loading earlier messages' }, async () => {
+        const before = el.scrollHeight
+        setOlder(await loadOlder(room.id))
+        // Keep the reader's place while history is added above.
+        await new Promise((r) => requestAnimationFrame(r))
         el.scrollTop += el.scrollHeight - before
-        fetching.current = false
       })
+      fetching.current = false
     }
   }
 
@@ -357,6 +377,8 @@ function Timeline({ room }) {
   }
   return (
     <div class="timeline" ref={ref} onScroll={onScroll}>
+      {/* Over the top of it, so the messages do not move. */}
+      <div class="ch-older"><Wait k={olderKey} /></div>
       <div class="ch-body">
         {room.timeline.length === 0 && <div class="note-row">This is the start of the conversation.</div>}
         {out}
@@ -374,11 +396,14 @@ function Thread({ room, rootId }) {
   const root = room.timeline.find((e) => e.id === rootId) || (fetched?.id === rootId ? fetched : null)
   const replies = room.threads?.[rootId] || []
   const close = () => up(roomPath(room.id))
+  const threadKey = 'thread:' + rootId
   useStick(ref, stick)
   useEffect(() => {
     stick.current = true
-    loadThread(room.id, rootId).catch(() => {})
-    if (!room.timeline.some((e) => e.id === rootId)) fetchEvent(room.id, rootId).then(setFetched).catch(() => {})
+    during(threadKey, { doing: 'Loading the thread' }, () => Promise.all([
+      loadThread(room.id, rootId),
+      !room.timeline.some((e) => e.id === rootId) && fetchEvent(room.id, rootId).then(setFetched),
+    ]))
   }, [room.id, rootId])
   useLayoutEffect(() => {
     if (stick.current) ref.current.scrollTop = ref.current.scrollHeight
@@ -400,6 +425,8 @@ function Thread({ room, rootId }) {
           {root && <Message room={room} e={root} first inThread />}
           {count > 0 && <div class="day">{count} {count === 1 ? 'reply' : 'replies'}</div>}
           {layout(replies).map(({ e, first }) => <Message key={e.txn || e.id} room={room} e={e} first={first} inThread />)}
+          {/* Only for what the device does not hold: otherwise it is a check behind. */}
+          {(!root || replies.length < count) && <Wait k={threadKey} class="ch-thread-wait" />}
         </div>
       </div>
       <Composer room={room} thread={rootId} />
@@ -436,6 +463,7 @@ function Waiting({ id, files }) {
 // waits here until the message is sent.
 function Composer({ room, thread }) {
   const key = draftKey(room.id, thread)
+  const fetchKey = 'chat-attach:' + key
   const { text, files } = drafts.value[key] || { text: '', files: [] }
   const ta = useRef()
   const file = useRef()
@@ -465,11 +493,7 @@ function Composer({ room, thread }) {
   const fromFiles = async () => {
     const node = await pickFromFiles({ title: 'Attach a file', action: 'Attach' })
     if (!node) return
-    try {
-      attach([await fetchFile(node)])
-    } catch (e) {
-      toast(e.message, 'error')
-    }
+    during(fetchKey, { doing: 'Attaching', name: node.name, from: contentUrl(node) }, async () => attach([await fetchFile(node)]))
   }
   const onKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -487,6 +511,7 @@ function Composer({ room, thread }) {
   return (
     <div class="composer">
       {files.length > 0 && <Waiting id={key} files={files} />}
+      <Wait k={fetchKey} names class="ch-fetch" onClose={() => forgetWait(fetchKey)} />
       <textarea ref={ta} rows={1} placeholder={thread ? 'Reply…' : 'Message ' + roomTitle(room)} value={text}
         onInput={(e) => { setDraftText(key, e.target.value); sendTyping(room.id) }}
         onKeyDown={onKeyDown}
@@ -660,13 +685,9 @@ export function Chat() {
 
       {deleting.value && <ConfirmDelete {...deleting.value} />}
       {dialog === 'new' && (
-        <PeoplePicker title="New group" action="Create" withName onClose={() => setDialog(null)} onDone={async (mxids, name) => {
+        <PeoplePicker title="New group" action="Create" withName onClose={() => setDialog(null)} onDone={(mxids, name) => {
           setDialog(null)
-          try {
-            navigate(roomPath(await createRoom(name, mxids)))
-          } catch {
-            toast("The group couldn't be created.", 'error')
-          }
+          underWay(createRoom(name, mxids), 'Creating the group').then((id) => navigate(roomPath(id)), () => toast("The group couldn't be created.", 'error'))
         }} />
       )}
       {dialog === 'leave' && room && (
@@ -675,9 +696,12 @@ export function Chat() {
         </Modal>
       )}
       {dialog === 'invite' && room && (
-        <PeoplePicker title="Add people" action="Add" exclude={Object.keys(room.members).filter((m) => room.members[m].in)} onClose={() => setDialog(null)} onDone={async (mxids) => {
+        <PeoplePicker title="Add people" action="Add" exclude={Object.keys(room.members).filter((m) => room.members[m].in)} onClose={() => setDialog(null)} onDone={(mxids) => {
           setDialog(null)
-          for (const m of mxids) await inviteTo(room.id, m).catch(() => toast("Someone couldn't be added.", 'error'))
+          const invite = async () => {
+            for (const m of mxids) await inviteTo(room.id, m).catch(() => toast("Someone couldn't be added.", 'error'))
+          }
+          underWay(invite(), 'Adding people')
         }} />
       )}
     </div>

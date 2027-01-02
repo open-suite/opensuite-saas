@@ -48,11 +48,14 @@ func (s *Server) handleMailZip(w http.ResponseWriter, r *http.Request, u *User) 
 	for i, blob := range blobs {
 		res, err := s.mailBlob(r.Context(), u, acct, blob)
 		if err != nil {
-			return // the zip is cut short; the browser reports a failed download
+			cutShort()
 		}
 		if res.StatusCode != 200 {
 			res.Body.Close()
-			continue
+			if res.StatusCode != 404 {
+				cutShort()
+			}
+			continue // no longer there
 		}
 		body := newPeeker(res.Body)
 		file, _ := fileIdentity(cleanName(names[i]), types[i], body.sniff)
@@ -62,10 +65,17 @@ func (s *Server) handleMailZip(w http.ResponseWriter, r *http.Request, u *User) 
 		}
 		res.Body.Close()
 		if err != nil {
-			return
+			cutShort()
 		}
 	}
 	zw.Close()
+}
+
+// cutShort breaks the connection of a zip that can't be finished, so the
+// browser reports a failed download. Returning would end the answer as if it
+// were whole, and leave the person with a file that doesn't open.
+func cutShort() {
+	panic(http.ErrAbortHandler)
 }
 
 // freeZipName gives a name not yet in the zip: "report.pdf", then

@@ -11,6 +11,7 @@ import { boot, confirmed, unread, user, toast } from './store.js'
 import { navigate } from './router.js'
 import { beforeUpdate } from './update.js'
 import { api } from './api.js'
+import { fetchBlob, sendBlob } from './progress.js'
 import { senderName } from './groups.js'
 import { kvGet, kvSet, kvDel, kvKeys } from './idb.js'
 import { debounce, idle, newId } from './util.js'
@@ -73,40 +74,6 @@ export const attachmentURL = (a, group, extra = '') => `/api/mail/blob/${a.blobI
 // zipURL downloads several attachments as one zip ("Download all").
 export const zipURL = (list, name, group) =>
   `/api/mail/zip/${encodeURIComponent(name)}?` + list.map((a) => `b=${encodeURIComponent(a.blobId)}&n=${encodeURIComponent(a.name || 'attachment')}&t=${encodeURIComponent(a.type || '')}`).join('&') + groupQuery(group, '&')
-
-// sendFile uploads a file. It gives up when the connection goes, or when
-// nothing has moved for a minute: on a bad line an upload can hang for ever.
-function sendFile(path, file, type) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest()
-    let idle = 0
-    const stop = () => xhr.abort()
-    const moved = () => {
-      clearTimeout(idle)
-      idle = setTimeout(stop, 60e3)
-    }
-    const fail = (status, message) => reject(Object.assign(new Error(message), { status }))
-    xhr.open('POST', path)
-    xhr.setRequestHeader('Content-Type', type)
-    xhr.upload.onprogress = moved
-    xhr.onload = () => {
-      let body = {}
-      try {
-        body = JSON.parse(xhr.responseText)
-      } catch {}
-      if (xhr.status === 200 && body.blobId) resolve(body)
-      else fail(xhr.status === 200 ? 502 : xhr.status, body.error || 'The upload failed.')
-    }
-    xhr.onerror = xhr.onabort = () => fail(0, 'The connection was lost.')
-    xhr.onloadend = () => {
-      clearTimeout(idle)
-      removeEventListener('offline', stop)
-    }
-    addEventListener('offline', stop)
-    moved()
-    xhr.send(file)
-  })
-}
 
 export async function jmap(calls, group, opts) {
   // passive: mail traffic never changes what /api/boot reports
@@ -465,16 +432,20 @@ function makeBox(group) {
 
   // putFile puts a file in this mailbox, for a message to carry. source is
   // { file }, { node } (one from Files) or { mail, group } (one a message
-  // carries; used as it is in its own mailbox).
-  async function putFile({ file, node, mail, group }) {
+  // carries; used as it is in its own mailbox). onProgress is told how far
+  // it is, where it goes through this device.
+  async function putFile({ file, node, mail, group }, onProgress = () => {}) {
     if (node) return api('POST', '/api/files/' + node.id + '/to-mail' + groupQuery(box.group), {}, { passive: true })
+    let down = 0 // of another mailbox's file: it comes here first
     if (mail) {
       if ((group || '') === (box.group?.id || '')) return mail
-      const res = await api('GET', attachmentURL(mail, group && { id: group }, '&dl=1'), undefined, { raw: true })
-      file = new File([await res.blob()], mail.name || 'attachment', { type: mail.type })
+      const { blob } = await fetchBlob(attachmentURL(mail, group && { id: group }, '&dl=1'), { size: mail.size, onProgress: (n, total) => onProgress(n, total * 2) })
+      file = new File([blob], mail.name || 'attachment', { type: mail.type })
+      down = blob.size
     }
     const type = file.type || 'application/octet-stream'
-    const { blobId } = await sendFile('/api/mail/upload' + groupQuery(box.group), file, type)
+    const { blobId } = await sendBlob('/api/mail/upload' + groupQuery(box.group), file, { type, onProgress: (n, total) => onProgress(down + n, down + total) })
+    if (!blobId) throw Object.assign(new Error('The upload failed.'), { status: 502 })
     return { blobId, type, name: file.name, size: file.size }
   }
 

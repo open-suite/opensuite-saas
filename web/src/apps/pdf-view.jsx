@@ -10,7 +10,7 @@ import * as pdfjs from 'pdfjs-dist'
 import PdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?worker'
 import './pdf.css'
 import { cachedPdf, pdfBytes } from '../lib/pdf.js'
-import { IconButton, Empty, keepFocus } from '../ui.jsx'
+import { DownloadLink, IconButton, Empty, Failed, Loading, keepFocus } from '../ui.jsx'
 
 const UNIT = 96 / 72 // CSS pixels per PDF point: zoom 1 is the page at its printed size
 const AUTO_MAX = 1.25 // "fit" never enlarges a page past this
@@ -491,12 +491,14 @@ class Pages {
 // PdfPages shows the PDF at src. cacheKey names its bytes in lib/pdf.js.
 // turnPages: the left and right arrows turn pages (where they do not already
 // move between files).
-export function PdfPages({ src, cacheKey, name, download, turnPages = true }) {
+export function PdfPages({ src, cacheKey, name, size = 0, download, turnPages = true }) {
   const scroller = useRef()
   const host = useRef()
   const view = useRef(null)
   const [, setTick] = useState(0)
-  const [failed, setFailed] = useState(null)
+  const [failed, setFailed] = useState(null) // { why, again: worth another try }
+  const [attempt, setAttempt] = useState(0)
+  const [drawn, setDrawn] = useState(false)
   const [printing, setPrinting] = useState(false)
 
   // The first page is wanted in the very next frame: no state round trip
@@ -504,8 +506,9 @@ export function PdfPages({ src, cacheKey, name, download, turnPages = true }) {
   useLayoutEffect(() => {
     let live = true
     let held = null
+    setDrawn(false)
     ;(async () => {
-      const bytes = cachedPdf(cacheKey) || (await pdfBytes(cacheKey, src))
+      const bytes = cachedPdf(cacheKey) || (await pdfBytes(cacheKey, src, 'high', size))
       if (!live) return
       held = entry(cacheKey, bytes)
       held.users++
@@ -518,12 +521,11 @@ export function PdfPages({ src, cacheKey, name, download, turnPages = true }) {
       if (!live) return
       host.current.dataset.ready = '1'
       performance.mark('os:pdf-painted')
-      setTick((t) => t + 1)
+      setDrawn(true)
     })().catch((e) => {
       if (!live) return
-      setFailed(e?.name === 'PasswordException'
-        ? 'This PDF is protected with a password. Download it to open it.'
-        : e?.message && e.status ? e.message : "This PDF couldn't be shown. Download it to open it on your device.")
+      if (e?.status !== undefined) setFailed({ why: e.message, again: true })
+      else setFailed({ why: e?.name === 'PasswordException' ? 'This PDF is protected with a password. Download it to open it.' : "This PDF couldn't be shown. Download it to open it on your device." })
     })
     return () => {
       live = false
@@ -531,7 +533,7 @@ export function PdfPages({ src, cacheKey, name, download, turnPages = true }) {
       view.current = null
       if (held) held.users--
     }
-  }, [cacheKey, src])
+  }, [cacheKey, src, attempt])
 
   useEffect(() => {
     const onKey = (e) => {
@@ -563,11 +565,14 @@ export function PdfPages({ src, cacheKey, name, download, turnPages = true }) {
       setPrinting(false)
     }
   }
+  if (failed?.again) {
+    return <div class="preview-stage"><Failed why={failed.why} onRetry={() => { setFailed(null); setAttempt((n) => n + 1) }} /></div>
+  }
   if (failed) {
     return (
       <div class="preview-stage">
-        <Empty icon={FileWarning} title={failed} text={name}>
-          {download && <a class="btn btn-primary" href={download} download={name}><Download size={16} /> Download</a>}
+        <Empty icon={FileWarning} title={failed.why} text={name}>
+          {download && <DownloadLink class="btn btn-primary" href={download} name={name} size={size}><Download size={16} /> Download</DownloadLink>}
         </Empty>
       </div>
     )
@@ -577,6 +582,7 @@ export function PdfPages({ src, cacheKey, name, download, turnPages = true }) {
       <div class="pdf-scroll" ref={scroller}>
         <div class="pdf-sheet"><div class="pdf-pages" ref={host} aria-label={name} /></div>
       </div>
+      {!drawn && <Loading from={cacheKey} name={name} class="loading-over" />}
       {v && (
         <div class="pdf-tools" onMouseDown={keepFocus}>
           <IconButton icon={ChevronUp} label="Previous page (Page Up)" disabled={v.at === 0} onClick={() => v.go(v.at - 1)} />

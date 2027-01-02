@@ -6,7 +6,7 @@
 // device, so a PDF opened once opens offline too.
 import { signal } from '@preact/signals'
 import { kvGet, kvSet, kvDel } from './idb.js'
-import { ApiError } from './api.js'
+import { fetchBlob } from './progress.js'
 import { idle } from './util.js'
 
 export const viewer = signal(null) // the viewer module, once loaded
@@ -18,6 +18,7 @@ export const pdfOpen = signal(null)
 let loading = null
 export function loadViewer() {
   loading ??= import('../apps/pdf-view.jsx').then((m) => (viewer.value = m))
+  loading.catch(() => (loading = null)) // asked for again next time
   return loading
 }
 
@@ -99,8 +100,9 @@ async function fromDevice(key) {
 
 // pdfBytes resolves to a PDF's bytes: from memory, from the device, or from
 // the server (then kept in both). priority is the fetch's: 'high' for one
-// being opened or read now, 'low' for one fetched in the background.
-export function pdfBytes(key, url, priority = 'high') {
+// being opened or read now, 'low' for one fetched in the background. size is
+// what is known of it, for how far the download is.
+export function pdfBytes(key, url, priority = 'high', size = 0) {
   const hit = mem.get(key)
   if (hit) {
     keep(key, hit)
@@ -114,9 +116,9 @@ export function pdfBytes(key, url, priority = 'high') {
       touchIndex(key, saved.byteLength)
       return saved
     }
-    const res = await fetch(url, { credentials: 'same-origin', priority })
-    if (!res.ok) throw new ApiError(res.status, res.status === 404 ? 'That file is no longer available.' : "That file couldn't be opened.")
-    const bytes = new Uint8Array(await res.arrayBuffer())
+    // Filed under its key, so a viewer opened meanwhile shows how far it is.
+    const { blob } = await fetchBlob(url, { key, size, priority })
+    const bytes = new Uint8Array(await blob.arrayBuffer())
     keep(key, bytes)
     store(key, bytes)
     return bytes
@@ -189,7 +191,7 @@ export function holdPdf(file) {
 // with draw false only fetched.
 export function prefetchPdf(key, url, size = 0, { draw = true, priority = 'high' } = {}) {
   if (size > PREFETCH_MAX) return
-  const bytes = pdfBytes(key, url, priority)
+  const bytes = pdfBytes(key, url, priority, size)
   // A background one is drawn when the browser is idle, never in the way of a click.
   const now = (f) => (priority === 'low' ? idle(f) : f())
   if (draw) Promise.all([bytes, loadViewer()]).then(([b, m]) => now(() => m.preopen(key, b)), () => {})
@@ -206,7 +208,7 @@ let drawnAhead = 0
 export function keepPdf(key, url, size = 0) {
   if (size > KEEP_MAX) return
   const draw = drawnAhead++ < 2
-  pdfBytes(key, url, 'low').then((bytes) => draw && loadViewer().then((m) => m.preopen(key, bytes)), () => {})
+  pdfBytes(key, url, 'low', size).then((bytes) => draw && loadViewer().then((m) => m.preopen(key, bytes)), () => {})
 }
 
 // openPreview shows list[at] in the overlay; the arrows step through list.
@@ -226,7 +228,7 @@ export const pdfThumbNow = (key) => thumbsDone.get(key)
 export function pdfThumb(key, url, size = 0) {
   if (size > PREFETCH_MAX) return Promise.resolve(null)
   if (!thumbs.has(key)) {
-    const p = Promise.all([pdfBytes(key, url), loadViewer()])
+    const p = Promise.all([pdfBytes(key, url, 'high', size), loadViewer()])
       .then(([bytes, m]) => m.thumbnail(key, bytes))
       .then((u) => {
         thumbsDone.set(key, u)

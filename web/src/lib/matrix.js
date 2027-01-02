@@ -4,6 +4,7 @@
 import { signal } from '@preact/signals'
 import { boot, patchBoot, peopleByMx, unread } from './store.js'
 import { get, post } from './api.js'
+import { fetchBlob, sendBlob } from './progress.js'
 import { kvGet, kvSet, kvDel } from './idb.js'
 import { debounce, idle } from './util.js'
 import { beforeUpdate } from './update.js'
@@ -509,22 +510,30 @@ async function upload(f, onProgress) {
   for (let again = true; ; again = false) {
     await held
     const token = boot.value?.chat?.token
-    const xhr = new XMLHttpRequest()
-    await new Promise((resolve, reject) => {
-      xhr.open('POST', '/_matrix/media/v3/upload?filename=' + encodeURIComponent(f.name))
-      xhr.setRequestHeader('Authorization', 'Bearer ' + token)
-      xhr.setRequestHeader('Content-Type', f.type || 'application/octet-stream')
-      xhr.upload.onprogress = (e) => onProgress(e.loaded)
-      xhr.onload = resolve
-      xhr.onerror = xhr.onabort = () => reject(new Error('chat upload'))
-      xhr.send(f.file)
-    })
-    if (xhr.status === 401 && again) {
+    try {
+      const { content_uri } = await sendBlob('/_matrix/media/v3/upload?filename=' + encodeURIComponent(f.name), f.file, {
+        type: f.type || 'application/octet-stream', headers: { Authorization: 'Bearer ' + token }, onProgress,
+      })
+      return content_uri
+    } catch (e) {
+      if (e.status !== 401 || !again) throw e
       await renew(token)
-      continue
     }
-    if (xhr.status !== 200) throw new Error('chat ' + xhr.status)
-    return JSON.parse(xhr.responseText).content_uri
+  }
+}
+
+// fetchMedia downloads a file whole, with how far it is under mediaKey.
+export const mediaKey = (mxc) => 'chat:' + mxc
+async function fetchMedia(path, mxc, size) {
+  for (let again = true; ; again = false) {
+    await held
+    const token = boot.value?.chat?.token
+    try {
+      return (await fetchBlob(path, { key: mediaKey(mxc), size, headers: { Authorization: 'Bearer ' + token } })).blob
+    } catch (e) {
+      if (e.status !== 401 || !again) throw e
+      await renew(token)
+    }
   }
 }
 
@@ -759,7 +768,7 @@ const media = new Map() // key -> promise of an object URL
 export const shown = new Map() // key -> object URL, once ready
 const MEDIA_CACHE = 'os-chat-media' // wiped on sign-out by wipeDevice
 
-export function mediaUrl(mxc, thumb) {
+export function mediaUrl(mxc, thumb, size = 0) {
   const key = mxc + (thumb ? ':t' : '')
   if (!media.has(key)) {
     const [rawServer, rawId] = mxc.replace('mxc://', '').split('/')
@@ -773,7 +782,7 @@ export function mediaUrl(mxc, thumb) {
       .then(async (c) => {
         const hit = await c?.match(path)
         if (hit) return hit.blob()
-        const blob = await mx('GET', path, undefined, 'blob')
+        const blob = thumb ? await mx('GET', path, undefined, 'blob') : await fetchMedia(path, mxc, size)
         c?.put(path, new Response(blob, { headers: { 'Content-Type': blob.type } })).catch(() => {})
         return blob
       })

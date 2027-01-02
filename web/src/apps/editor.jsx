@@ -20,12 +20,14 @@ import {
 import './editor.css'
 import { user, docs, upsertDoc, toast, docsKnown } from '../lib/store.js'
 import { navigate, back, backLabel, escapeUnused } from '../lib/router.js'
-import { api, post } from '../lib/api.js'
+import { post } from '../lib/api.js'
+import { during, fetchBlob } from '../lib/progress.js'
+import { addingImage } from '../lib/pictures.js'
 import { syncFiles } from '../lib/files.js'
 import { DocSocket, fetchState } from '../lib/sync.js'
 import { findDoc, renameDoc, trashDoc, convert, whenCreated, isFresh } from '../lib/docs.js'
 import { colorFor, cx, debounce, download as saveFile, pickFile, newId, idle } from '../lib/util.js'
-import { Avatar, Button, Empty, IconButton, Menu, Modal, Popover, Swatches, inkColors, markColors, keepFocus } from '../ui.jsx'
+import { Arriving, Avatar, Button, Empty, IconButton, Menu, Modal, Popover, Swatches, inkColors, markColors, keepFocus } from '../ui.jsx'
 import { MenuBar } from '../menubar.jsx'
 import { ShareDialog, copyDoc } from './docs.jsx'
 import { suggestKey, isSuggesting, setSuggesting } from './doc-marks.js'
@@ -52,10 +54,11 @@ function clientIds(update) {
   return ids
 }
 
-async function uploadImage(file) {
-  const res = await api('POST', '/api/blobs?name=' + encodeURIComponent(file.name), file, { type: file.type })
-  return res.url
-}
+// addPicture uploads a picture and puts it where the caret is then.
+const addPicture = (editor, file) => addingImage(file, (src) => {
+  if (editor.isDestroyed) return toast(`“${file.name}” was not added: the document was closed before it was uploaded.`, 'error')
+  editor.chain().focus().setImage({ src, alt: file.name }).run()
+})
 
 // Documents recently used on this device, held in memory so that opening one
 // paints its content in the same frame as the click.
@@ -284,13 +287,7 @@ function openDocument(id, element, me, role, onChange) {
   function insertFiles(files) {
     const images = files.filter((f) => f.type.startsWith('image/'))
     if (!images.length) return false
-    images.forEach(async (f) => {
-      try {
-        editor.chain().focus().setImage({ src: await uploadImage(f), alt: f.name }).run()
-      } catch (e) {
-        toast(e.message, 'error')
-      }
-    })
+    images.forEach((f) => addPicture(editor, f))
     return true
   }
 
@@ -477,15 +474,22 @@ function openDocument(id, element, me, role, onChange) {
 }
 
 
-// A downloaded copy carries its pictures inside.
-async function inlinePictures(html) {
+// A downloaded copy carries its pictures inside. One the server no longer has
+// is left out, as it is on the page; one that could not be fetched fails the
+// download, which would otherwise be a copy quietly missing it.
+async function inlinePictures(html, onProgress) {
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  for (const img of doc.querySelectorAll('img[src^="/api/blobs/"]')) {
+  const all = [...doc.querySelectorAll('img[src^="/api/blobs/"]')]
+  for (const [i, img] of all.entries()) {
+    onProgress(i, all.length)
     try {
-      const blob = await (await fetch(img.getAttribute('src'))).blob()
+      const { blob } = await fetchBlob(img.getAttribute('src'))
       img.setAttribute('src', await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob) }))
-    } catch {}
+    } catch (e) {
+      if (e.status !== 404) throw e
+    }
   }
+  if (all.length) onProgress(all.length, all.length)
   return '<!doctype html>' + doc.documentElement.outerHTML
 }
 
@@ -794,31 +798,23 @@ export default function EditorView({ id }) {
   }
   const others = s ? [...s.awareness.getStates().entries()].filter(([cid, st]) => cid !== s.awareness.clientID && st.user).map(([, st]) => st.user) : []
   const unique = [...new Map(others.map((u) => [u.id, u])).values()]
-  const status = !s ? '' : s.state.offline ? 'Offline · saved on this device' : s.saved() ? 'Saved' : 'Saving…'
+  const status = !s || s.state.loading ? '' : s.state.offline ?'Offline · saved on this device' : s.saved() ? 'Saved' : 'Saving…'
   const title = doc.title
   const page = s ? readPage(s.ydoc) : pageDefaults
   const shownPage = past ? readPage(past.ydoc) : page
 
-  const download = async (fmt) => {
-    try {
-      const target = fmt === 'md' ? 'markdown' : fmt === 'html' ? 'html' : 'word'
-      const html = await inlinePictures(exportCopy(editor.getHTML(), { page, title: title || 'Untitled', target }))
-      const name = `${title || 'Untitled'}.${fmt}`
-      if (fmt === 'html') return saveFile(new Blob([html], { type: 'text/html' }), name)
-      const res = await convert('html', fmt, new Blob([html]))
-      saveFile(await res.blob(), name)
-    } catch (e) {
-      toast(e.message, 'error')
-    }
+  const download = (fmt) => {
+    const name = `${title || 'Untitled'}.${fmt}`
+    const target = fmt === 'md' ? 'markdown' : fmt === 'html' ? 'html' : 'word'
+    const copy = exportCopy(editor.getHTML(), { page, title: title || 'Untitled', target })
+    return during(`export:${id}:${fmt}`, { doing: 'Exporting', name, place: 'toast' }, async (on) => {
+      const html = await inlinePictures(copy, on)
+      saveFile(fmt === 'html' ? new Blob([html], { type: 'text/html' }) : await convert('html', fmt, new Blob([html]), on), name)
+    })
   }
   const addImage = async () => {
     const f = await pickFile('image/*')
-    if (!f) return
-    try {
-      editor.chain().focus().setImage({ src: await uploadImage(f), alt: f.name }).run()
-    } catch (e) {
-      toast(e.message, 'error')
-    }
+    if (f) addPicture(editor, f)
   }
   const clearFormatting = () => {
     // Formatting only: comments and suggestions on the text stay.
@@ -947,6 +943,7 @@ export default function EditorView({ id }) {
               <div class="doc-past" ref={pastHost} />
             </Page>
           </div>
+          {s?.state.loading && !past && <Arriving kind="document" offline={s.state.offline} />}
           {editor && !past && showCount && !s.state.loading && <WordFoot editor={editor} tick={tick} onClick={() => setDialog('count')} />}
           {editor && find && <FindBar editor={editor} tick={tick} replace={find.replace} canReplace={editable} onClose={() => setFind(null)} />}
           {editor && fnPos !== null && <FootnoteBox key={fnPos} editor={editor} pos={fnPos} box={main.current} canEdit={editable}
