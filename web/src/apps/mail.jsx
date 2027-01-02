@@ -149,8 +149,14 @@ function MessageBody({ email, group, reader }) {
     const fit = () => {
       const now = f.parentElement.clientWidth - 32 // .msg-body's padding
       if (now !== room) scale = fitFrame(f, (room = now))
-      const height = Math.max(40, d.documentElement.scrollHeight)
+      let height = Math.max(40, d.documentElement.scrollHeight)
       f.style.height = height + 'px'
+      // scrollHeight is in whole pixels and may leave out the last fraction of
+      // one. A frame that much too short scrolls by it, and on a phone takes
+      // the whole flick while the page stands still.
+      const w = f.contentWindow
+      w.scrollTo({ top: 1, left: w.scrollX, behavior: 'instant' })
+      if (w.scrollY > 0) f.style.height = ++height + 'px'
       f.style.marginBottom = scale < 1 ? height * (scale - 1) + 'px' : ''
     }
     fit()
