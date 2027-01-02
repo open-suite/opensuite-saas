@@ -34,6 +34,7 @@ type apiOp struct {
 	Desc         string
 	Write        bool // changes something: refused to read-only tokens
 	Admin        bool // administrators only
+	Keys         bool // handles credentials: with Admin, never for connected apps
 	Params       []apiParam
 	Body         js     // a JSON request body (an object), or nil
 	Raw          string // instead of Body: the request body is raw bytes, described here
@@ -125,6 +126,10 @@ func (s *Server) permit(w http.ResponseWriter, op *apiOp, u *User, g *Grant) boo
 		fail(w, 403, "This token can only read. Create one with full access to make changes.")
 		return false
 	}
+	if g.barred(op) {
+		fail(w, 403, "Connected apps can't manage the organisation or its API tokens. Do this in Open Suite, or use an API token.")
+		return false
+	}
 	if op.Admin && !u.isAdmin() {
 		fail(w, 403, "administrators only")
 		return false
@@ -202,11 +207,11 @@ func (s *Server) accountOps() []*apiOp {
 	return []*apiOp{
 		{Method: "GET", Path: "/api/v1/me", ID: "get_me", Tag: "Account", Summary: "Who am I",
 			Desc: "The member the credentials act as, their organisation and its plan. A good first call.", Result: me, H: s.handleMe},
-		{Method: "GET", Path: "/api/v1/tokens", ID: "list_tokens", Tag: "Account", Summary: "List my API tokens",
+		{Method: "GET", Path: "/api/v1/tokens", ID: "list_tokens", Tag: "Account", Summary: "List my API tokens", Keys: true,
 			Desc: "Your tokens and connected apps. Secrets are never shown again after creation.", Result: list(ref("Token")), H: s.handleTokenList},
-		{Method: "POST", Path: "/api/v1/tokens", ID: "create_token", Tag: "Account", Summary: "Create an API token", Write: true,
+		{Method: "POST", Path: "/api/v1/tokens", ID: "create_token", Tag: "Account", Summary: "Create an API token", Write: true, Keys: true,
 			Desc: "A token acts as you, with your permissions. The secret is in this response only.", Body: tokenBody, Result: ref("Token"), H: s.handleTokenCreate},
-		{Method: "DELETE", Path: "/api/v1/tokens/{id}", ID: "revoke_token", Tag: "Account", Summary: "Revoke an API token or connected app", Write: true,
+		{Method: "DELETE", Path: "/api/v1/tokens/{id}", ID: "revoke_token", Tag: "Account", Summary: "Revoke an API token or connected app", Write: true, Keys: true,
 			Params: []apiParam{pathParam("id", "Token id.")}, Result: okResult, H: s.handleTokenRevoke},
 		{Method: "GET", Path: "/api/v1/people", ID: "list_people", Tag: "People", Summary: "List the organisation's people",
 			Desc:   "Everyone in your organisation, agents included, sorted by name.",

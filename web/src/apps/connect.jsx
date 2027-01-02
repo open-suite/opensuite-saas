@@ -2,7 +2,7 @@
 // app (Claude, ChatGPT) use their account. A separate chunk: none of it is
 // needed to paint the suite (see `Connect` in account.jsx).
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { KeyRound, Plug, Plus, Copy, Trash2, Check } from 'lucide-preact'
+import { KeyRound, Plug, Plus, Copy, Trash2, Check, ExternalLink } from 'lucide-preact'
 import { user, toast } from '../lib/store.js'
 import { query } from '../lib/router.js'
 import { get, post, del } from '../lib/api.js'
@@ -144,35 +144,74 @@ function ConfirmRevoke({ t, onClose, onConfirm }) {
 // The shared demo login makes no tokens and connects no apps (server/demo.go).
 const demoNoTokens = "API tokens and connected apps aren't available in the public demo: they would keep working after your visit, for whoever made them. Sign up for your own organisation to use the API."
 
-// Your account → API tokens.
+// Claude's own address for adding a connector, with the name and address
+// filled in (claude.com/docs/connectors/building/directory-vs-custom). The
+// person still confirms there, and allows the connection here (Consent).
+const claudeLink = (mcp) => 'https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=' + encodeURIComponent('Open Suite') + '&connectorUrl=' + encodeURIComponent(mcp)
+
+// Your account → Connect Claude. /account?connect opens on it, so the steps
+// can be sent to someone as a link.
+function ConnectClaude({ apps, onRevoke }) {
+  const mcp = location.origin + '/mcp'
+  const card = useRef()
+  useLayoutEffect(() => {
+    if (query.value === '?connect') card.current.scrollIntoView()
+  }, [])
+  return (
+    <div class="card" id="claude" ref={card} style={{ marginBottom: 16 }}>
+      <div class="card-head"><h2>Connect Claude</h2></div>
+      <div class="cn-body">
+        <p class="muted">Claude can then read and write your documents, mail and calendar here when you ask it to: “Save this recipe book to Open Suite and email it to Al.”</p>
+        {user.value.demo ? <div class="demo-note">{demoNoTokens}</div> : (
+          <>
+            <ol class="cn-steps">
+              <li>Press <b>Add to Claude</b>. Claude opens in your browser with everything filled in; confirm there.</li>
+              <li>Press <b>Connect</b> in Claude. You come back here: press <b>Allow</b>.</li>
+              <li>Ask for what you want in any chat, on the web or in the desktop app, signed in to Claude with the same account.</li>
+            </ol>
+            <div><a class="btn btn-primary" href={claudeLink(mcp)} target="_blank" rel="noopener"><ExternalLink size={16} /> Add to Claude</a></div>
+            <p class="muted cn-small">If your company has a Claude Team or Enterprise plan, an owner of that plan adds it once, then everyone presses Connect.</p>
+            <Field label="Address, for adding it by hand or to another assistant such as ChatGPT">
+              <div class="row">
+                <input class="input grow cn-mono" readOnly value={mcp} onFocus={select} aria-label="Connector address" />
+                <Button icon={Copy} onClick={() => copy(mcp)}>Copy</Button>
+              </div>
+            </Field>
+            <p class="muted cn-small">Mail from strangers can contain text written to trick an assistant. Keep Claude asking before it sends anything, or untick Allow changes when you connect and it can only read.</p>
+          </>
+        )}
+      </div>
+      {apps.map((t) => <TokenRow key={t.id} t={t} onRevoke={onRevoke} />)}
+    </div>
+  )
+}
+
+// Your account → Connect Claude, and API tokens: one list on the server.
 export function Tokens() {
   const base = '/api/v1/tokens'
   const { items, load, revoke } = useTokens(base)
   const [dialog, setDialog] = useState(null)
-  const mcp = location.origin + '/mcp'
   const demo = user.value.demo
+  const ask = (t) => setDialog({ type: 'revoke', t })
+  const tokens = items?.filter((t) => t.kind !== 'connection')
   return (
+    <>
+    <ConnectClaude apps={items?.filter((t) => t.kind === 'connection') || []} onRevoke={ask} />
     <div class="card" style={{ marginBottom: 16 }}>
       <div class="card-head">
         <h2>API tokens</h2>
         {!demo && <Button icon={Plus} onClick={() => setDialog({ type: 'create' })}>New token</Button>}
       </div>
-      <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 14, borderBottom: '1px solid var(--line)' }}>
+      <div class="cn-body">
         <p class="muted">A token lets a script or another app use Open Suite as you. <a href={DOCS} target="_blank" rel="noopener">API documentation</a></p>
-        {demo ? <div class="demo-note">{demoNoTokens}</div> : (
-          <Field label="Connect Claude or ChatGPT" hint="Add this address as a connector in the app, then allow it here when asked.">
-            <div class="row">
-              <input class="input grow cn-mono" readOnly value={mcp} onFocus={select} aria-label="Connector address" />
-              <Button icon={Copy} onClick={() => copy(mcp)}>Copy</Button>
-            </div>
-          </Field>
-        )}
+        {demo && <div class="demo-note">{demoNoTokens}</div>}
       </div>
-      {items && items.length === 0 && <Empty icon={KeyRound} title="No tokens" text="Tokens you create and apps you connect appear here." />}
-      {items?.map((t) => <TokenRow key={t.id} t={t} onRevoke={(t) => setDialog({ type: 'revoke', t })} />)}
+      {tokens?.length === 0 && <Empty icon={KeyRound} title="No tokens" text="Tokens you create appear here." />}
+      {tokens?.map((t) => <TokenRow key={t.id} t={t} onRevoke={ask} />)}
       {dialog?.type === 'create' && <CreateToken base={base} title="New token" onClose={() => setDialog(null)} onCreated={load} />}
       {dialog?.type === 'revoke' && <ConfirmRevoke t={dialog.t} onClose={() => setDialog(null)} onConfirm={revoke} />}
     </div>
+    </>
   )
 }
 
@@ -271,7 +310,8 @@ export function Consent() {
             <div>
               <p style={{ marginBottom: 8 }}>It will be able to, as you:</p>
               <ul class="cn-can">
-                <li><Check size={15} />{changes ? 'Read and change' : 'Read'} your mail, calendar and contacts</li>
+                <li><Check size={15} />{changes ? 'Read, send and delete' : 'Read'} your mail</li>
+                <li><Check size={15} />{changes ? 'Read and change' : 'Read'} your calendar and contacts</li>
                 <li><Check size={15} />{changes ? 'Read and send' : 'Read'} chat messages</li>
                 <li><Check size={15} />{changes ? 'Read and change' : 'Read'} your files and documents</li>
               </ul>
@@ -282,7 +322,7 @@ export function Consent() {
                 <span>Allow changes<span class="field-hint" style={{ display: 'block', fontWeight: 400 }}>Off: it can only read.</span></span>
               </label>
             )}
-            <p class="muted" style={{ fontSize: 13 }}>Signed in as {u.email} (<a href="#" onClick={(e) => { e.preventDefault(); signOut({ to: location.pathname + location.search }) }}>not you?</a>). You can disconnect it at any time in Your account.</p>
+            <p class="muted" style={{ fontSize: 13 }}>It can't change your password, make API tokens or manage your organisation. Signed in as {u.email} (<a href="#" onClick={(e) => { e.preventDefault(); signOut({ to: location.pathname + location.search }) }}>not you?</a>). You can disconnect it at any time in Your account.</p>
             {u.demo && <div class="demo-note">{demoNoTokens}</div>}
             <div class="row">
               <Button class="btn-lg grow" busy={busy === 'deny'} disabled={!!busy} onClick={() => answer(false)}>Cancel</Button>
