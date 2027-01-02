@@ -17,7 +17,8 @@ import { navigate, back, backLabel, useBack } from '../lib/router.js'
 import { syncFiles } from '../lib/files.js'
 import { renameDoc, trashDoc } from '../lib/docs.js'
 import { cx, debounce, download, pickFile, idle } from '../lib/util.js'
-import { Avatar, Button, Empty, IconButton, Menu, Modal, keepFocus } from '../ui.jsx'
+import { during } from '../lib/progress.js'
+import { Arriving, Avatar, Button, Empty, IconButton, Menu, Modal, keepFocus } from '../ui.jsx'
 import { ShareDialog, copyDoc } from './docs.jsx'
 import {
   W, H, themes, themeIds, fonts, fontKey, layouts, layoutIds, tokenLabels, palette, fontSizes, roleStyle, resolve,
@@ -835,7 +836,7 @@ export default function SlidesView({ id }) {
   const canEdit = !!deck && deck.state.canEdit && doc.role !== 'view'
   // The same person in a second window (the presenter view) is not "someone else".
   const others = deck ? [...new Map(deck.peers().filter((p) => p.user.id !== me.id).map((p) => [p.user.id, p.user])).values()] : []
-  const status = !deck ? '' : deck.state.offline ? 'Offline · saved on this device' : deck.saved() ? 'Saved' : 'Saving…'
+  const status = !deck || deck.loading ? '' : deck.state.offline ? 'Offline · saved on this device' : deck.saved() ? 'Saved' : 'Saving…'
 
   const present = (from, withNotes) => {
     if (!deck) return
@@ -851,26 +852,24 @@ export default function SlidesView({ id }) {
     const f = await pickFile('image/*')
     if (f) deck.addImage(f, into)
   }
-  const exportPptx = async () => {
-    try {
+  const exportPptx = () => {
+    const name = `${title || 'Untitled'}.pptx`
+    during('export:' + id, { doing: 'Exporting', name, place: 'toast' }, async () => {
       const { deckToPptx } = await import('./slides-pptx.js')
-      download(await deckToPptx(deck.toJSON(), title, imageData), `${title || 'Untitled'}.pptx`)
-    } catch (e) {
-      toast(e.message, 'error')
-    }
+      download(await deckToPptx(deck.toJSON(), title, imageData), name)
+    })
   }
   const importPptx = async () => {
     const f = await pickFile('.pptx')
     if (!f) return
-    try {
+    during('import:' + id, { doing: 'Importing', name: f.name, place: 'toast' }, async () => {
       const { pptxToDeck } = await import('./slides-pptx.js')
-      const data = await pptxToDeck(f, uploadImage)
+      const data = await pptxToDeck(f, (picture) => uploadImage(picture))
+      if (deck.closed) return
       let after = deck.order()[deck.order().length - 1]
       for (const s of data.slides) after = deck.addSlide(s.layout, after, s)
       toast(`${data.slides.length} slide${data.slides.length === 1 ? '' : 's'} added`)
-    } catch (e) {
-      toast(e.message || 'That file could not be read.', 'error')
-    }
+    })
   }
   ui.current = { busy: () => show !== null || share, present }
 
@@ -953,6 +952,7 @@ export default function SlidesView({ id }) {
       </div>
       {deck && canEdit && <Toolbar deck={deck} tick={tick} onImage={pickImage} />}
       <div class="sl-body">
+        {deck?.loading && <Arriving kind="presentation" offline={deck.state.offline} />}
         {deck && <Strip deck={deck} tick={tick} onMenu={slideMenu} />}
         <div class="sl-main">
           {deck && <Stage deck={deck} tick={tick} onMenu={elementMenu} onImage={pickImage} />}

@@ -115,8 +115,6 @@ func (s *Server) chatNotify(userID string, n mxNotification) {
 		return
 	}
 	var c struct {
-		MsgType    string `json:"msgtype"`
-		Body       string `json:"body"`
 		Membership string `json:"membership"`
 		Relates    struct {
 			RelType string `json:"rel_type"`
@@ -132,12 +130,10 @@ func (s *Server) chatNotify(userID string, n mxNotification) {
 		text = "New message"
 	case n.Type != "m.room.message" || c.Relates.RelType == "m.replace":
 		return // edits, reactions, membership: not news on a phone
-	case c.MsgType == "m.image":
-		text = "Sent a photo"
-	case c.MsgType == "m.file" || c.MsgType == "m.video" || c.MsgType == "m.audio":
-		text = "Sent a file: " + c.Body
 	default:
-		text = strings.TrimSpace(c.Body)
+		var content map[string]any
+		json.Unmarshal(n.Content, &content)
+		text = chatLine(content)
 	}
 	if text == "" {
 		return

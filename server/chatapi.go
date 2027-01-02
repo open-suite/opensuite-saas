@@ -37,10 +37,11 @@ func (s *Server) chatOps() []*apiOp {
 			Desc: "Newest first. Pass `next` as cursor to read further back.", Params: append([]apiParam{room}, pageParams...),
 			Result: list(ref("ChatMessage")), H: s.handleRoomMessages},
 		{Method: "POST", Path: "/api/v1/chat/rooms/{id}/messages", ID: "send_chat_message", Tag: "Chat", Summary: "Send a message", Write: true,
-			Params: []apiParam{room}, Body: object(js{"text": str("")}, "text"), Result: object(js{"id": str("Message id.")}, "id"), H: s.handleRoomSend},
+			Desc:   "A text, files from Files, or both, as one message.",
+			Params: []apiParam{room}, Body: object(js{"text": str("May be left out when there are files."), "fileIds": array(str(""), "Up to 20 files from Files, by id, sent with the text in the same message. Pictures show as images.")}), Result: object(js{"id": str("Message id.")}, "id"), H: s.handleRoomSend},
 		{Method: "POST", Path: "/api/v1/chat/rooms/{id}/files", ID: "send_chat_file", Tag: "Chat", Summary: "Send a file", Write: true,
-			Desc:   "Either upload the file as the request body (with ?name= and Content-Type), or send JSON {\"fileId\"} to share a file from Files. Pictures show as images.",
-			Params: []apiParam{room, query("name", str("File name, when uploading."))},
+			Desc:   "Either upload the file as the request body (with ?name= and Content-Type), or send JSON {\"fileId\"} to share a file from Files. Pictures show as images. For several files in one message, use send_chat_message with fileIds.",
+			Params: []apiParam{room, query("name", str("File name, when uploading.")), query("caption", str("A text to send with the file, in the same message."))},
 			Raw:    "The file's bytes, or JSON {\"fileId\": \"...\"}.", Result: object(js{"id": str("Message id.")}, "id"), H: s.handleRoomFile},
 		{Method: "GET", Path: "/api/v1/chat/media/{server}/{media}", ID: "get_chat_file", Tag: "Chat", Summary: "Download a file sent in a conversation",
 			Desc:   "The address is in a message's file.url.",
@@ -103,11 +104,13 @@ type chatMember struct {
 }
 
 type chatMessage struct {
-	ID     string         `json:"id"`
-	Sender chatMember     `json:"sender"`
-	At     string         `json:"at"`
-	Text   string         `json:"text,omitempty"`
-	File   map[string]any `json:"file,omitempty"`
+	ID     string     `json:"id"`
+	Sender chatMember `json:"sender"`
+	At     string     `json:"at"`
+	Text   string     `json:"text,omitempty"`
+	// File is the first of Files, from when a message had at most one.
+	File  map[string]any   `json:"file,omitempty"`
+	Files []map[string]any `json:"files,omitempty"`
 }
 
 type chatRoom struct {
@@ -146,22 +149,20 @@ func messageOf(ev mxEvent, dir map[string]chatMember, names map[string]string) *
 		return nil
 	}
 	m := &chatMessage{ID: ev.ID, Sender: memberOf(dir, ev.Sender, names[ev.Sender]), At: time.UnixMilli(ev.TS).UTC().Format(time.RFC3339)}
-	body, _ := c["body"].(string)
-	switch c["msgtype"] {
-	case "m.image", "m.file", "m.video", "m.audio":
-		file := map[string]any{"name": body}
-		if info, _ := c["info"].(map[string]any); info != nil {
-			file["type"], file["size"] = info["mimetype"], info["size"]
+	text, files := chatParts(c)
+	if text == "" && len(files) == 0 {
+		return nil
+	}
+	m.Text = text
+	for _, f := range files {
+		file := map[string]any{"name": f.Name, "type": f.Type, "size": f.Size}
+		if strings.HasPrefix(f.URI, "mxc://") {
+			file["url"] = "/api/v1/chat/media/" + strings.TrimPrefix(f.URI, "mxc://")
 		}
-		if mxc, _ := c["url"].(string); strings.HasPrefix(mxc, "mxc://") {
-			file["url"] = "/api/v1/chat/media/" + strings.TrimPrefix(mxc, "mxc://")
-		}
-		m.File = file
-	default:
-		if body == "" {
-			return nil
-		}
-		m.Text = body
+		m.Files = append(m.Files, file)
+	}
+	if len(m.Files) > 0 {
+		m.File = m.Files[0]
 	}
 	return m
 }
@@ -360,12 +361,76 @@ func (s *Server) sendChat(w http.ResponseWriter, r *http.Request, u *User, conte
 }
 
 func (s *Server) handleRoomSend(w http.ResponseWriter, r *http.Request, u *User) {
-	var in struct{ Text string }
-	if readJSON(r, &in) != nil || strings.TrimSpace(in.Text) == "" {
+	var in struct {
+		Text    string
+		FileIDs []string
+	}
+	if readJSON(r, &in) != nil || (strings.TrimSpace(in.Text) == "" && len(in.FileIDs) == 0) {
 		fail(w, 400, "Write something to send.")
 		return
 	}
-	s.sendChat(w, r, u, map[string]any{"msgtype": "m.text", "body": in.Text})
+	if len(in.FileIDs) > chatMaxFiles {
+		fail(w, 400, "A message can carry "+strconv.Itoa(chatMaxFiles)+" files.")
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" {
+		in.Text = ""
+	}
+	// Every file is checked before the first is uploaded.
+	nodes := []*Node{}
+	for _, id := range in.FileIDs {
+		n := s.chatNode(w, u, id)
+		if n == nil {
+			return
+		}
+		nodes = append(nodes, n)
+	}
+	files := []chatFile{}
+	for _, n := range nodes {
+		f := s.chatSendNode(w, r, u, n)
+		if f == nil {
+			return
+		}
+		files = append(files, *f)
+	}
+	s.sendChat(w, r, u, chatContent(in.Text, files))
+}
+
+// chatNode is a file from Files that this member may send, or nil once the
+// request has been answered with why not.
+func (s *Server) chatNode(w http.ResponseWriter, u *User, id string) *Node {
+	role, n, _ := s.nodeRole(u, id)
+	if n == nil || role == "" || n.Kind != "file" {
+		fail(w, 404, "That file doesn't exist.")
+		return nil
+	}
+	if n.Size > 50<<20 {
+		fail(w, 413, "That file is too large to send (50 MB limit). Share a link to it instead.")
+		return nil
+	}
+	return n
+}
+
+// chatSendNode uploads a file from Files to the chat engine.
+func (s *Server) chatSendNode(w http.ResponseWriter, r *http.Request, u *User, n *Node) *chatFile {
+	f, err := os.Open(s.filePath(n.ID))
+	if err != nil {
+		fail(w, 404, "That file doesn't exist.")
+		return nil
+	}
+	defer f.Close()
+	return s.chatStore(w, r, u, n.Name, n.Mime, n.Size, f)
+}
+
+func (s *Server) chatStore(w http.ResponseWriter, r *http.Request, u *User, name, ctype string, size int64, body io.Reader) *chatFile {
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	uri := s.chatUpload(w, r, u, name, ctype, size, body)
+	if uri == "" {
+		return nil
+	}
+	return &chatFile{Name: name, Type: ctype, URI: uri, Size: size}
 }
 
 // chatUpload stores a file in the chat engine and returns its address.
@@ -402,46 +467,25 @@ func (s *Server) handleRoomFile(w http.ResponseWriter, r *http.Request, u *User)
 		fail(w, 503, "Chat is not available on this server.")
 		return
 	}
-	name, ctype, size := cleanName(r.URL.Query().Get("name")), r.Header.Get("Content-Type"), r.ContentLength
-	var body io.Reader = http.MaxBytesReader(w, r.Body, 50<<20)
+	ctype := r.Header.Get("Content-Type")
+	var file *chatFile
 	if strings.HasPrefix(ctype, "application/json") {
 		var in struct{ FileID string }
 		if readJSON(r, &in) != nil || in.FileID == "" {
 			fail(w, 400, "Send the file's bytes, or {\"fileId\": \"...\"}.")
 			return
 		}
-		role, n, _ := s.nodeRole(u, in.FileID)
-		if n == nil || role == "" || n.Kind != "file" {
-			fail(w, 404, "That file doesn't exist.")
-			return
+		if n := s.chatNode(w, u, in.FileID); n != nil {
+			file = s.chatSendNode(w, r, u, n)
 		}
-		if n.Size > 50<<20 {
-			fail(w, 413, "That file is too large to send (50 MB limit). Share a link to it instead.")
-			return
-		}
-		f, err := os.Open(s.filePath(n.ID))
-		if err != nil {
-			fail(w, 404, "That file doesn't exist.")
-			return
-		}
-		defer f.Close()
-		name, ctype, size, body = n.Name, n.Mime, n.Size, f
-	} else if r.URL.Query().Get("name") == "" || size < 0 {
+	} else if r.URL.Query().Get("name") == "" || r.ContentLength < 0 {
 		fail(w, 400, "Say what the file is called (?name=) and send it with its length.")
-		return
+	} else {
+		file = s.chatStore(w, r, u, cleanName(r.URL.Query().Get("name")), ctype, r.ContentLength, http.MaxBytesReader(w, r.Body, 50<<20))
 	}
-	if ctype == "" {
-		ctype = "application/octet-stream"
+	if file != nil {
+		s.sendChat(w, r, u, chatContent(strings.TrimSpace(r.URL.Query().Get("caption")), []chatFile{*file}))
 	}
-	uri := s.chatUpload(w, r, u, name, ctype, size, body)
-	if uri == "" {
-		return
-	}
-	kind := "m.file"
-	if strings.HasPrefix(ctype, "image/") {
-		kind = "m.image"
-	}
-	s.sendChat(w, r, u, map[string]any{"msgtype": kind, "body": name, "url": uri, "info": map[string]any{"mimetype": ctype, "size": size}})
 }
 
 func (s *Server) handleChatMedia(w http.ResponseWriter, r *http.Request, u *User) {

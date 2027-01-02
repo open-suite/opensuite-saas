@@ -159,6 +159,8 @@
 .compose .mc-demo { margin: 8px 16px 0; }
 .compose-held { flex: none; color: var(--muted); font-size: 12px; font-weight: 500; }
 .att-waiting { border-style: dashed; }
+.compose .att { position: relative; }
+.compose .att .wait-bar { position: absolute; left: 8px; right: 8px; bottom: 2px; height: 3px; }
 .att-retry { border: 0; background: transparent; padding: 0; color: var(--accent); font: inherit; font-weight: 600; }
 .compose-body { flex: 1; overflow: auto; padding: 14px 16px; outline: none; line-height: 1.55; }
 .compose-body blockquote { margin: 8px 0 0; padding-left: 12px; border-left: 3px solid var(--line-strong); color: var(--muted); }

@@ -6,18 +6,20 @@
 // arrows step through the message's PDFs and images), Word, OpenDocument,
 // text and Markdown in Docs, Excel, OpenDocument spreadsheets and CSV in
 // Sheets, PowerPoint in Slides. Anything else downloads.
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { Download } from 'lucide-preact'
 import './attachments.css'
 import { fileType, opensAs, nodes, upsertNode } from '../lib/files.js'
 import { attachmentURL, groupQuery, zipURL } from '../lib/mail.js'
 import { isPdf, openPreview, pdfKey, prefetchPdf, pdfThumb, pdfThumbNow } from '../lib/pdf.js'
-import { toast, user, upsertDoc, removeDoc } from '../lib/store.js'
+import { user, upsertDoc, removeDoc } from '../lib/store.js'
 import { get, post } from '../lib/api.js'
 import { createDoc, docPath, findDoc } from '../lib/docs.js'
 import { navigate } from '../lib/router.js'
 import { bytes, cx, idle } from '../lib/util.js'
-import { ItemIcon, typeTint } from './files.jsx'
+import { during, downloadKey, fetchBlob } from '../lib/progress.js'
+import { DownloadLink, Wait } from '../ui.jsx'
+import { ItemIcon, pictureHere, typeTint } from './files.jsx'
 import { readImport, openImport, textHtml } from './docs.jsx'
 
 // The types the server lets a browser show inline (server/mail.go inlineImage).
@@ -96,9 +98,8 @@ function readAhead(a, group, k, known, now = false) {
   let job = ahead.get(k)
   if (!job) {
     job = { now }
-    const file = fetch(viewSrc(a, group), { credentials: 'same-origin', priority: now ? 'high' : 'low' })
-      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error("That attachment couldn't be opened."))))
-      .then((b) => new File([b], nameOf(a), { type: a.type || '' }))
+    const file = fetchBlob(viewSrc(a, group), { key: 'att:' + k, size: a.size, priority: now ? 'high' : 'low' })
+      .then(({ blob }) => new File([blob], nameOf(a), { type: a.type || '' }))
     job.promise = Promise.all([file, known]).then(async ([f]) => {
       if (!job.now && (job.dropped || became.has(k))) throw new Error('not needed')
       const html = kindOf(a) === 'doc' ? await textHtml(f) : null
@@ -153,22 +154,22 @@ const fromMail = () => nodes.value.find((n) => n.kind === 'folder' && !n.parent 
 // openInApp opens an attachment in its editor: the document it became
 // before, or a new one made at once from what was read ahead, which the
 // server files behind (or answers with the one made meanwhile elsewhere).
-const opening = new Set() // keys clicked and still being read: a second click waits for the first
-async function openInApp(a, email, group) {
+// The card shows the wait of 'open:' + key. Someone who went elsewhere while
+// it was being read is not pulled back: what was read is kept for next time.
+const openKey = (k) => 'open:' + k
+function openInApp(a, email, group, here) {
   const k = keyOf(a, email, group)
-  if (opening.has(k)) return
-  opening.add(k)
-  let made
-  try {
+  during(openKey(k), { doing: 'Opening', name: nameOf(a), from: 'att:' + k }, async () => {
     if (!became.has(k)) await lookup(email, group)
     const known = findDoc(became.get(k))
-    if (known && !known.trashed) return navigate(docPath(known))
-    made = await readAhead(a, group, k, Promise.resolve(), true)
-  } catch (e) {
-    return toast(e.message, 'error')
-  } finally {
-    opening.delete(k)
-  }
+    const made = known && !known.trashed ? null : await readAhead(a, group, k, Promise.resolve(), true)
+    if (!here.current) return
+    if (!made) return navigate(docPath(known))
+    openMade(a, email, group, k, made)
+  })
+}
+
+function openMade(a, email, group, k, made) {
   ahead.delete(k)
   const send = (body) => post('/api/mail/docs' + groupQuery(group), { ...body, email, blob: a.blobId })
   // A file from outside is not linked to our spreadsheets for naming them;
@@ -187,8 +188,9 @@ async function openInApp(a, email, group) {
 }
 
 function Thumb({ a, group }) {
+  const [lost, setLost] = useState(false)
   // The picture itself, at high priority: the viewer shows it from the cache.
-  if (isImage(a)) return <img src={viewSrc(a, group)} alt="" decoding="async" fetchpriority="high" />
+  if (isImage(a) && !lost) return <img onError={() => setLost(true)} src={viewSrc(a, group)} alt="" decoding="async" fetchpriority="high" onLoad={() => pictureHere(viewSrc(a, group))} />
   if (isPdf(a)) return <PdfThumb a={a} group={group} />
   return <ItemIcon item={{ type: 'file', name: nameOf(a), mime: a.type }} size={26} />
 }
@@ -219,6 +221,11 @@ export function Attachments({ list, email, group, from, subject }) {
     if (email && editable.length) return warmAttachments(editable, email, group)
   }, [blobs, email, group?.id])
 
+  const here = useRef(true) // the cards are still on screen
+  useEffect(() => {
+    here.current = true
+    return () => (here.current = false)
+  }, [])
   const viewable = list.filter((a) => isPdf(a) || isImage(a))
   const open = (e, a) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return
@@ -231,7 +238,7 @@ export function Attachments({ list, email, group, from, subject }) {
       })
     } else if (kindOf(a) && email) {
       e.preventDefault()
-      openInApp(a, email, group)
+      openInApp(a, email, group, here)
     }
   }
   const total = list.reduce((s, a) => s + (a.size || 0), 0)
@@ -241,7 +248,7 @@ export function Attachments({ list, email, group, from, subject }) {
       {list.length > 1 && (
         <div class="attc-bar">
           <span class="muted">{list.length} attachments · <span class="attc-num">{bytes(total)}</span></span>
-          <a class="btn btn-ghost attc-all" href={zipURL(list, zipName + '.zip', group)} download={zipName + '.zip'}><Download size={15} />Download all</a>
+          <DownloadLink class="btn btn-ghost attc-all" href={zipURL(list, zipName + '.zip', group)} name={zipName + '.zip'} size={total}><Download size={15} />Download all</DownloadLink>
         </div>
       )}
       <div class="attc-list">
@@ -252,7 +259,7 @@ export function Attachments({ list, email, group, from, subject }) {
           const opens = isPdf(a) || isImage(a) || (kindOf(a) && email)
           return (
             <div class="attc" key={a.blobId}>
-              <a class="attc-main" href={pdfSrc(a, group)} download={name} title={name} onClick={(e) => open(e, a)}
+              <DownloadLink quiet class="attc-main" href={pdfSrc(a, group)} name={name} size={a.size} title={name} onClick={(e) => open(e, a)}
                 aria-label={(opens ? 'Open ' : 'Download ') + name}>
                 <span class={cx('attc-thumb', isImage(a) && 'is-image', isPdf(a) && 'is-pdf')}><Thumb a={a} group={group} /></span>
                 <span class="attc-info">
@@ -262,10 +269,13 @@ export function Attachments({ list, email, group, from, subject }) {
                     <span class="attc-size">{bytes(a.size || 0)}</span>
                   </span>
                 </span>
-              </a>
+              </DownloadLink>
               <div class="attc-actions">
-                <a class="icon-btn" href={pdfSrc(a, group)} download={name} title={'Download ' + name} aria-label={'Download ' + name}><Download size={16} /></a>
+                <DownloadLink quiet class="icon-btn" href={pdfSrc(a, group)} name={name} size={a.size} title={'Download ' + name} aria-label={'Download ' + name}><Download size={16} /></DownloadLink>
               </div>
+              {/* How far opening or downloading it is, over the thumbnail. */}
+              <Wait k={openKey(keyOf(a, email, group))} class="attc-wait" />
+              <Wait k={downloadKey(pdfSrc(a, group))} class="attc-wait" />
             </div>
           )
         })}

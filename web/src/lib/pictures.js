@@ -2,20 +2,25 @@
 // (/api/blobs/<id>) and the document holds their address. A picture added
 // here is on screen at once from this device's own copy, under an address
 // minted here, while its upload is on its way.
-import { api } from './api.js'
-import { toast } from './store.js'
+import { during, fetchBlob, sendBlob } from './progress.js'
 import { newId } from './util.js'
 
-export async function uploadImage(file) {
-  const res = await api('POST', '/api/blobs?name=' + encodeURIComponent(file.name || 'image'), file, { type: file.type })
-  return res.url
-}
+export const uploadImage = (file, onProgress) =>
+  sendBlob('/api/blobs?name=' + encodeURIComponent(file.name || 'image'), file, { type: file.type, onProgress }).then((res) => res.url)
+
+// addingImage uploads a picture someone just put into a document, showing how
+// far it is at the bottom of the window, and hands its address to then (which
+// puts it where it goes), also when it only got there on a retry.
+let adding = 0
+export const addingImage = (file, then) =>
+  during('picture:' + ++adding, { doing: 'Uploading', name: file.name || 'picture', place: 'toast' }, async (on) => then(await uploadImage(file, on)))
 
 const held = new Map() // /api/blobs/<id> -> object URL
 export const pictureSrc = (src) => held.get(src) || src
 
 // pictureTray collects pictures: put(file) gives one its address and shows
-// it from this device, send() uploads them all.
+// it from this device, send() uploads them all. One that could not be sent
+// only this device can see, so that is said, with a retry of what is left.
 export function pictureTray() {
   const list = []
   return {
@@ -26,9 +31,31 @@ export function pictureTray() {
       list.push({ id, file })
       return src
     },
-    send: () => Promise.all(list.splice(0).map(({ id, file }) =>
-      api('POST', `/api/blobs?id=${id}&name=${encodeURIComponent(file.name || 'image')}`, file, { type: file.type })
-        .catch((e) => e.status !== 409 && toast(e.message, 'error')))),
+    send: () => {
+      const left = new Set(list.splice(0))
+      if (!left.size) return Promise.resolve(true)
+      const total = [...left].reduce((sum, { file }) => sum + file.size, 0)
+      const sent = new Map()
+      const what = { doing: 'Uploading', name: left.size === 1 ? 'a picture' : `${left.size} pictures`, place: 'toast', late: true }
+      return during('pictures:' + ++adding, what, async (on) => {
+        let why = null
+        await Promise.all([...left].map(async (p) => {
+          try {
+            await sendBlob(`/api/blobs?id=${p.id}&name=${encodeURIComponent(p.file.name || 'image')}`, p.file, {
+              type: p.file.type,
+              onProgress: (n) => {
+                sent.set(p, Math.min(n, p.file.size))
+                on([...sent.values()].reduce((a, b) => a + b, 0), total)
+              },
+            })
+          } catch (e) {
+            if (e.status !== 409) return (why = e) // 409: it is there already
+          }
+          left.delete(p)
+        }))
+        if (why) throw why
+      })
+    },
   }
 }
 
@@ -63,11 +90,7 @@ export async function asPlain(file) {
   }
 }
 
-async function imageBlob(src) {
-  const res = await fetch(pictureSrc(src))
-  if (!res.ok) throw new Error('No picture at ' + src)
-  return res.blob()
-}
+const imageBlob = async (src) => (await fetchBlob(src)).blob
 
 export async function imageBytes(src) {
   const blob = await imageBlob(src)

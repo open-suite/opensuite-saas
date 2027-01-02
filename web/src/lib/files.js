@@ -9,7 +9,9 @@
 // the drive from the start, in pages.
 import { signal, computed } from '@preact/signals'
 import { user, docs, toast, setDocs, upsertDoc, removeDoc, docsKnown, docsDoubt } from './store.js'
-import { api, get, post, patch, del, ApiError, tracked, undisturbed } from './api.js'
+import { get, post, patch, del, tracked, undisturbed } from './api.js'
+import { fetchBlob, sendBlob, spoken } from './progress.js'
+import { beforeUpdate } from './update.js'
 import { kvDel, driveRead, driveWrite } from './idb.js'
 import { newId, debounce, bytes } from './util.js'
 import { docPath, renameDoc, shareDoc, trashDoc, deleteDoc, moveDoc } from './docs.js'
@@ -19,7 +21,7 @@ import { holdPdf, isPdf, pdfKey } from './pdf.js'
 export const nodes = signal([]) // every folder and file this person can reach
 export const filesLoaded = signal(false) // the device copy or the server's answer is in
 export const storage = signal(null) // { usage, quota, maxFile }
-export const uploads = signal({}) // id -> { loaded, total } while a file is on its way up
+export const uploads = signal({}) // id -> { loaded, total } while a file is on its way up, { failed, retry } once it could not be sent
 
 const now = () => Math.floor(Date.now() / 1000)
 export const upsertNode = (n) => (nodes.value = [n, ...nodes.value.filter((x) => x.id !== n.id)])
@@ -433,45 +435,57 @@ function send(file, node) {
   // A PDF opens from the bytes on this device, drawn while it uploads. One
   // the server recognises only by its content (no extension) is taken then.
   const pdf = isPdf(file) ? holdPdf(file) : null
-  return new Promise((resolve) => {
-    const xhr = new XMLHttpRequest()
-    const q = new URLSearchParams({ id: node.id, name: node.name, parent: node.parent })
-    xhr.open('POST', '/api/files/upload?' + q)
-    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) uploads.value = { ...uploads.value, [node.id]: { loaded: e.loaded, total: e.total } }
+  const q = new URLSearchParams({ id: node.id, name: node.name, parent: node.parent })
+  return sendBlob('/api/files/upload?' + q, file, {
+    onProgress: (loaded, total) => setUpload(node.id, { loaded, total }),
+    hold: (stop) => aborts.set(node.id, stop),
+  }).catch((e) => {
+    // The id is taken: a try before this one arrived and its answer was lost.
+    if (e.status === 409) return patch('/api/files/' + node.id, { name: node.name })
+    throw e
+  }).then((body) => {
+    if (isPdf(body)) (pdf || holdPdf(file)).as(pdfKey(contentUrl(body), body.updated))
+    else pdf?.as(null)
+    upsertNode(body)
+    if (storage.value) storage.value = { ...storage.value, usage: storage.value.usage + body.size }
+    setUpload(node.id, null)
+  }, (e) => {
+    pdf?.as(null)
+    // Its row stays, with why, and the file to try again with.
+    if (dropped.delete(node.id)) setUpload(node.id, null)
+    else {
+      setUpload(node.id, { failed: e.message, retry: () => start(file, node) })
+      spoken.value = `${node.name}: ${e.message}`
     }
-    const done = (error) => {
-      const { [node.id]: _, ...rest } = uploads.value
-      uploads.value = rest
-      if (error) {
-        pdf?.as(null)
-        removeNode(node.id)
-        toast(`${node.name}: ${error}`, 'error')
-      }
-      resolve()
-    }
-    xhr.onload = () => {
-      let body = {}
-      try {
-        body = JSON.parse(xhr.responseText)
-      } catch {}
-      if (xhr.status !== 200) return done(body.error || 'The upload failed.')
-      if (isPdf(body)) (pdf || holdPdf(file)).as(pdfKey(contentUrl(body), body.updated))
-      else pdf?.as(null)
-      upsertNode(body)
-      if (storage.value) storage.value = { ...storage.value, usage: storage.value.usage + body.size }
-      done()
-    }
-    xhr.onerror = () => done("You're offline. Try again when you reconnect.")
-    xhr.onabort = () => done('Cancelled.')
-    aborts.set(node.id, () => xhr.abort())
-    xhr.send(file)
   }).finally(() => aborts.delete(node.id))
 }
 
+const setUpload = (id, u) => {
+  const { [id]: _, ...rest } = uploads.value
+  uploads.value = u ? { ...rest, [id]: u } : rest
+}
+
+// A new build of the app would reload the files away.
+beforeUpdate(() => !Object.keys(uploads.peek()).length)
+
 const aborts = new Map()
-export const cancelUpload = (id) => (aborts.get(id) ? aborts.get(id)() : removeNode(id))
+const dropped = new Set() // cancelled by the person while on its way
+// cancelUpload takes a file off the list: one on its way, one waiting for
+// its turn, or one that failed.
+export function cancelUpload(id) {
+  if (aborts.has(id)) {
+    dropped.add(id)
+    aborts.get(id)()
+  }
+  setUpload(id, null)
+  removeNode(id)
+}
+
+function start(file, node) {
+  setUpload(node.id, { loaded: 0, total: file.size })
+  queue.push(() => (uploads.value[node.id] ? tracked(send(file, node)) : Promise.resolve())) // not if cancelled before its turn
+  pump()
+}
 
 // uploadFiles puts files into a folder. Each shows in the list at once with
 // its own progress and becomes a normal file when the server has it.
@@ -486,11 +500,9 @@ export function uploadFiles(list, parent = '') {
     const t = now()
     const node = { id: newId(14), kind: 'file', name: file.name, parent, owner: user.value.id, role: 'owner', access: 'private', mime: file.type || '', size: file.size, created: t, updated: t, shares: [], uploading: true }
     upsertNode(node)
-    uploads.value = { ...uploads.value, [node.id]: { loaded: 0, total: file.size } }
     made.push(node)
-    queue.push(() => tracked(send(file, node)))
+    start(file, node)
   }
-  pump()
   return made
 }
 
@@ -537,15 +549,16 @@ export function pickFromFiles({ title = 'Choose a file', action = 'Choose' } = {
   })
 }
 
-// fetchText reads the start of a text file for a preview.
-export async function fetchText(url, limit = 1 << 20) {
-  const res = await fetch(url, { credentials: 'same-origin', headers: { Range: `bytes=0-${limit - 1}` } })
-  if (!res.ok) throw new ApiError(res.status, "That file couldn't be opened.")
-  return res.text()
+// fetchText reads the start of a text file for a preview. How far it is is
+// under url in lib/progress.js transfers, as it is for fetchFile under src.
+export async function fetchText(url, size = 0, limit = 1 << 20) {
+  // An empty file has no range to ask for.
+  const headers = size > limit ? { Range: `bytes=0-${limit - 1}` } : {}
+  return (await fetchBlob(url, { key: url, size: Math.min(size, limit), headers })).blob.text()
 }
 
 // fetchFile reads a file into memory; src is where its content comes from.
-export async function fetchFile(node, src = contentUrl(node)) {
-  const res = await api('GET', src, undefined, { raw: true })
-  return new File([await res.blob()], node.name, { type: node.mime })
+export async function fetchFile(node, src = contentUrl(node), onProgress) {
+  const { blob } = await fetchBlob(src, { key: src, size: node.size, onProgress })
+  return new File([blob], node.name, { type: node.mime })
 }

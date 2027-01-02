@@ -26,6 +26,54 @@ export function shownName(colleague, mxid, given) {
   return name && name + ' (external)'
 }
 
+// --- files in a message --------------------------------------------------------
+//
+// A message with files is one event, so it is sent, shown, answered, edited
+// and deleted as one. With one file it is the standard file message, its text
+// the caption (`body` beside `filename`). With more it is a gallery (MSC4274,
+// which Element X reads too): the files in `itemtypes`, the text in `body`.
+// The proposal is not in the standard yet, hence the prefixed name; the plain
+// one is read as well. An app that knows neither shows `body`, so without a
+// text that holds the files' names.
+const GALLERY = 'dm.filament.gallery'
+const FILE_KINDS = { 'm.image': 'image', 'm.file': 'file', 'm.video': 'file', 'm.audio': 'file' }
+const namesOf = (files) => files.map((f) => f.name).join(', ')
+
+function fileOf(c, type) {
+  if (!FILE_KINDS[type] || !c.url || typeof c.url !== 'string') return null
+  const i = c.info || {}
+  return { kind: FILE_KINDS[type], name: c.filename || c.body || 'File', url: c.url, type: i.mimetype, size: i.size, w: i.w, h: i.h }
+}
+
+// partsOf reads a message's content: { body, files }.
+export function partsOf(c) {
+  const body = typeof c.body === 'string' ? c.body : ''
+  if (c.msgtype === GALLERY || c.msgtype === 'm.gallery') {
+    const files = (Array.isArray(c.itemtypes) ? c.itemtypes : []).map((x) => x && fileOf(x, x.itemtype)).filter(Boolean)
+    return { body: files.length && body === namesOf(files) ? '' : body, files }
+  }
+  const file = fileOf(c, c.msgtype)
+  return file ? { body: c.filename && c.filename !== body ? body : '', files: [file] } : { body, files: [] }
+}
+
+// contentOf is the content to send for a text and its uploaded files.
+export function contentOf(body, files = []) {
+  if (!files.length) return { msgtype: 'm.text', body }
+  const each = files.map((f) => ({
+    type: f.kind === 'image' ? 'm.image' : 'm.file',
+    rest: { url: f.url, info: { mimetype: f.type, size: f.size, ...(f.w && f.h && { w: f.w, h: f.h }) } },
+  }))
+  if (files.length === 1) return { msgtype: each[0].type, body: body || files[0].name, ...(body && { filename: files[0].name }), ...each[0].rest }
+  return { msgtype: GALLERY, body: body || namesOf(files), itemtypes: each.map(({ type, rest }, i) => ({ itemtype: type, body: files[i].name, ...rest })) }
+}
+
+// An edit's new text, or null when it is not an edit this app can show.
+function editedBody(next) {
+  if (!next) return null
+  const { body, files } = partsOf(next)
+  return body || files.length ? body : null
+}
+
 // toEvent turns one Matrix event into what the screen needs, or null.
 export function toEvent(ev) {
   const c = ev.content || {}
@@ -41,8 +89,8 @@ export function toEvent(ev) {
   }
   if (ev.type === 'm.room.message') {
     if (rel.rel_type === 'm.replace') {
-      const body = c['m.new_content']?.body
-      return rel.event_id && body ? { ...out, kind: 'edit', target: rel.event_id, body } : null
+      const body = editedBody(c['m.new_content'])
+      return rel.event_id && body !== null ? { ...out, kind: 'edit', target: rel.event_id, body } : null
     }
     const msg = { ...out }
     if (rel.rel_type === 'm.thread' && rel.event_id) msg.thread = rel.event_id
@@ -54,13 +102,14 @@ export function toEvent(ev) {
       msg.lastReply = sum.latest_event?.origin_server_ts
     }
     const ed = bundled['m.replace']
-    if (ed?.content?.['m.new_content']?.body) msg.edit = { id: ed.event_id, sender: ed.sender, ts: ed.origin_server_ts, body: ed.content['m.new_content'].body }
-    if (c.msgtype === 'm.image' && c.url) return { ...msg, kind: 'image', body: c.body, url: c.url, w: c.info?.w, h: c.info?.h }
-    if ((c.msgtype === 'm.file' || c.msgtype === 'm.video' || c.msgtype === 'm.audio') && c.url) return { ...msg, kind: 'file', body: c.body, url: c.url, size: c.info?.size }
+    const edited = editedBody(ed?.content?.['m.new_content'])
+    if (edited !== null) msg.edit = { id: ed.event_id, sender: ed.sender, ts: ed.origin_server_ts, body: edited }
+    const { body, files } = partsOf(c)
+    if (files.length) return { ...msg, kind: 'files', body, files }
     // A deleted message has no content left. It stays as a marker only when
     // it started a thread, so the replies keep their place.
-    if (!c.body) return msg.replies ? { ...msg, kind: 'gone', body: '' } : null
-    return { ...msg, kind: 'text', body: c.body }
+    if (!body) return msg.replies ? { ...msg, kind: 'gone', body: '' } : null
+    return { ...msg, kind: 'text', body }
   }
   if (ev.type === 'm.room.member' && ev.state_key) {
     const prev = ev.unsigned?.prev_content?.membership
@@ -178,7 +227,7 @@ export function threadOf(room, e) {
 export function lastMine(list, me) {
   for (let i = list.length - 1; i >= 0; i--) {
     const e = list[i]
-    if (e.sender === me && e.kind === 'text' && !e.pending && !e.failed && e.id?.startsWith('$')) return e
+    if (e.sender === me && (e.kind === 'text' || (e.kind === 'files' && e.body)) && !e.pending && !e.failed && e.id?.startsWith('$')) return e
   }
   return null
 }

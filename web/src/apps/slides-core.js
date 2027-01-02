@@ -11,7 +11,7 @@ import { docs, upsertDoc, toast } from '../lib/store.js'
 import { DocSocket, fetchState } from '../lib/sync.js'
 import { findDoc, whenCreated, isFresh } from '../lib/docs.js'
 import { colorFor, newId } from '../lib/util.js'
-import { uploadImage, imageSize, pictureTray } from '../lib/pictures.js'
+import { addingImage, imageSize, pictureTray } from '../lib/pictures.js'
 import { W, H, themeOf, slideColors, slideVars, bounds, outer, union, shifted, between, round, isShape, frameCss, textCss, textPad } from './slides-model.js'
 import { isBlank, forget, createTextEditor, formatAll, describeAll, rehearse as rehearseText, ySyncPluginKey, paragraphs } from './slides-text.js'
 import {
@@ -267,6 +267,7 @@ export class Deck {
         announce()
         if (!first) return
         first = false
+        this.arrived = true
         const got = history
         history = []
         if (got.length) ydoc.transact(() => got.forEach((u) => Y.applyUpdate(ydoc, u)), REMOTE)
@@ -286,6 +287,7 @@ export class Deck {
         // A long log is folded into one snapshot so the next open is quick.
         else if (got.length > 60) this.sock.sendSnapshot(seq, Y.encodeStateAsUpdate(ydoc))
         if (this.slides.size === 0 && this.state.canEdit) this.seed()
+        this.changed()
       },
       awareness: (peer, bytes) => {
         const known = peers.has(peer)
@@ -314,6 +316,11 @@ export class Deck {
 
   saved() {
     return this.sock.pending.size === 0 && this.queue.length === 0
+  }
+
+  // loading: this device holds nothing of the presentation yet.
+  get loading() {
+    return !this.arrived && this.slides.size === 0
   }
 
   // whole is all of the presentation as one state, with what is being typed.
@@ -599,11 +606,12 @@ export class Deck {
   // there is one, and otherwise lands in the middle of the slide.
   async addImage(file, into) {
     if (!this.state.canEdit) return
-    try {
-      const sid = this.cur
-      const local = URL.createObjectURL(file)
-      const [src, size] = await Promise.all([uploadImage(file), imageSize(local)])
-      URL.revokeObjectURL(local)
+    const sid = this.cur
+    const local = URL.createObjectURL(file)
+    const size = await imageSize(local)
+    URL.revokeObjectURL(local)
+    return addingImage(file, (src) => {
+      if (this.closed) return toast(`“${file.name}” was not added: the presentation was closed before it was uploaded.`, 'error')
       if (!this.slides.has(sid)) return
       if (sid !== this.cur) this.goto(sid)
       const target = into || this.selected().find((e) => e.type === 'image' && !e.src)?.id
@@ -615,9 +623,7 @@ export class Deck {
       const w = Math.round(size.w * k), h = Math.round(size.h * k)
       const [x, y] = this.free(Math.round((W - w) / 2), Math.round((H - h) / 2))
       this.add({ type: 'image', src, alt: file.name || '', x, y, w, h, rot: 0 })
-    } catch (e) {
-      toast(e.message, 'error')
-    }
+    })
   }
 
   // patch applies { id: changes } to elements of the current slide.

@@ -16,7 +16,7 @@ import { startMail } from './lib/mail.js'
 import { startCalendar } from './lib/calendar.js'
 import { startContacts } from './lib/contacts.js'
 import { Reminders } from './apps/agenda.jsx'
-import { Avatar, Logo, Menu, Toasts } from './ui.jsx'
+import { Avatar, Failed, Loading, Logo, Menu, Toasts } from './ui.jsx'
 import { Login, Signup, SetPassword } from './apps/auth.jsx'
 import { Home } from './apps/home.jsx'
 import { Drive, FilePicker, AttachmentPreview } from './apps/files.jsx'
@@ -56,18 +56,25 @@ const loading = new Set()
 function load(name) {
   if (loading.has(name)) return
   loading.add(name)
+  if (missing.peek()[name]) missing.value = { ...missing.peek(), [name]: false }
   heavy[name]().then((m) => {
     loaded.value = { ...loaded.value, [name]: m.default }
     // Editors read their most recent documents into memory while idle.
     idle(() => m.prewarm?.())
-  }, () => loading.delete(name)) // asked for again on the next visit
+  }, () => {
+    loading.delete(name) // asked for again on the next visit, or with Retry
+    missing.value = { ...missing.peek(), [name]: true }
+  })
 }
+const missing = signal({}) // name -> its code could not be fetched
+
+const Fetching = ({ failed, onRetry }) => <div class="page">{failed ? <Failed why="This couldn't be loaded. Check your connection." onRetry={onRetry} /> : <Loading />}</div>
 
 function Heavy({ name, ...props }) {
   const View = loaded.value[name]
   useEffect(() => load(name), [name])
-  // While the code arrives (first visit only) the frame stays put.
-  return View ? <View {...props} /> : <div class="page" />
+  // The code arrives once, on the first visit to any of them.
+  return View ? <View {...props} /> : <Fetching failed={missing.value[name]} onRetry={() => load(name)} />
 }
 
 const loadedCustom = signal({})
@@ -76,10 +83,14 @@ function loadCustom(slug) {
   const def = installedBySlug[slug]
   if (!def || loadingCustom.has(slug)) return
   loadingCustom.add(slug)
+  if (missing.peek()['app:' + slug]) missing.value = { ...missing.peek(), ['app:' + slug]: false }
   def.load().then((m) => {
     loadedCustom.value = { ...loadedCustom.value, [slug]: m.default }
     idle(() => m.prewarm?.())
-  }, () => loadingCustom.delete(slug))
+  }, () => {
+    loadingCustom.delete(slug)
+    missing.value = { ...missing.peek(), ['app:' + slug]: true }
+  })
 }
 
 function CustomAppView({ slug, sub }) {
@@ -88,7 +99,7 @@ function CustomAppView({ slug, sub }) {
   const View = loadedCustom.value[slug]
   useEffect(() => { if (allowed && def) loadCustom(slug) }, [slug, allowed])
   if (!allowed || !def) return <Home />
-  return View ? <View slug={slug} sub={sub} /> : <div class="page" />
+  return View ? <View slug={slug} sub={sub} /> : <Fetching failed={missing.value['app:' + slug]} onRetry={() => loadCustom(slug)} />
 }
 
 const online = signal(navigator.onLine)

@@ -6,7 +6,7 @@ import './files.css'
 import { get } from '../lib/api.js'
 import { bytes, when, idle } from '../lib/util.js'
 import { warmPdf } from '../lib/pdf.js'
-import { Empty, Logo } from '../ui.jsx'
+import { DownloadLink, Empty, Failed, Loading, Logo } from '../ui.jsx'
 import { ItemIcon, PreviewBody, warmFile, warmList } from './files.jsx'
 
 const asItem = (n) => ({ ...n, type: n.kind })
@@ -34,7 +34,8 @@ function lookAhead(token, id) {
 export function PublicLink({ token, at = '' }) {
   const key = token + '/' + at
   const [, setTick] = useState(0)
-  const [error, setError] = useState(null) // { key, message }
+  const [error, setError] = useState(null) // { key, message, again: worth another try }
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
     get(infoUrl(token, at), { quiet: true }).then(
@@ -44,11 +45,11 @@ export function PublicLink({ token, at = '' }) {
       },
       (e) => {
         seen.delete(key)
-        if (live) setError({ key, message: e.message })
+        if (live) setError({ key, message: e.message, again: !e.status || e.status >= 500 })
       },
     )
     return () => { live = false }
-  }, [key])
+  }, [key, attempt])
   useEffect(() => { idle(warmPdf) }, [])
   // What was shown before stays until the answer for the new address is in.
   const last = useRef(null)
@@ -77,15 +78,19 @@ export function PublicLink({ token, at = '' }) {
             </div>
             {shown.kind === 'file' && shown.id !== data.root.id && <a class="icon-btn" href={base + (data.parent ? '/' + data.parent : '')} aria-label="Back to the folder" title="Back to the folder"><X size={18} /></a>}
             {shown.kind === 'file'
-              ? <a class="btn btn-primary" href={content(shown, true)} download={shown.name}><Download size={16} /> Download</a>
+              ? <DownloadLink class="btn btn-primary" href={content(shown, true)} name={shown.name} size={shown.size}><Download size={16} /> Download</DownloadLink>
+              // A folder can be of any size, which nothing here knows: the
+              // browser downloads it and shows how far it is.
               : data.items?.length > 0 && <a class="btn" href={`/api/public/${token}/zip${shown.id === data.root.id ? '' : '?at=' + shown.id}`} download={shown.name + '.zip'}><Download size={16} /> Download all</a>}
           </>
         )}
       </header>
       <div class="public-body">
-        {failed ? (
+        {failed && error.again ? (
+          <Failed why={failed} onRetry={() => { setError(null); setAttempt((n) => n + 1) }} />
+        ) : failed ? (
           <Empty icon={Link2Off} title="This link isn't available" text={failed} />
-        ) : !shown ? null : shown.kind === 'file' ? (
+        ) : !shown ? <Loading /> : shown.kind === 'file' ? (
           <PreviewBody key={shown.id} item={asItem(shown)} src={content(shown)} download={content(shown, true)} />
         ) : (
           <div class="page-inner">
