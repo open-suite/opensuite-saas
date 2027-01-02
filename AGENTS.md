@@ -1444,6 +1444,14 @@ in its header. What must stay true:
   and shellcheck on every push and pull request; it has no secrets and
   deploys nothing.
 
+- **Systems: Debian 13 and Ubuntu 24.04** (2027-01-02). `install.sh` refuses
+  any other before it changes anything; add one only after a real install on
+  it. Both get the same engine files; what differs is nginx (1.26 and 1.24:
+  the template has `http2 on;`, which the installer turns into
+  `listen ... http2` for nginx before 1.25.1), restic (0.18 and 0.16) and
+  what the bare system lacks, so the script checks each package it needs
+  by name. `sysctl` in Debian 13 fails on a value it may not set.
+
 ## Android app
 
 `android/` (Kotlin, no Google libraries) shows the web app in a web view and

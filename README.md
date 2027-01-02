@@ -75,7 +75,7 @@ which have no macOS build; those two screens only work on a server. Set
 
 ## Deploy
 
-On a fresh Ubuntu 24.04 server (x86_64 or arm64) with ports 80, 443, 25, 465, 587, 993,
+On a fresh Debian 13 or Ubuntu 24.04 server (x86_64 or arm64) with ports 80, 443, 25, 465, 587, 993,
 7881/tcp and 7882/udp open, and DNS for the domain pointing at it:
 
 ```sh

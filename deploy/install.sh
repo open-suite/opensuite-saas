@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Open Suite — native single-server install (Debian 12 or Ubuntu 24.04, x86_64 or arm64, run as root).
+# Open Suite — native single-server install (Debian 13 or Ubuntu 24.04, x86_64 or arm64, run as root).
 #
 #   install.sh <domain> <acme-email> [mail-domain]
 #
@@ -22,6 +22,19 @@
 # on its health route, and put back to the release and settings from before
 # this run if it does not come up healthy (release.sh); the run then fails.
 set -euo pipefail
+
+# Only the systems this is tested on, before anything is changed: package
+# versions and names differ between releases, and a guess would leave a server
+# half installed.
+system=$(. /etc/os-release 2>/dev/null && echo "${ID:-} ${VERSION_ID:-}") || true
+case "$system" in
+  "debian 13" | "ubuntu 24.04") ;;
+  *)
+    name=$(. /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-}") || true
+    echo "Open Suite installs on Debian 13 and Ubuntu 24.04. This server runs ${name:-a system it does not recognise}, so nothing was changed." >&2
+    exit 1
+    ;;
+esac
 
 DOMAIN=${1:?usage: install.sh <domain> <acme-email> [mail-domain]}
 ACME_EMAIL=${2:?usage: install.sh <domain> <acme-email> [mail-domain]}
@@ -70,9 +83,6 @@ ETC=/etc/opensuite
 OPT=/opt/opensuite
 DATA=/var/lib/opensuite
 SETTINGS=$ETC/opensuite.env
-PUBLIC_IP=${OS_PUBLIC_IP:-$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')}
-# A server with no IPv6 route has no such address; that is not an error.
-PUBLIC_IP6=${OS_PUBLIC_IP6:-$(ip -6 route get 2606:4700:4700::1111 2>/dev/null | sed -n 's/.* src \([0-9a-f:]*\).*/\1/p' || true)}
 
 say() { printf '\n== %s\n' "$*"; }
 rand() { head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c "${1:-40}"; }
@@ -167,18 +177,26 @@ abandon() {
 trap abandon EXIT
 
 say "packages"
-if ! command -v nginx >/dev/null; then
-  export DEBIAN_FRONTEND=noninteractive
-  # Installing our packages must never restart unrelated services on the host.
-  export NEEDRESTART_SUSPEND=1
+# Installing our packages must never restart unrelated services on the host.
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
+# What this script and the app use. Ubuntu's server image has most of it,
+# Debian's lacks iptables and xz-utils. restic runs only during a backup.
+missing=()
+for p in nginx curl ca-certificates iproute2 iptables procps xz-utils restic; do
+  [ "$(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null)" = installed ] || missing+=("$p")
+done
+if [ ${#missing[@]} -gt 0 ]; then
   apt-get update -qq
-  apt-get install -y -qq nginx curl ca-certificates >/dev/null
+  apt-get install -y -qq "${missing[@]}" >/dev/null
 fi
-# Pandoc converts Word and OpenDocument files. Ubuntu's build cannot write
-# .docx under --sandbox (its data files live on disk, which the sandbox
+# The server's own addresses (ip comes with the packages above).
+PUBLIC_IP=${OS_PUBLIC_IP:-$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')}
+# A server with no IPv6 route has no such address; that is not an error.
+PUBLIC_IP6=${OS_PUBLIC_IP6:-$(ip -6 route get 2606:4700:4700::1111 2>/dev/null | sed -n 's/.* src \([0-9a-f:]*\).*/\1/p' || true)}
+# Pandoc converts Word and OpenDocument files. The distributions' builds cannot
+# write .docx under --sandbox (its data files live on disk, which the sandbox
 # forbids); the project's own build carries them inside.
 if [ "$(pandoc --version 2>/dev/null | awk 'NR==1{print $2}')" != "$PANDOC_VERSION" ]; then
-  export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
   fetch "https://github.com/jgm/pandoc/releases/download/$PANDOC_VERSION/pandoc-$PANDOC_VERSION-1-$DEB_ARCH.deb" "$PANDOC_SHA256" "$WORKTMP/pandoc.deb"
   apt-get install -y -qq "$WORKTMP/pandoc.deb" >/dev/null
   rm -f "$WORKTMP/pandoc.deb"
@@ -255,7 +273,6 @@ done
 say "chat engine (Tuwunel $TUWUNEL_VERSION)"
 chat=0
 if ! dpkg-query -W -f='${Version}' tuwunel 2>/dev/null | grep -q "^${TUWUNEL_VERSION#v}"; then
-  export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
   fetch "https://github.com/matrix-construct/tuwunel/releases/download/${TUWUNEL_VERSION}-assets/${TUWUNEL_VERSION}-assets-release-default-${TUWUNEL_ARCH}-linux-gnu-tuwunel.deb" "$TUWUNEL_SHA256" "$WORKTMP/tuwunel.deb"
   apt-get install -y -qq "$WORKTMP/tuwunel.deb" >/dev/null
   rm -f "$WORKTMP/tuwunel.deb"
@@ -352,11 +369,14 @@ logging:
   level: warn
 EOF
 put /etc/systemd/system/opensuite-livekit.service 644 root:root < "$HERE/systemd/opensuite-livekit.service" && video=1
-# Media needs room in the kernel's UDP buffers.
-put /etc/sysctl.d/60-opensuite.conf 644 root:root <<EOF && sysctl -q --system
+# Media needs room in the kernel's UDP buffers. Only our own file is applied,
+# and a host that does not allow it (a container) still gets its install.
+if put /etc/sysctl.d/60-opensuite.conf 644 root:root <<EOF; then
 net.core.rmem_max = 5000000
 net.core.wmem_max = 5000000
 EOF
+  sysctl -q -p /etc/sysctl.d/60-opensuite.conf || echo "warning: the UDP buffers could not be made larger; calls may be less smooth" >&2
+fi
 
 say "mail engine (Stalwart $STALWART_VERSION)"
 mail=0
@@ -447,13 +467,6 @@ find "$DATA" -maxdepth 1 -name 'opensuite.db*' -exec chown opensuite:opensuite {
 # "opensuite backup" (server/backup.go) to /var/backups/opensuite. Where a copy
 # goes off the server is the operator's to choose, in /etc/opensuite/backup.env.
 say "backups"
-# Sets leave the server through restic, which encrypts them here first. It
-# runs only during a backup.
-if ! command -v restic >/dev/null; then
-  export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
-  apt-get update -qq
-  apt-get install -y -qq restic >/dev/null
-fi
 install -d -m 700 -o root -g root /var/backups/opensuite
 # The operator's settings: written once, never replaced.
 [ -f "$ETC/backup.env" ] || install -m 600 -o root -g root "$HERE/backup.env" "$ETC/backup.env"
@@ -472,7 +485,13 @@ systemctl enable -q --now opensuite-backup.timer
 
 say "nginx"
 web=0
-sed "s/__DOMAIN__/$DOMAIN/g" "$HERE/nginx/opensuite.conf" | put /etc/nginx/sites-available/opensuite.conf 644 root:root && web=1
+# nginx before 1.25.1 (Ubuntu 24.04 has 1.24) does not know "http2 on" and
+# takes http2 as a word of "listen", which later versions warn about.
+http2=""
+if dpkg --compare-versions "$(nginx -v 2>&1 | sed 's|.*nginx/\([0-9.]*\).*|\1|')" lt 1.25.1; then
+  http2='/^ *http2 on;$/d; s/\(listen .*443 ssl\)/\1 http2/'
+fi
+sed "s/__DOMAIN__/$DOMAIN/g; $http2" "$HERE/nginx/opensuite.conf" | put /etc/nginx/sites-available/opensuite.conf 644 root:root && web=1
 ln -sf /etc/nginx/sites-available/opensuite.conf /etc/nginx/sites-enabled/opensuite.conf
 rm -f /etc/nginx/sites-enabled/default
 systemctl enable -q nginx
