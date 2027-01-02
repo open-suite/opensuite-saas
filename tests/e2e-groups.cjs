@@ -83,8 +83,8 @@ if (!state.colleague?.changed) throw new Error('run tests/e2e.cjs first: it adds
     await B.click(`.mrow >> text=${subject}`)
     const body = await B.frameLocator('.msg iframe').locator('body').innerText()
     if (!body.includes('Can the group see this?')) throw new Error('group mail body missing: ' + body)
-    if (await B.$('[aria-label="Reply (r)"]') || await B.$('text=Reply as')) throw new Error('a viewer is offered a reply as the group')
-    if (!(await B.$('.read-bar [aria-label="Forward"]'))) throw new Error('a viewer has no forward')
+    if (await B.$('[aria-label="Reply (r)"]') || await B.$('text=Reply all as')) throw new Error('a viewer is offered a reply as the group')
+    if (!(await B.$('.read-bar [aria-label^="Forward"]'))) throw new Error('a viewer has no forward')
     ok('viewer reads the group mail, with no reply as the group')
     // The group's read state is shared: a viewer cannot make its mail unread
     // (the server refuses it too: groups_test.go).
@@ -100,7 +100,7 @@ if (!state.colleague?.changed) throw new Error('run tests/e2e.cjs first: it adds
     const activity = await A.textContent('.gr-activity')
     if (!activity.includes(grace.name)) throw new Error('activity does not name the viewer: ' + activity)
     ok('user sees that the viewer read it')
-    await A.click(`text=Reply as ${name}`)
+    await A.click(`text=Reply all as ${name}`)
     await A.waitForSelector('.compose-body')
     if ((await A.inputValue('#c-from')) !== group.id) throw new Error('the reply is not from the group')
     await A.click('.compose-body')
@@ -121,7 +121,7 @@ if (!state.colleague?.changed) throw new Error('run tests/e2e.cjs first: it adds
 
     // The group answered last: answering again goes to the colleague, not to the group.
     await A.waitForFunction(() => document.querySelectorAll('.read-scroll .msg').length >= 2, null, { timeout: 15000 })
-    await A.click(`text=Reply as ${name}`)
+    await A.click(`text=Reply all as ${name}`)
     await A.waitForSelector('.compose #c-to')
     const again = await A.inputValue('#c-to')
     if (!again.includes(state.colleague.user) || again.includes(group.email)) throw new Error("a reply after the group's own answer is addressed to: " + again)

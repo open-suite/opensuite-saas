@@ -376,7 +376,7 @@ func (s *Server) contentOps() []*apiOp {
 	})
 	return []*apiOp{
 		{Method: "POST", Path: "/api/v1/documents", ID: "create_document", Tag: "Documents", Summary: "Create a document, spreadsheet or presentation", Write: true,
-			Desc: "Optionally with first content: text for a document (markdown by default), CSV for a spreadsheet, slide operations for a presentation (as edit_slides).",
+			Desc: "Optionally with first content: text for a document (markdown by default), CSV for a spreadsheet, slide operations for a presentation (as edit_slides). Makes a new one every time; to bring one up to date, use write_document.",
 			Body: object(js{
 				"kind":    enum("", "doc", "sheet", "slides"),
 				"title":   str(""),

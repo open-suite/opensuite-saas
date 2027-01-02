@@ -28,8 +28,9 @@ function run(mode, fn) {
 
 export const kvGet = (key) => run('readonly', (s) => s.get(key)).catch(() => undefined)
 export const kvSet = (key, value) => run('readwrite', (s) => s.put(value, key)).catch(() => {})
-export const kvDel = (key) => run('readwrite', (s) => s.delete(key)).catch(() => {})
+// kvKeys lists the keys that start with prefix.
 export const kvKeys = (prefix) => run('readonly', (s) => s.getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff'))).catch(() => [])
+export const kvDel = (key) => run('readwrite', (s) => s.delete(key)).catch(() => {})
 
 // --- the drive's copy --------------------------------------------------------
 //
