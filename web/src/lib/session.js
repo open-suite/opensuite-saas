@@ -4,6 +4,7 @@ import { wipeDevice } from './idb.js'
 import { stopChat } from './matrix.js'
 import { stopMail } from './mail.js'
 import { stopCalendar } from './calendar.js'
+import { ask, inApp } from './android.js'
 
 let ending = false
 
@@ -38,6 +39,7 @@ export function sessionEnded() {
 // person stays in memory either.
 async function finish(to) {
   const b = boot.value
+  if (inApp) await ask('signedOut')
   await wipeDevice()
   setBoot(b)
   location.replace(to)

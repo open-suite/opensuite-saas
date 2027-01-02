@@ -237,7 +237,9 @@ func (s *Server) pushTo(userID, want string, m pushMsg) int {
 		// A ring nobody sees within a minute is a missed call, sent as such.
 		o.TTL, o.Urgency = 60, "high"
 	case m.Kind == "chat":
-		o.TTL, o.Urgency = 4*3600, "high"
+		// No topic: with one, a message the phone has not had yet is replaced
+		// by the next in its conversation, and is never seen.
+		o.TTL, o.Urgency, o.Topic = 4*3600, "high", ""
 	}
 	sent := 0
 	var wg sync.WaitGroup

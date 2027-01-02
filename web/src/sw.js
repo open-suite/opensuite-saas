@@ -169,12 +169,28 @@ self.addEventListener('pushsubscriptionchange', (e) => {
   })().catch(() => {}))
 })
 
+// Another app shared something with the installed web app: kept until the
+// share page (lib/share.js) has asked where it goes.
+async function keepShared(req) {
+  const form = await req.formData()
+  const files = form.getAll('files').filter((f) => f instanceof File)
+  await caches.delete('os-shared')
+  const c = await caches.open('os-shared')
+  await Promise.all(files.map((f, i) => c.put('/file/' + i, new Response(f))))
+  const field = (k) => form.get(k) || ''
+  await c.put('/meta', new Response(JSON.stringify({ title: field('title'), text: field('text'), url: field('url'), files: files.map((f) => ({ name: f.name, type: f.type })) })))
+}
+
 const passthrough =/^\/(api|_matrix|lk|\.well-known)\//
 
 self.addEventListener('fetch', (e) => {
   const req = e.request
-  if (req.method !== 'GET') return
   const url = new URL(req.url)
+  if (req.method === 'POST' && req.mode === 'navigate' && url.origin === location.origin && url.pathname === '/share') {
+    e.respondWith(keepShared(req).then(() => Response.redirect('/share', 303)))
+    return
+  }
+  if (req.method !== 'GET') return
   if (url.origin !== location.origin || passthrough.test(url.pathname)) return
   if (req.mode === 'navigate') {
     e.respondWith(shell().then((hit) => hit || fetch(req)))

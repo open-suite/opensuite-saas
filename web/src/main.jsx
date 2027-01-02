@@ -27,6 +27,8 @@ import { Mail, ComposeWindow, prewarm as prewarmMail } from './apps/mail.jsx'
 import { Chat, lastChat } from './apps/chat.jsx'
 import { MeetHome } from './apps/meet.jsx'
 import { Account, Connect, loadConnect } from './apps/account.jsx'
+import { inApp } from './lib/android.js'
+import { Share } from './apps/share.jsx'
 import { SearchPalette, SearchPage, SearchButton, openSearch } from './apps/search.jsx'
 import { MoreSheet, moreOpen, openMore, closeMore } from './apps/more.jsx'
 import { installedBySlug } from './custom-apps/registry.js'
@@ -239,6 +241,7 @@ function App() {
     case 'admin': view = isAdmin.value ? <Heavy name="admin" /> : <Home />; break
     case 'account': view = <Account />; break
     case 'search': view = <SearchPage />; break
+    case 'share': view = <Share />; break
     default: view = <Home />
   }
   return (
@@ -279,3 +282,9 @@ startUpdates()
 // A notification clicked while the app is open: the service worker brings
 // this window forward and says where to go.
 navigator.serviceWorker?.addEventListener('message', (e) => e.data?.type === 'os-open' && navigate(e.data.url))
+// In the Android app, the app itself does, for notifications, links and shares.
+if (inApp) window.osOpen = (url) => {
+  if (url === '/share') dispatchEvent(new Event('os-shared'))
+  navigate(url)
+  return true
+}

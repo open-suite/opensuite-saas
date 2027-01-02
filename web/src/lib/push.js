@@ -3,16 +3,21 @@
 // one-time prompt (apps/push-prompt.jsx). The browser is asked for
 // permission only inside a click that turns something on, never before.
 import { get, post } from './api.js'
+import { ask, inApp } from './android.js'
 
 export const OFF = { chat: false, calls: false, mail: false }
 export const ALL = { chat: true, calls: true, mail: true }
 
 const ios = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone
-export const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+export const canPush = () => inApp || 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+
+// In the Android app its own connection is used instead (server/pushapp.go).
+let blocked = false // refused in Android, as the last answer said
 
 // pushLimit is what this device can't do, in one plain sentence, or ''.
 export function pushLimit() {
+  if (inApp) return blocked ? "Notifications are off for Open Suite in Android's settings; allow them there to turn these on." : ''
   if (!canPush()) {
     return ios() && !installed()
       ? 'On iPhone and iPad, notifications work once Open Suite is on your Home Screen: tap Share, then Add to Home Screen, and open it from there.'
@@ -31,6 +36,11 @@ const keyBytes = (b64) => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_
 
 // pushPrefs reads what this device has on (OFF when it has no subscription).
 export async function pushPrefs() {
+  if (inApp) {
+    const s = await ask('state')
+    blocked = false
+    return s.allowed ? { chat: s.chat, calls: s.calls, mail: s.mail } : OFF
+  }
   const reg = await navigator.serviceWorker.ready
   const sub = await reg.pushManager.getSubscription()
   if (!sub) return OFF
@@ -59,6 +69,13 @@ export class PushError extends Error {
 // (a PushError when the browser's push service refused).
 export async function setPush(next) {
   const any = next.chat || next.calls || next.mail
+  if (inApp) {
+    const s = await ask('push', next)
+    blocked = any && !s.allowed
+    if (blocked) return false
+    if (s.failed) throw new Error('not registered')
+    return true
+  }
   if (any && Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') return false
   const reg = await navigator.serviceWorker.ready
   let sub = await reg.pushManager.getSubscription()

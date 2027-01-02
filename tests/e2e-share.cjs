@@ -1,0 +1,130 @@
+// Sharing into Open Suite, and the Android app's bridge (AGENTS.md, "Android
+// app"). The app itself is played by a stand-in for its OpenSuiteApp object,
+// so this checks the web half; android/README.md says how to check the app.
+//
+//   OS_BASE=http://share.localhost:8655 node tests/e2e-share.cjs
+//
+// Makes its own organisation, so it only runs where sign-up is open.
+//
+//   pwa      an installed web app: a form posted to /share is kept by the
+//            service worker, and the page offers it.
+//   mail     what was shared fills a new mail: subject, text, attachment.
+//   files    shared files are uploaded to Files.
+//   push     the switches go to the app, not to the browser's push service;
+//            refused in Android, the card says so.
+//   sign-in  the page can change the address.
+const { connect, BASE } = require('./browser.cjs')
+
+let failed = 0
+const check = (cond, msg, detail) => {
+  if (!cond) failed++
+  console.log((cond ? '  ok  ' : 'FAIL  ') + msg + (cond || detail === undefined ? '' : ' ' + JSON.stringify(detail)))
+}
+
+// What the app's bridge does (MainActivity.kt), as far as the page can tell.
+function standIn() {
+  const s = (window.__app = { asked: [], allowed: true, shared: null, push: { chat: false, calls: false, mail: false } })
+  window.OpenSuiteApp = {
+    onmessage: null,
+    postMessage(text) {
+      const m = JSON.parse(text)
+      s.asked.push(m)
+      const out = { id: m.id }
+      if (m.do === 'push' && s.allowed) s.push = { chat: m.chat, calls: m.calls, mail: m.mail }
+      if (m.do === 'state' || m.do === 'push') Object.assign(out, s.push, { allowed: s.allowed, battery: false, failed: false })
+      if (m.do === 'shared') out.shared = s.shared
+      if (m.do === 'sharedDone') s.shared = null
+      setTimeout(() => this.onmessage({ data: JSON.stringify(out) }), 5)
+    },
+  }
+}
+
+;(async () => {
+  const b = await connect()
+  const errors = []
+  try {
+    const run = Date.now().toString(36)
+    const signUp = (page, who) => page.evaluate(({ who, run }) => fetch('/api/signup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ org: `Share ${who} ${run}`, name: 'Sam Share', username: 'sam', password: 'made-up-' + run + '-pass' }),
+    }).then((r) => r.status), { who, run })
+
+    // --- the installed web app ---
+    const web = await b.open({ width: 412, height: 915 })
+    web.on('pageerror', (e) => errors.push('web: ' + e.message))
+    await web.goto(BASE + '/')
+    if (await signUp(web, 'web') !== 200) throw new Error('sign-up refused')
+    await web.goto(BASE + '/')
+    await web.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 20000 })
+    const manifest = await web.evaluate(() => fetch('/manifest.webmanifest').then((r) => r.json()))
+    check(manifest.share_target?.action === '/share', 'the manifest offers Open Suite as a share target')
+    await web.evaluate(() => {
+      const f = document.createElement('form')
+      f.method = 'POST'; f.action = '/share'; f.enctype = 'multipart/form-data'
+      const add = (name, value) => { const i = document.createElement('input'); i.name = name; i.value = value; f.append(i) }
+      add('title', 'A page'); add('text', 'Worth reading'); add('url', 'https://example.com/a')
+      const i = document.createElement('input'); i.type = 'file'; i.name = 'files'
+      const d = new DataTransfer(); d.items.add(new File(['hello'], 'note.txt', { type: 'text/plain' })); i.files = d.files
+      f.append(i)
+      document.body.append(f); f.submit()
+    })
+    await web.waitForSelector('.share-file', { timeout: 10000 })
+    const seen = await web.evaluate(() => document.querySelector('.share-what').innerText)
+    check(/note\.txt/.test(seen) && /Worth reading\s+https:\/\/example\.com\/a/.test(seen), 'web app: the text, the link and the file are offered', seen)
+
+    // --- the Android app ---
+    const app = await b.open({ width: 412, height: 915 })
+    app.on('pageerror', (e) => errors.push('app: ' + e.message))
+    await app.addInitScript(standIn)
+    await app.route('**/_app/shared/0', (r) => r.fulfill({ status: 200, contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64') }))
+    await app.goto(BASE + '/')
+    await app.waitForSelector('.auth-card')
+    await app.click('.auth-address')
+    check(await app.evaluate(() => window.__app.asked.some((m) => m.do === 'address')), 'the sign-in page can change the address')
+    if (await signUp(app, 'app') !== 200) throw new Error('sign-up refused')
+    await app.goto(BASE + '/')
+    await app.waitForSelector('.rail')
+    await app.waitForFunction(() => fetch('/api/boot').then((r) => r.json()).then((x) => x.mail?.ready), null, { timeout: 20000, polling: 1000 })
+    const share = (s) => app.evaluate((s) => { window.__app.shared = s; return window.osOpen('/share') }, s)
+    const picture = { name: 'Holiday.png', type: 'image/png', size: 70, url: '/_app/shared/0' }
+
+    await share({ text: '', subject: '', files: [picture] })
+    await app.click('text=Save to Files')
+    await app.waitForSelector('text=Holiday.png')
+    await app.waitForFunction(() => fetch('/api/files').then((r) => r.json()).then((x) => JSON.stringify(x).includes('Holiday.png')), null, { timeout: 15000, polling: 500 })
+    check(true, 'a shared picture is saved to Files')
+    check(await app.evaluate(() => window.__app.shared === null), 'what was shared is let go of')
+
+    await share({ text: 'See <b>this</b>\nhttps://example.com/b', subject: 'Plans', files: [picture] })
+    await app.click('text=New mail')
+    await app.waitForSelector('text=Holiday.png', { timeout: 10000 })
+    const mail = await app.evaluate(() => ({ subject: [...document.querySelectorAll('input')].map((i) => i.value).includes('Plans'), body: document.querySelector('[contenteditable=true]')?.innerText }))
+    check(mail.subject && /See <b>this<\/b>\s+https:\/\/example\.com\/b/.test(mail.body || ''), 'a new mail has the subject, the text as typed, and the attachment', mail)
+
+    await app.goto(BASE + '/account')
+    await app.waitForSelector('input[name=notify-chat]:not([disabled])')
+    await app.click('input[name=notify-chat]')
+    await app.waitForFunction(() => window.__app.push.chat)
+    check(await app.evaluate(() => fetch('/api/push').then((r) => r.json()).then((x) => x.devices.length === 0)), 'the switch goes to the app; no browser subscription is made')
+    await app.waitForSelector('text=Allow in the background')
+    check(true, 'Android holding the app back is said, with the way out')
+    await app.evaluate(() => { window.__app.allowed = false })
+    await app.click('input[name=notify-mail]')
+    await app.waitForSelector("text=Android's settings")
+    check(true, 'refused in Android, the card says where to allow it')
+
+    await app.goto(BASE + '/')
+    await app.click('.rail-more')
+    await app.click('text=Sign out')
+    await app.waitForSelector('.auth-card')
+    check(true, 'signed out')
+  } catch (e) {
+    failed++
+    console.log('FAIL  ' + (e.stack || e))
+  } finally {
+    await b.close()
+  }
+  for (const e of errors) { failed++; console.log('FAIL  page error: ' + e) }
+  console.log(failed ? `\n${failed} failed` : '\nall passed')
+  process.exit(failed ? 1 : 0)
+})()
