@@ -799,8 +799,10 @@ Notifications); `tests/e2e-push.cjs`.
 - **Nothing is sent before Send.** A paste, a drop anywhere on the
   conversation or thread, the file picker and Files all call `addFiles`
   (`lib/chat-drafts.js`); the files wait in the box. They are uploaded on
-  Send, not before, so a picture taken out again never left the device. Any
-  new way in (sharing from a phone) should call `addFiles` too.
+  Send, not before, so a picture taken out again never left the device.
+  Sharing from another app (`apps/share.jsx`) goes through `addShared`, which
+  adds its text and files to what is already in that box. Any new way in
+  should do the same.
 - **One message is one event**, whatever it carries (`contentOf`, `partsOf`
   in `lib/chat-rel.js`; `chatContent`, `chatParts` in `server/chatfiles.go`:
   keep them in step). One file is the standard file message, its text the
@@ -1344,6 +1346,23 @@ in its header. What must stay true:
   runs it with `go vet`, `go test ./...`, the web build, `tests/*-unit.mjs`
   and shellcheck on every push and pull request; it has no secrets and
   deploys nothing.
+
+## Android app
+
+`android/` (Kotlin, no Google libraries) shows the web app in a web view and
+adds notifications, sharing and calls; `android/README.md` has the build, the
+release and the checks. The seams:
+
+- `web/src/lib/android.js`: the bridge. `inApp` is true in the app; `ask()`
+  sends one request to `MainActivity.bridge`. A change there needs both sides,
+  and released apps stay in use: add requests, don't change what one means.
+- `server/pushapp.go`: the connection notifications come over. A device is a
+  `push_subs` row with an `app:` endpoint, tied to its session. `pushTo`
+  serves it and browsers alike. Keep the ping under nginx's 60 s.
+- `web/src/apps/share.jsx`: where something shared goes, for the app and for
+  the installed web app (`share_target`).
+- The package name and the signing key can never change once released. The key
+  is in Keychain on the owner's Mac (`android/release.sh`).
 
 ## Test deployment
 

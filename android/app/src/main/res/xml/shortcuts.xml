@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="address"
+        android:icon="@drawable/ic_notify"
+        android:shortcutShortLabel="@string/change_address">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="online.opensuite.app.SetupActivity"
+            android:targetPackage="online.opensuite.app" />
+    </shortcut>
+</shortcuts>

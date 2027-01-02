@@ -227,6 +227,7 @@ export function Compose({ init, onClose, onFail, popped = false }) {
     draft.current.text = body.current.innerText
     if (init.to) body.current.focus()
     if (init.box && init.box !== from) (init.attachments || []).forEach((a) => upload({ mail: a, box: init.box }, from))
+    for (const file of init.files || []) upload({ file }, from).then(touch) // shared from another app
     // Switching to a new build of the app waits for it to be in Drafts; if a
     // dirty draft cannot be saved (offline), return false so applyUpdate stays put.
     const unhold = beforeUpdate(async () => {

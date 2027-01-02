@@ -28,6 +28,8 @@ export const drafts = signal({})
 export const draftKey = (roomId, thread) => roomId + '|' + (thread || '')
 
 let user = null
+let placed
+const restored = new Promise((r) => (placed = r)) // what the device kept is back in the boxes
 const timers = new Map()
 const writes = new Set()
 
@@ -111,7 +113,7 @@ function pictureSize(url) {
 }
 
 // addFiles puts files with the message being written, however they came (a
-// paste, a drop, the file picker, Files). Nothing is sent.
+// paste, a drop, the file picker, Files, another app). Nothing is sent.
 export function addFiles(key, list) {
   const draft = at(key)
   const files = [...draft.files]
@@ -135,6 +137,15 @@ export function addFiles(key, list) {
   }
   put(key, { ...draft, files })
   keepDraft(key, true)
+}
+
+// addShared puts what another app shared with what is already being written
+// there. It settles when that is in the box; draftsKept says when it is on
+// the device. Sharing often starts the app, so it waits for the drafts.
+export async function addShared(key, text, files) {
+  await restored
+  if (text) setDraftText(key, [at(key).text, text].filter(Boolean).join('\n'))
+  addFiles(key, files)
 }
 
 export function removeFile(key, id) {
@@ -204,6 +215,7 @@ export async function restoreDrafts(who) {
     return out
   }
   for (const [key, { text, files }] of await read(DRAFT)) if (!drafts.value[key]) put(key, { text, files })
+  placed()
   const out = (await read(OUT)).map(([, msg]) => msg)
   // Files nothing points at any more (the page died between two writes).
   for (const key of keys.filter((k) => k.startsWith(FILE))) {

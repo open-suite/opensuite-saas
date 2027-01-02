@@ -233,13 +233,18 @@ func TestPushSubscribeAndChat(t *testing.T) {
 	if m := f.messages()[1]; m.Title != "Planning" || m.Body != "Bob: Agenda attached" {
 		t.Fatalf("group push: %+v", m)
 	}
-	if f.topics[0] == "" || f.topics[0] != f.topics[1] || len(f.topics[0]) > 32 {
+	// The push service must deliver every message, not replace one it still
+	// holds with the next.
+	if f.topics[0] != "" || f.topics[1] != "" {
 		t.Fatalf("topics %v", f.topics)
 	}
 
 	// A call rings, and declining on one device stops it everywhere.
 	gateway(s.pushKey(ann.ID), "@bob:office.test", "", "Join the meeting: https://office.test/meet/abc-defg-hij")
 	waitFor(t, "the ring", func() bool { return len(f.messages()) == 3 })
+	if tp := f.topics[2]; tp == "" || len(tp) > 32 {
+		t.Fatalf("a call's topic %q", tp)
+	}
 	if m := f.messages()[2]; m.Kind != "call" || !m.Ring || m.Title != "Bob is calling" || m.URL != "/meet/abc-defg-hij" || m.Tag != "call:!r1:office.test" {
 		t.Fatalf("ring: %+v", m)
 	}
@@ -257,6 +262,14 @@ func TestPushSubscribeAndChat(t *testing.T) {
 	waitFor(t, "the missed call", func() bool { return len(f.messages()) == 6 })
 	if m := f.messages()[5]; m.Title != "Missed call from Bob" || m.Ring {
 		t.Fatalf("missed: %+v", m)
+	}
+	// Called twice in a row: the first call's end does not stop the second.
+	gateway(s.pushKey(ann.ID), "@bob:office.test", "", "Join the meeting: https://office.test/meet/aaa-aaaa-aaa")
+	waitFor(t, "the first of two rings", func() bool { return len(f.messages()) == 7 })
+	gateway(s.pushKey(ann.ID), "@bob:office.test", "", "Join the meeting: https://office.test/meet/bbb-bbbb-bbb")
+	waitFor(t, "one missed call", func() bool { return len(f.messages()) == 9 })
+	if m := f.messages()[8]; m.Ring || m.URL != "/meet/bbb-bbbb-bbb" {
+		t.Fatalf("missed the second call: %+v", m)
 	}
 
 	// The push service forgot the device: it is removed, and the gateway

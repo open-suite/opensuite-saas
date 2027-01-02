@@ -1,3 +1,4 @@
+import { inApp, saveInApp } from './android.js'
 export const cx = (...a) => a.filter(Boolean).join(' ')
 
 // Words that start with punctuation, like "(FOH)" or "-", are not part of
@@ -79,6 +80,7 @@ export function download(blob, name) {
 // saveUrl downloads what an object URL already holds, with no fetch (the
 // page's connect-src does not allow blob:).
 export function saveUrl(url, name) {
+  if (inApp) return saveInApp(url, name).then((saved) => { if (!saved) throw new Error("The file couldn't be saved.") })
   const a = document.createElement('a')
   a.href = url
   a.download = name
