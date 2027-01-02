@@ -13,6 +13,13 @@ budgets, or a before/after timing for anything they do not cover) and put the
 numbers in the pull request. A change that slows an interaction is not done,
 however useful it is; find a way that keeps the speed or leave it out.
 
+Never appear to do nothing (from the owner, 2027-01-02). When a result can't
+be ready within 100 ms, for example a file that isn't cached or an upload on a
+slow connection, show progress within 100 ms, inside the component the person
+used: a bar with real progress where the size is known. If it fails, say so
+there, with a way to retry. This is for waits we can't remove, and never a
+substitute for making something fast. How: "Showing progress" below.
+
 ## Product rules (from the owner, 2026-11-21)
 
 - It is just "Open Suite". No other product's name, logo, theme or UI style
@@ -23,9 +30,12 @@ however useful it is; find a way that keeps the speed or leave it out.
   another app's UI, or a second origin.
 - Light: one server, native installs (nginx, systemd). No Docker, no
   Kubernetes, no extra resident services without a strong reason.
-- Fast: a returning user gets a usable screen within 100 ms and never sees a
-  loading spinner. `tests/perf.cjs` enforces the budgets; run it after any
-  change to loading, routing, the editors or the data layers.
+- Fast: a returning user gets a usable screen within 100 ms, with no loading
+  state for anything the device already holds. `tests/perf.cjs` enforces the
+  budgets; run it after any change to loading, routing, the editors or the
+  data layers. What the device does not hold shows its progress within 100 ms
+  where the person clicked, never nothing (the north star above);
+  `tests/e2e-progress.cjs` enforces that.
 - Sovereign: European hosting, no US service in the data path.
 
 ## Custom apps (added 2026-12-31)
@@ -82,6 +92,48 @@ Read [`CUSTOM_APPS.md`](CUSTOM_APPS.md) before creating or modifying a custom ap
   device store (y-indexeddb) opens after the first paint when the document
   was in memory, and is folded to one entry at idle (it writes the whole
   document again on every open).
+
+## Showing progress (added 2027-01-02)
+
+For a wait that can't be removed: a file not on the device, an upload, a
+conversion. First try to remove it. `lib/progress.js` keeps the waits,
+`ui.jsx` draws them, and nothing else should draw a bar of its own.
+
+- **Work someone asked for** runs in `during(key, { doing, name }, fn)`, and
+  the component they used draws `<Wait k={key} />`. It never throws: a failure
+  stays in the component with why and Retry, which runs `fn` again, so what
+  follows the work belongs inside `fn`. Work chosen from a menu, with no
+  component of its own (an export, an import), takes `place: 'toast'` and shows
+  at the bottom of the window. Use `late: true` when the click has shown its
+  result already (a message being sent): it then shows only after a second.
+- **Downloads** go through `fetchBlob` (or `DownloadLink` for a link that
+  saves a file), **uploads** through `sendBlob`. Both say how far they are, and
+  give up when the connection goes or nothing has moved for a minute. A plain
+  `fetch` of a file does neither and can hang for ever. Pass the size if it is
+  known. A prefetch passes a `key`, and the wait for it `from: key`, so a click
+  during the prefetch shows how far that is and does not start again.
+- **A place that fills** (a viewer, a list, an editor) draws `<Loading>` and, when
+  it could not, `<Failed onRetry>`. An editor whose document is not on the
+  device draws `<Arriving>` over its page, never an empty one that looks real.
+- **No flash.** The bar is in the page from the click on, and CSS holds it back
+  50 ms (`wait-in` in `style.css`), so what is on the device opens without one.
+  Never hold it back with a timer or an effect: those run late on a busy page.
+- **Known size:** a bar that fills, with the percentage. **Unknown:** a moving stripe, with
+  how much has come. Never invent a percentage.
+- **Screen readers** get `role="progressbar"`, and one sentence when a wait
+  lasts over 600 ms, one when it ends and one when it fails (`spoken`).
+- Over 200 MB, and in the Android app, a download is the browser's or the
+  phone's own, which has its own progress; a notice says so.
+- A streamed answer that breaks halfway must break the connection
+  (`cutShort` in `server/mailzip.go`). Returning ends it like a whole one, and
+  the person is left with a file that doesn't open.
+- Failed and running uploads in Files hold back an app update (`beforeUpdate`
+  in `lib/files.js`): a reload would lose them.
+
+Checks: `tests/progress-unit.mjs`, and `tests/e2e-progress.cjs`, which makes the
+connection slow, cuts it and refuses requests, and fails when a click shows
+nothing within 100 ms or something on the device shows a bar. Run it also with
+`OS_PHONE=1`. Add a check there for any new wait.
 
 ## Back and Escape (added 2026-12-08)
 
@@ -391,26 +443,45 @@ quick reconnect are not offline.
 
 ## Mail drafts and folder actions (added 2026-12-05)
 
-- Compose keeps its message in the Drafts folder of the mailbox it is sent
-  from (`box.saveDraft`): 2 s after a change, at once on close, and when
-  another message or another screen takes its place. A message cannot be
-  edited, so each save is a new one that replaces the last; `send` replaces
-  the draft in its own request. Nothing is kept only on the device. A save
-  shows in Drafts at once under a local id (`showLocal`/`settle`, shared
-  with `send`); opening that row before the server answers continues the
-  save (`box.pending`). Forward carries the files of the whole
-  conversation, each once.
+- A message being written belongs to its mailbox (`box.drafts`,
+  `lib/mail-drafts.js`), not to the window (2027-01-02, after Gareth lost a
+  draft on a phone with a bad connection). It is on the device 300 ms after
+  a change, files included, and in Drafts on the server 2 s after one, at
+  once on close, when another message or screen takes its place, and when
+  the app goes to the background. What the server does not have yet is tried
+  again after 2, 5 and then every 15 s, at `online`, and at the next start.
+- A message cannot be edited, so each save is a new one that replaces the
+  last. Each carries a mark of its own (`os-save-…`): when no answer came,
+  the next save looks that mark up first, so there is no second draft.
+  `os-draft-…` stays the same through every save: by it a device that shows
+  an old copy finds the newer one (`latest`).
+- Losing the connection is told once, by the app. A file that could not go
+  up says so on itself and goes by itself later; no message per file.
+- One tab looks after a draft or a waiting send (`lib/lock.js`); when it
+  closes, another takes them up (`takeUpAfter`). An old tab can still be
+  closing when the app is opened again.
 - Sending is one state on the server, never two (2026-12-17, after a
   Kenton Asian send that went out, came back as a draft and was sent
   again): the store, the draft's removal and the submission are one
   request, which the server finishes even if the page goes away
   (`context.WithoutCancel` in `handleJMAP`); an app update waits for a send
-  in flight and for the device copy (`box.send` registers `beforeUpdate`);
-  the replaced draft leaves the device copy the moment the send starts.
-  Only a 4xx is a refusal (saved back to Drafts). No answer at all is
-  `err.unknown`: nothing is saved, the lists are re-read, and the window
-  comes back saying to check Sent; closing it keeps it in Drafts. Do not
-  add retries or a resend on that path.
+  in flight and for the device copy (`box.send` registers `beforeUpdate`).
+  The message is in the outbox on the device before the server is asked,
+  with a mark (`os-out-…`) that is looked up before it is ever sent again.
+  Only a 4xx is a refusal (a draft again, and the window comes back). Mail
+  sent through an outside account has no such mark to look up, so it is
+  never sent again by itself (`sendOutside`).
+- On touch screens compose fits what the on-screen keyboard leaves
+  (`useKeyboardFit`, `mail.css`): what does not fit scrolls, Send stays. On
+  a phone on its side that is about 58 px, so the actions stand beside the
+  text. Desktop emulation has no such keyboard: after a change here, check
+  in Chrome on an Android emulator (`adb reverse tcp:PORT tcp:PORT`, tap
+  with `adb shell input tap`, and compare Send's bottom edge with the `ime`
+  frame in `adb shell dumpsys window`), upright and on its side, with Cc and
+  four attachments.
+- `tests/e2e-drafts-offline.cjs` has each of these on a bad connection. Run
+  it alone: side by side its parts starve the shared browser.
+- Forward carries the files of the whole conversation, each once.
 - New messages are from the person's own address on every mailbox screen;
   only a reply to a group's mail goes from the group. Keyboard shortcuts
   are Gmail's (list in `shortcuts`, compose keys in `Compose`'s `onKey`).
@@ -793,6 +864,39 @@ Notifications); `tests/e2e-push.cjs`.
 - Live check: `tests/e2e-chat-actions.cjs` (needs the colleague from
   `tests/e2e.cjs`). Its short waits are 3 s, not 1 s: background tabs poll
   slowly and a 1 s wait failed with the element already on screen.
+
+## Chat: files in messages, drafts, the outbox (added 2027-01-02)
+
+- **Nothing is sent before Send.** A paste, a drop anywhere on the
+  conversation or thread, the file picker and Files all call `addFiles`
+  (`lib/chat-drafts.js`); the files wait in the box. They are uploaded on
+  Send, not before, so a picture taken out again never left the device.
+  Sharing from another app (`apps/share.jsx`) goes through `addShared`, which
+  adds its text and files to what is already in that box. Any new way in
+  should do the same.
+- **One message is one event**, whatever it carries (`contentOf`, `partsOf`
+  in `lib/chat-rel.js`; `chatContent`, `chatParts` in `server/chatfiles.go`:
+  keep them in step). One file is the standard file message, its text the
+  caption (`body` beside `filename`). Several are a gallery, MSC4274:
+  msgtype `dm.filament.gallery` (the proposal's name until it is accepted;
+  `m.gallery` is read too), files in `itemtypes`, text in `body`. So edits,
+  deletions, reactions, threads, receipts and notifications need nothing
+  special. Without a text `body` holds the file names, for apps that show
+  only that and for the engine's search, which reads only `body`: a file
+  sent with a text is found there by the text, not by its name.
+- In the app such a message is `{ kind: 'files', body, files }`, a single
+  picture from before included. An edit changes the text only.
+- **Drafts** are kept per conversation and thread, in memory and on the
+  device (`chat-draft:`, `chat-file:`). **The outbox** (`chat-out:`) holds
+  each message until the engine confirms it: one that failed says "Not
+  sent", with Try again and Remove, also after a reload. Trying again reuses
+  the transaction id, so a message that had arrived is not sent twice, and
+  files already uploaded are not uploaded again.
+- Limits: 50 MB a file (the engine's and nginx's), 20 files a message.
+- Live check: `tests/e2e-chat-files.cjs`; pure part: `tests/chat-files-unit.mjs`.
+  Both, and `e2e-chat-actions.cjs`, run locally against Tuwunel in podman
+  with a proxy that sends `/_matrix/` to it, as nginx does, except
+  `createRoom`, `invite` and `push`, which go to the app.
 
 ## Staying signed in (added 2027-01-02)
 

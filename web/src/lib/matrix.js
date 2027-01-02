@@ -4,10 +4,13 @@
 import { signal } from '@preact/signals'
 import { boot, patchBoot, peopleByMx, unread } from './store.js'
 import { get, post } from './api.js'
+import { fetchBlob, sendBlob } from './progress.js'
 import { kvGet, kvSet, kvDel } from './idb.js'
 import { debounce, idle } from './util.js'
-import { fileMessage } from './chat-view.js'
-import { toEvent, absorb, restore, patchSent, slim, inviterOf, shownName } from './chat-rel.js'
+import { beforeUpdate } from './update.js'
+import { picturesIn } from './chat-view.js'
+import { draftKey, moveDraft, restoreDrafts, keepOut, dropOut } from './chat-drafts.js'
+import { toEvent, contentOf, absorb, restore, patchSent, slim, inviterOf, shownName } from './chat-rel.js'
 
 // { [roomId]: room } where room = { id, name, members, timeline, unread, prev,
 // typing, ts } plus the threads, reactions and edits of lib/chat-rel.js
@@ -30,8 +33,9 @@ const KEEP = 60 // events per room kept on the device
 // Where chat is kept on the device. Tabs still running an older build share
 // the device and keep writing their own copy, so whenever what an older
 // build keeps would be wrong for this one (it ignored deletions and edits
-// before -2), the name changes and the older copy is never read.
-const STORE = 'chat-2'
+// before -2, and messages with several files before -3), the name changes
+// and the older copy is never read.
+const STORE = 'chat-3'
 
 const me = () => boot.value?.chat?.userId
 const base = '/_matrix/client/v3'
@@ -166,7 +170,7 @@ export function directPeer(room) {
 
 // A message in the main conversation (not a thread reply, reaction, edit or
 // deletion) moves the room up the list.
-const inMain = (e) => !e.thread && (e.kind === 'text' || e.kind === 'image' || e.kind === 'file' || e.kind === 'note')
+const inMain = (e) => !e.thread && (e.kind === 'text' || e.kind === 'files' || e.kind === 'note')
 
 function applyState(room, ev) {
   if (ev.type === 'm.room.name') room.name = ev.content?.name || ''
@@ -184,8 +188,9 @@ function applySync(data) {
     let room = { id, name: '', members: {}, timeline: [], unread: 0, typing: [], ts: 0, ...next[id] }
     for (const ev of j.state?.events || []) applyState(room, ev)
     // A gap: what was shown no longer joins up with what comes next. Threads,
-    // reactions and edits are kept, as they are filed by message.
-    if (j.timeline?.limited) room.timeline = []
+    // reactions and edits are kept, as they are filed by message, and so is
+    // what has not been sent yet.
+    if (j.timeline?.limited) room.timeline = room.timeline.filter((e) => e.pending)
     if (j.timeline?.limited || !room.prev) room.prev = j.timeline?.prev_batch || room.prev
     const fresh = []
     for (const ev of j.timeline?.events || []) {
@@ -193,6 +198,7 @@ function applySync(data) {
       const e = toEvent(ev)
       if (e) fresh.push(e)
     }
+    for (const e of fresh) if (outbox.has(e.txn)) forget(e.txn) // its answer got lost, the message did not
     // Local echoes the server has now confirmed are replaced in place.
     room = absorb(room, fresh)
     const main = fresh.filter(inMain)
@@ -339,7 +345,9 @@ async function loop() {
 export async function startChat() {
   if (running || !boot.value?.chat?.ready) return
   running = true
-  kvDel('chat') // the copy builds before chat-2 kept
+  for (const old of ['chat', 'chat-2']) kvDel(old) // the copies earlier builds kept
+  const left = restoreDrafts(me())
+  known.then(() => left).then(unsent)
   const saved = await kvGet(STORE)
   if (saved?.user === me() && saved.rooms) {
     since = saved.since
@@ -378,28 +386,156 @@ function threadRel(roomId, root) {
   return { rel_type: 'm.thread', event_id: root, is_falling_back: true, 'm.in_reply_to': { event_id: last?.id || root } }
 }
 
-// sendContent shows the message at once and sends it behind. make() returns
-// the content to send (a file is uploaded first); a draft conversation gets
-// its room created on the way. A thread reply goes to local.thread.
-async function sendContent(roomId, local, make) {
-  const txnId = newTxn()
-  const rel = local.thread && threadRel(roomId, local.thread)
-  echo(roomId, { id: '~' + txnId, txn: txnId, sender: me(), ts: Date.now(), pending: true, ...local })
-  let at = roomId
+// The outbox: messages sent here that the server has not confirmed, by
+// transaction. They are on the device too (chat-drafts.js), so one that
+// could not be sent is still there after a reload, to try again or remove.
+const outbox = new Map()
+const going = new Set() // the sending of each, while it runs
+beforeUpdate(() => Promise.all([...going]))
+
+// How much of a message's files has been uploaded, 0 to 1, by transaction.
+export const uploaded = signal({})
+
+function forget(txnId) {
+  const msg = outbox.get(txnId)
+  outbox.delete(txnId)
+  if (msg) dropOut(msg)
+}
+
+// sendMessage shows a message at once and sends it behind: the files are
+// uploaded, then the text and all of them go as one event, so nobody ever
+// sees half of it. A conversation that is a draft gets its room on the way.
+export function sendMessage(roomId, body, files = [], thread) {
+  typingAt = 0
+  if (!isDraft(roomId)) mx('PUT', `${roomPath(roomId)}/typing/${encodeURIComponent(me())}`, { typing: false }).catch(() => {})
+  const msg = { txn: newTxn(), roomId, thread, body, files }
+  show(msg)
+  return deliver(msg)
+}
+
+export const sendText = (roomId, body) => sendMessage(roomId, body)
+
+const drawn = ({ kind, name, type, size, w, h, local }) => ({ kind, name, type, size, w, h, local })
+
+function show({ txn: txnId, roomId, thread, body, files }, more) {
+  const what = files.length ? { kind: 'files', body, files: files.map(drawn) } : { kind: 'text', body }
+  echo(roomId, { id: '~' + txnId, txn: txnId, sender: me(), ts: Date.now(), pending: true, ...what, ...(thread && { thread }), ...more })
+}
+
+// One tab sends a message: a second one, opened meanwhile, sees the lock and
+// does not take it for one that was left behind.
+const lockOf = (txnId) => 'chat-out:' + txnId
+const alone = (txnId, fn) => (navigator.locks ? navigator.locks.request(lockOf(txnId), fn) : fn())
+
+function deliver(msg) {
+  outbox.set(msg.txn, msg)
+  keepOut(msg)
+  const p = alone(msg.txn, () => attempt(msg)).catch(() => {})
+  going.add(p)
+  return p.finally(() => going.delete(p))
+}
+
+async function attempt(msg) {
   try {
-    const [id, [content, patch]] = await Promise.all([realRoom(roomId), make()])
-    at = id
-    const res = await mx('PUT', `${roomPath(id)}/send/m.room.message/${txnId}`, rel ? { ...content, 'm.relates_to': rel } : content)
-    settle(id, txnId, { ...patch, id: res.event_id, pending: false })
+    await Promise.all([realRoom(msg.roomId).then((id) => (msg.roomId = id)), uploadAll(msg)])
+    const content = contentOf(msg.body, msg.files)
+    if (msg.thread) content['m.relates_to'] = threadRel(msg.roomId, msg.thread)
+    const res = await mx('PUT', `${roomPath(msg.roomId)}/send/m.room.message/${msg.txn}`, content)
+    settle(msg.roomId, msg.txn, { id: res.event_id, pending: false, ...(msg.files.length && { files: msg.files.map((f) => ({ ...drawn(f), local: undefined, url: f.url })) }) })
+    forget(msg.txn)
   } catch {
-    settle(at, txnId, { failed: true })
+    settle(msg.roomId, msg.txn, { failed: true })
+  } finally {
+    const { [msg.txn]: _, ...rest } = uploaded.value
+    uploaded.value = rest
   }
 }
 
-export function sendText(roomId, body, thread) {
-  typingAt = 0
-  if (!isDraft(roomId)) mx('PUT', `${roomPath(roomId)}/typing/${encodeURIComponent(me())}`, { typing: false }).catch(() => {})
-  return sendContent(roomId, { kind: 'text', body, ...(thread && { thread }) }, async () => [{ msgtype: 'm.text', body }])
+// retry sends a message that failed once more, under the same transaction:
+// if it had arrived after all, the server does not take it twice.
+export function retry(roomId, e) {
+  const msg = outbox.get(e.txn)
+  if (!msg) return
+  settle(roomId, e.txn, { failed: false })
+  return deliver(msg)
+}
+
+// unsent brings back the messages a page before this one could not send.
+async function unsent(left) {
+  const held = new Set((await navigator.locks?.query())?.held.map((l) => l.name))
+  for (const msg of left) {
+    const id = isDraft(msg.roomId) ? directRoom(msg.roomId) : msg.roomId
+    const room = rooms.value[id]
+    if (outbox.has(msg.txn) || held.has(lockOf(msg.txn)) || (!room && !isDraft(id))) continue
+    if ([...(room?.timeline || []), ...Object.values(room?.threads || {}).flat()].some((e) => e.txn === msg.txn)) {
+      dropOut(msg) // it did arrive
+      continue
+    }
+    msg.roomId = id
+    outbox.set(msg.txn, msg)
+    show(msg, { failed: true })
+  }
+}
+
+// uploadAll uploads what is not on the server yet, three at a time. A file
+// that is keeps its address, so trying again goes on from there. The
+// device's own copy is drawn from then on, so nothing reloads or changes
+// size when the server confirms the message.
+async function uploadAll(msg) {
+  if (!msg.files.length) return
+  const total = msg.files.reduce((sum, f) => sum + f.size, 0) || 1
+  const done = msg.files.map((f) => (f.url ? f.size : 0))
+  const tell = () => (uploaded.value = { ...uploaded.value, [msg.txn]: done.reduce((a, b) => a + b, 0) / total })
+  tell()
+  const todo = msg.files.map((f, i) => [f, i]).filter(([f]) => !f.url)
+  const worker = async () => {
+    for (let next; (next = todo.shift()); ) {
+      const [f, i] = next
+      f.url = await upload(f, (n) => {
+        done[i] = Math.min(n, f.size)
+        tell()
+      })
+      for (const key of [f.url, f.url + ':t']) {
+        shown.set(key, f.local)
+        media.set(key, Promise.resolve(f.local))
+      }
+      if (outbox.has(msg.txn)) keepOut(msg) // not if it was removed meanwhile
+    }
+  }
+  await Promise.all([worker(), worker(), worker()])
+}
+
+// upload sends one file and resolves to its address. It is not a fetch
+// because only XMLHttpRequest says how far an upload is.
+async function upload(f, onProgress) {
+  for (let again = true; ; again = false) {
+    await held
+    const token = boot.value?.chat?.token
+    try {
+      const { content_uri } = await sendBlob('/_matrix/media/v3/upload?filename=' + encodeURIComponent(f.name), f.file, {
+        type: f.type || 'application/octet-stream', headers: { Authorization: 'Bearer ' + token }, onProgress,
+      })
+      return content_uri
+    } catch (e) {
+      if (e.status !== 401 || !again) throw e
+      await renew(token)
+    }
+  }
+}
+
+// fetchMedia downloads a file whole, with how far it is under mediaKey.
+export const mediaKey = (mxc) => 'chat:' + mxc
+async function fetchMedia(path, mxc, size) {
+  for (let again = true; ; again = false) {
+    await held
+    const token = boot.value?.chat?.token
+    try {
+      return (await fetchBlob(path, { key: mediaKey(mxc), size, headers: { Authorization: 'Bearer ' + token } })).blob
+    } catch (e) {
+      if (e.status !== 401 || !again) throw e
+      await renew(token)
+    }
+  }
 }
 
 // react adds an emoji to a message, or takes one's own back. Both show at
@@ -438,16 +574,17 @@ async function unreact(roomId, target, mine) {
   }
 }
 
-// editMessage replaces the text of one's own message, at once on screen; a
-// refusal puts the previous text back and is thrown.
+// editMessage replaces the text of one's own message (its files stay), at
+// once on screen; a refusal puts the previous text back and is thrown.
 export async function editMessage(roomId, e, body) {
   const txnId = newTxn()
   const before = rooms.value[roomId]?.edits?.[e.id]
   change(roomId, (r) => absorb(r, [{ kind: 'edit', id: '~' + txnId, txn: txnId, sender: me(), target: e.id, body, ts: Date.now(), pending: true }]))
   try {
+    const next = contentOf(body, e.files)
     const res = await mx('PUT', `${roomPath(roomId)}/send/m.room.message/${txnId}`, {
-      msgtype: 'm.text', body: '* ' + body,
-      'm.new_content': { msgtype: 'm.text', body },
+      ...next, body: '* ' + next.body,
+      'm.new_content': next,
       'm.relates_to': { rel_type: 'm.replace', event_id: e.id },
     })
     settle(roomId, txnId, { id: res.event_id, pending: false })
@@ -468,6 +605,7 @@ export async function editMessage(roomId, e, body) {
 // this device, so it is just removed.
 export async function deleteMessage(roomId, e) {
   change(roomId, (r) => absorb(r, [{ kind: 'redact', target: e.id }]))
+  if (outbox.has(e.txn)) forget(e.txn)
   if (!e.id?.startsWith('$')) return
   try {
     await mx('PUT', `${roomPath(roomId)}/redact/${encodeURIComponent(e.id)}/${newTxn()}`, {})
@@ -475,37 +613,6 @@ export async function deleteMessage(roomId, e) {
     change(roomId, (r) => restore(r, e))
     throw err
   }
-}
-
-// sendFile shows the file from the device while it uploads. A picture's
-// size is read from the file before it is shown, so its echo is laid out at
-// its final size in its first frame; it keeps that copy, so nothing reloads
-// or changes size when the server confirms it.
-export async function sendFile(roomId, file, thread) {
-  const local = URL.createObjectURL(file)
-  const dims = file.type.startsWith('image/') ? await pictureSize(local) : null
-  const { echo, content } = fileMessage(file, local, dims)
-  return sendContent(roomId, thread ? { ...echo, thread } : echo, async () => {
-    const up = await mx('POST', '/_matrix/media/v3/upload?filename=' + encodeURIComponent(file.name), file, true)
-    const url = up.content_uri
-    for (const key of [url, url + ':t']) {
-      shown.set(key, local)
-      media.set(key, Promise.resolve(local))
-    }
-    return [content(url), { url }]
-  })
-}
-
-// pictureSize reads a picture's width and height as it is shown (turned
-// the way its camera meant), or null if the browser cannot show it. Only
-// the header is read: the picture is decoded later, when it is drawn.
-function pictureSize(url) {
-  return new Promise((resolve) => {
-    const img = new Image()
-    img.onload = () => resolve(img.naturalWidth > 0 ? { w: img.naturalWidth, h: img.naturalHeight } : null)
-    img.onerror = () => resolve(null)
-    img.src = url
-  })
 }
 
 export async function markRead(roomId) {
@@ -610,6 +717,8 @@ function realRoom(id) {
 function adopt(draftId, roomId) {
   const draft = rooms.value[draftId] || draftRoom(draftId)
   const synced = rooms.value[roomId]
+  for (const msg of outbox.values()) if (msg.roomId === draftId) msg.roomId = roomId
+  moveDraft(draftKey(draftId), draftKey(roomId))
   const next = { ...rooms.value }
   delete next[draftId]
   next[roomId] = {
@@ -660,7 +769,7 @@ const media = new Map() // key -> promise of an object URL
 export const shown = new Map() // key -> object URL, once ready
 const MEDIA_CACHE = 'os-chat-media' // wiped on sign-out by wipeDevice
 
-export function mediaUrl(mxc, thumb) {
+export function mediaUrl(mxc, thumb, size = 0) {
   const key = mxc + (thumb ? ':t' : '')
   if (!media.has(key)) {
     const [rawServer, rawId] = mxc.replace('mxc://', '').split('/')
@@ -674,7 +783,7 @@ export function mediaUrl(mxc, thumb) {
       .then(async (c) => {
         const hit = await c?.match(path)
         if (hit) return hit.blob()
-        const blob = await mx('GET', path, undefined, 'blob')
+        const blob = thumb ? await mx('GET', path, undefined, 'blob') : await fetchMedia(path, mxc, size)
         c?.put(path, new Response(blob, { headers: { 'Content-Type': blob.type } })).catch(() => {})
         return blob
       })
@@ -693,5 +802,5 @@ export function mediaUrl(mxc, thumb) {
 // device is idle, so opening one paints them at once.
 export function warmMedia() {
   const recent = Object.values(rooms.value).sort((a, b) => b.ts - a.ts).slice(0, 10)
-  for (const r of recent) for (const e of r.timeline) if (e.kind === 'image' && e.url) mediaUrl(e.url, true).catch(() => {})
+  for (const r of recent) for (const url of picturesIn(r.timeline)) mediaUrl(url, true).catch(() => {})
 }

@@ -13,6 +13,7 @@ import { navigate } from './router.js'
 import { allBoxes, jmap } from './mail.js'
 import { shortName } from './groups.js'
 import { rooms, roomTitle, nameOf, directRoom } from './matrix.js'
+import { lineOf } from './chat-view.js'
 import { searchChatHistory } from './search-chat.js'
 import { addProvider, rank, excerpt } from './search.js'
 
@@ -242,12 +243,12 @@ addProvider({
     const out = rank(all, q, (r) => [roomTitle(r)], (r) => r.ts).map(({ item: r, score }) => {
       const last = r.timeline[r.timeline.length - 1]
       return {
-        id: r.id, title: roomTitle(r), sub: last?.kind === 'text' ? last.body : 'Conversation', when: r.ts,
+        id: r.id, title: roomTitle(r), sub: (last && last.kind !== 'note' && lineOf(last)) || 'Conversation', when: r.ts,
         href: roomPath(r.id), avatar: { name: roomTitle(r), id: r.id }, score: score + 100,
       }
     })
     const messages = []
-    for (const r of all) for (const e of r.timeline) if (e.kind === 'text' && !e.pending) messages.push({ r, e })
+    for (const r of all) for (const e of r.timeline) if ((e.kind === 'text' || e.kind === 'files') && !e.pending) messages.push({ r, e: { ...e, body: [e.body, ...(e.files || []).map((f) => f.name)].filter(Boolean).join(' · ') } })
     for (const { item, score } of rank(messages, q, (m) => ['', m.e.body], (m) => m.e.ts)) out.push({ ...chatMessageHit(item.r, item.e, q), score })
     return out
   },

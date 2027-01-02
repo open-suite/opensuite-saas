@@ -19,7 +19,8 @@ import { own, boxFor, allBoxes, myGroups, mailReady, listKey, readMark, replyMar
 import { mayManage, shortName } from '../lib/groups.js'
 import { cx, when, whenFull, escapeHtml, idle } from '../lib/util.js'
 import { mailHtml, readerHtml } from '../lib/mail-html.js'
-import { Avatar, Button, Empty, IconButton, Menu, Modal } from '../ui.jsx'
+import { during, waits } from '../lib/progress.js'
+import { Avatar, Button, Empty, Failed, IconButton, Loading, Menu, Modal, Wait } from '../ui.jsx'
 import { Invitation } from './agenda.jsx'
 import { addressBook } from '../lib/contacts.js'
 import { splitThreadActions } from '../lib/prefs.js'
@@ -291,7 +292,7 @@ function Details({ email }) {
   )
 }
 
-function Message({ email, open, onToggle, group, delivery }) {
+function Message({ email, open, onToggle, group, delivery, notRead, onRetry }) {
   const failed = delivery?.state === 'failed' || (!delivery && email.keywords?.[undeliveredMark])
   const from = email.from?.[0]
   const files = shownFiles(email)
@@ -329,7 +330,12 @@ function Message({ email, open, onToggle, group, delivery }) {
       )}
       {open && <Delivery email={email} delivery={delivery} />}
       {open && !group && <Invitation email={email} />}
-      {open && (email.bodyValues ? <MessageBody email={email} group={group} reader={reader} /> : <div class="msg-body muted">{email.preview}</div>)}
+      {open && (email.bodyValues ? <MessageBody email={email} group={group} reader={reader} /> : (
+        <div class="msg-body muted">
+          {email.preview}
+          {notRead ? <Failed why={`The rest of this message couldn't be loaded. ${notRead.why}`} onRetry={onRetry} /> : <Loading name="message" />}
+        </div>
+      ))}
       {open && files.length > 0 && <Attachments list={files} email={email.id} group={group} from={person(from)} subject={email.subject} />}
     </article>
   )
@@ -420,15 +426,13 @@ function resumeOf(d, box, thread) {
   const tp = d.textBody?.[0]
   const html = (part?.type === 'text/html' && d.bodyValues?.[part.partId]?.value) || escapeHtml((tp && d.bodyValues?.[tp.partId]?.value) || '').replace(/\n/g, '<br>')
   const answered = d.inReplyTo?.length && thread.find((e) => e.id !== d.id && e.messageId?.[0] === d.inReplyTo[0])
-  // A draft whose save is still on its way is continued from that save.
-  const local = isLocal(d.id)
   return {
     ...blank(box.group?.id || ''),
     to: addrList(d.to), cc: addrList(d.cc), bcc: addrList(d.bcc), subject: d.subject || '',
     html,
     inReplyTo: d.inReplyTo, references: d.references, answers: answered?.id,
     attachments: d.attachments || [], box,
-    ...(local ? { shownId: d.id, saving: box.pending(d.id) } : { draftId: d.id }),
+    draftId: d.id, email: d, again: (newer) => resumeOf(newer, box, thread),
     threadId: isLocal(d.threadId) ? undefined : d.threadId,
   }
 }
@@ -610,10 +614,14 @@ function MailRow({ r, idx, who, count, sentView, isSelected, selecting, isActive
         </div>
         <div class="subj ellipsis">{topic(e.subject)}</div>
         <div class="prev ellipsis">{e.preview}</div>
+        <Wait k={draftKey(e.id)} />
       </div>
     </div>
   )
 }
+
+// The wait for a draft whose text is not on the device, shown in its row.
+const draftKey = (id) => 'draft:' + id
 
 // Splitter is the edge between the list and the conversation. Dragging it
 // moves the edge with the pointer (a style change, no redraw) and keeps the
@@ -798,6 +806,10 @@ export function Mail() {
   // goes straight back to the folder.
   const [search, setSearch] = useState('') // what the server was last asked for
   const [answered, setAnswered] = useState('') // the search every mailbox has answered, or failed to
+  const [missed, setMissed] = useState('') // the list (listKey) that could not be asked for
+  const [unread, setUnread] = useState(null) // { thread, why }: the conversation that could not be
+  const [tries, setTries] = useState(0) // Retry was pressed
+  const retry = () => setTries((n) => n + 1)
   const [typed, setTyped] = useState('')
   const words = typed.trim()
   useEffect(() => {
@@ -841,6 +853,8 @@ export function Mail() {
     const from = parts.reduce((at, p, i) => (lists[i] && lists[i].ids.length < lists[i].total && p.length && p[p.length - 1].e.receivedAt > at ? p[p.length - 1].e.receivedAt : at), '')
     return parts.flat().filter((r) => r.e.receivedAt >= from).sort((a, b) => (a.e.receivedAt < b.e.receivedAt ? 1 : a.e.receivedAt > b.e.receivedAt ? -1 : 0))
   }, [key, scope, ...inScope.flatMap((b, i) => [b, lists[i], b.emails.value])])
+  const loadMore = () => during('more:' + key, { doing: 'Loading more' }, () =>
+    Promise.all(inScope.map((b, i) => lists[i] && lists[i].ids.length < lists[i].total && b.loadList(current, { search: words, more: true, warm: !words }))))
   const rows = useMemo(() => (unreadOnly && current !== UNREAD ? rawRows.filter((r) => !r.e.keywords?.$seen) : rawRows), [rawRows, unreadOnly, current])
   const rowKey = (r) => (r.b.group?.id || '') + ':' + r.e.id
   useEffect(() => { clearSelected() }, [groupId, current, words, scope])
@@ -869,8 +883,12 @@ export function Mail() {
   }, [query.value])
 
   useEffect(() => {
-    if (current && !search) home.loadList(current).catch(() => {})
-  }, [home, current, search])
+    setMissed('')
+    if (!current || search) return
+    let live = true
+    home.loadList(current).catch(() => live && setMissed(listKey(current, '')))
+    return () => { live = false }
+  }, [home, current, search, tries])
   // Every mailbox is asked, also with one picked, so each says what it has;
   // then the conversations at the top of the results are fetched whole.
   const top = useRef()
@@ -878,14 +896,15 @@ export function Mail() {
   useEffect(() => {
     if (!search) return
     let live = true
-    Promise.allSettled(allBoxes().map((b) => b.loadList(null, { search, warm: false }))).then(() => {
+    Promise.allSettled(allBoxes().map((b) => b.loadList(null, { search, warm: false }))).then((asked) => {
       if (!live) return
       setAnswered(search)
+      if (asked.some((a) => a.status === 'rejected')) setMissed(listKey(null, search))
       const first = top.current.slice(0, 8)
       for (const b of new Set(first.map((r) => r.b))) b.warm(first.filter((r) => r.b === b).map((r) => r.e.id))
     })
     return () => { live = false }
-  }, [search, myGroups.value.length])
+  }, [search, myGroups.value.length, tries])
 
   const threadIds = openId ? box.threads.value[openId] || [] : []
   const thread = threadIds.map((id) => box.emails.value[id]).filter(Boolean)
@@ -910,10 +929,12 @@ export function Mail() {
   }
 
   // Also when a message joins the open conversation (a push), for its body.
-  useEffect(() => {
-    if (!openId) return
-    box.loadThread(openId).then(() => box.freshDeliveries(openId)).catch((e) => toast(e.message, 'error'))
-  }, [box, openId, threadIds.length])
+  const readThread = () => {
+    setUnread(null)
+    box.loadThread(openId).then(() => box.freshDeliveries(openId).catch(() => {}), (e) => setUnread({ thread: openId, why: e.message }))
+  }
+  useEffect(() => { if (openId) readThread() }, [box, openId, threadIds.length])
+  const notRead = unread?.thread === openId ? unread : null
 
   // A sent message still on its way is looked at again while it is on
   // screen; the engine pushes nothing when a delivery attempt ends. A failure
@@ -1034,9 +1055,22 @@ export function Mail() {
   // resume opens a saved draft for writing, at once when its body is on the
   // device (the top of Drafts is fetched ahead).
   const resume = async (e, b = box) => {
-    if (!b.emails.value[e.id]?.bodyValues) await b.loadThread(e.threadId).catch((err) => toast(err.message, 'error'))
-    const d = b.emails.value[e.id]
-    if (d?.bodyValues) startCompose(resumeOf(d, b, (b.threads.value[e.threadId] || []).map((id) => b.emails.value[id]).filter(Boolean)))
+    // One this device is still saving goes on from what it has.
+    const mine = b.drafts.find(e.id)
+    if (mine?.m) return startCompose({ draft: mine, box: b })
+    const write = () => {
+      const d = b.emails.value[e.id]
+      if (!d?.bodyValues) return false
+      startCompose(resumeOf(d, b, (b.threads.value[e.threadId] || []).map((id) => b.emails.value[id]).filter(Boolean)))
+      return true
+    }
+    if (write()) return
+    await during(draftKey(e.id), { doing: 'Opening' }, async () => {
+      await b.loadThread(e.threadId).catch((err) => {
+        throw err.status === 0 ? new Error("This draft was written on another device and isn't on this one yet. It opens once you're back online.") : err
+      })
+      if (!write()) throw new Error('This draft is no longer here. It may have been sent or discarded.')
+    })
   }
   const isOpen = (r) => r.e.threadId === openId && r.b === box
   const open = (r) => {
@@ -1044,7 +1078,7 @@ export function Mail() {
     if (folder?.role === 'drafts') return resume(e, b)
     if (isOpen(r)) {
       // Clicked again: anything that did not load is asked for again.
-      box.loadThread(openId).catch((err) => toast(err.message, 'error'))
+      readThread()
       return markSeen()
     }
     shownMap.delete(threadKey(b.group, e.threadId)) // opened afresh from the list
@@ -1263,7 +1297,9 @@ export function Mail() {
           </div>
         )}
         <div class="mail-rows" ref={rowsEl}>
-          {rows.length === 0 && listed && (words
+          {missed === key && (!listed || words) && <Failed why={words ? (rows.length ? 'Only mail on this device was searched.' : "Your mail couldn't be searched.") : "This folder isn't on this device yet and couldn't be loaded."} onRetry={retry} />}
+          {rows.length === 0 && !listed && missed !== key && <Loading doing={words ? 'Searching' : 'Loading'} name={words ? '' : 'mail'} />}
+          {rows.length === 0 && listed && missed !== key && (words
             ? <Empty icon={Search} title="No results" text="Try different words or operators like from:, is:unread, before:2025." />
             : unreadOnly || current === UNREAD ? <Empty icon={MailOpen} title="No unread mail" text="Everything here has been read." />
             : current === STARRED ? <Empty icon={Star} title="Nothing starred" text="Star a conversation to find it here." />
@@ -1294,12 +1330,17 @@ export function Mail() {
               />
             )
           })}
-          {more && <div class="more-row"><Button onClick={() => inScope.forEach((b, i) => lists[i] && lists[i].ids.length < lists[i].total && b.loadList(current, { search: words, more: true, warm: !words }).catch((e) => toast(e.message, 'error')))}>Load more</Button></div>}
+          {more && <div class="more-row">{waits.value['more:' + key] ? <Wait k={'more:' + key} /> : <Button onClick={loadMore}>Load more</Button>}</div>}
         </div>
       </section>
 
       <section class="mail-read" aria-label="Conversation">
-        {!openId || !last ? (
+        {openId && !last && !thread.length ? (
+          <>
+            <div class="read-bar"><IconButton icon={ArrowLeft} label="Back to list" class="read-back" onClick={() => read(null)} /></div>
+            {notRead ? <Failed why={notRead.why} onRetry={readThread} /> : <Loading name="conversation" />}
+          </>
+        ) : !openId || !last ? (
           <Empty icon={MailOpen} title={openId ? '' : 'Select a conversation'} text={openId ? '' : group?.person ? `${group.name} lets you read their mail. You can't send from it or change it.` : group && !writer ? `You can read mail sent to ${group.name}. Only its members can reply.` : 'Press c to write, j and k to move through the list, ? for all shortcuts.'} />
         ) : (
           <>
@@ -1345,6 +1386,7 @@ export function Mail() {
                   return (
                     <button key={e.id} class="msg-draft" onClick={() => resume(e)}>
                       <FileEdit size={15} /><span class="dl-state">Draft</span><span class="ellipsis muted">{e.preview || 'Continue writing'}</span>
+                      <Wait k={draftKey(e.id)} />
                     </button>
                   )
                 }
@@ -1353,9 +1395,9 @@ export function Mail() {
                 const toggle = () => {
                   shown.expanded = { ...shown.expanded, [e.id]: !unfolded }
                   redraw((n) => n + 1)
-                  if (!unfolded && !e.bodyValues) box.loadThread(openId).catch((err) => toast(err.message, 'error'))
+                  if (!unfolded && !e.bodyValues) readThread()
                 }
-                return <Message key={e.id} email={e} group={group} delivery={deliveries[e.id]} open={unfolded} onToggle={toggle} />
+                return <Message key={e.id} email={e} notRead={notRead} onRetry={readThread} group={group} delivery={deliveries[e.id]} open={unfolded} onToggle={toggle} />
               })}
               <div class="row" style={{ marginTop: 6 }}>
                 {writer && <Button kind="primary" icon={ReplyAll} onClick={() => answer('all')}>{group ? 'Reply all as ' + group.name : 'Reply all'}</Button>}
@@ -1396,7 +1438,9 @@ export function ComposeWindow() {
   const [init, setInit] = useState(null)
   const [done, setDone] = useState(false)
   const [gone, setGone] = useState(false)
-  useEffect(() => {
+  const [failed, setFailed] = useState('')
+  const start = () => {
+    setFailed('')
     const id = q.get('draft')
     const thread = q.get('thread')
     Promise.all([loadParts(), id && thread ? box.loadThread(thread, false, id) : null]).then(() => {
@@ -1405,13 +1449,14 @@ export function ComposeWindow() {
       if (id && !d?.bodyValues) return setGone(true)
       const all = (box.threads.value[thread] || []).map((x) => box.emails.value[x]).filter(Boolean)
       setInit({ ...(d ? resumeOf(d, box, all) : blank(group?.id || '')), n: ++composeSeq })
-    }, (e) => toast(e.message, 'error'))
-  }, [])
+    }, (e) => setFailed(e.message || "This message couldn't be opened."))
+  }
+  useEffect(start, [])
   // Drafts is where a save goes: the mailbox's folders come first.
   const ready = init && partsReady.value && box.byRole('drafts')
   return (
     <div class="compose-window">
-      {gone ? <p class="muted">This draft is no longer here. It may have been sent or discarded.</p> : done ? null : ready ? <Compose key={init.n} init={init} popped onClose={() => setDone(true)} onFail={(next) => { setDone(false); setInit({ ...next, n: ++composeSeq }) }} /> : <p class="muted">Opening the message…</p>}
+      {gone ? <p class="muted">This draft is no longer here. It may have been sent or discarded.</p> : done ? null : ready ? <Compose key={init.n} init={init} popped onClose={() => setDone(true)} onFail={(next) => { setDone(false); setInit({ ...next, n: ++composeSeq }) }} /> : failed ? <Failed why={failed} onRetry={start} /> : <Loading name="message" />}
     </div>
   )
 }

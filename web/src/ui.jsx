@@ -5,6 +5,7 @@ import { toasts, photoFor } from './lib/store.js'
 import { useBack } from './lib/router.js'
 import { update, applyUpdate } from './lib/update.js'
 import { cx, initials, colorFor } from './lib/util.js'
+import { waits, transfers, spoken, doingOf, progressOf, loadedOf, forgetWait, downloadFile, downloadKey } from './lib/progress.js'
 
 // A person's picture if they have one (id may be their member id, address
 // or chat id; email is for callers that know only the address), otherwise
@@ -19,12 +20,123 @@ export function Avatar({ name, id, email, size = 32 }) {
   )
 }
 
-export function Button({ kind = 'default', icon: Icon, children, class: cls, busy, ...rest }) {
+// busy: what it started is under way, which a bar along its edge shows.
+export function Button({ kind = 'default', icon: Icon, children, class: cls, busy, disabled, ...rest }) {
   return (
-    <button type="button" class={cx('btn', 'btn-' + kind, cls)} disabled={busy || rest.disabled} {...rest}>
+    <button type="button" class={cx('btn', 'btn-' + kind, busy && 'btn-busy', cls)} {...rest} disabled={!!busy || disabled} aria-busy={busy ? 'true' : undefined}>
       {Icon && <Icon size={16} />}
       {children}
+      {busy && <Bar label="Working" />}
     </button>
+  )
+}
+
+// --- waits (lib/progress.js) ---
+
+// Bar is a progress bar: part is 0 to 1, or null when how far it is isn't
+// known, which shows as a moving stripe.
+export function Bar({ part = null, label }) {
+  const pct = part === null ? undefined : Math.floor(part * 100)
+  return (
+    <span class={cx('wait-bar', part === null && 'wait-any')} role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+      <i style={part === null ? undefined : { width: pct + '%' }} />
+    </span>
+  )
+}
+
+const percent = (part) => (part === null ? '' : Math.floor(part * 100) + '%')
+
+// Wait draws the wait of k (lib/progress.js during) inside the component it
+// belongs to: what is happening, how far it is, and after a failure why, with
+// Retry. Nothing while there is none. names: say which file it is, where the
+// component does not. onClose adds a way to put a failure away.
+export function Wait({ k, class: cls, names = false, onClose }) {
+  const w = waits.value[k]
+  // A failure is told once: gone with the component that showed it.
+  useEffect(() => () => waits.peek()[k]?.failed && forgetWait(k), [k])
+  if (!w) return null
+  // It may stand in a row or a card that is a link itself.
+  const stop = (e) => { e.stopPropagation(); e.preventDefault() }
+  if (w.failed) {
+    return (
+      <span class={cx('wait wait-failed', cls)} onClick={stop}>
+        <span class="wait-why" title={w.failed}>{names && w.name ? w.name + ': ' : ''}{w.failed}</span>
+        <button type="button" class="wait-do" onClick={(e) => { e.preventDefault(); w.retry() }}>Retry</button>
+        {onClose && <button type="button" class="wait-do" aria-label="Dismiss" onClick={onClose}><X size={14} /></button>}
+      </span>
+    )
+  }
+  const part = progressOf(w)
+  return (
+    <span class={cx('wait', w.late && 'wait-late', cls)} onClick={stop}>
+      <span class="wait-line"><span class="ellipsis">{doingOf(w)}{names && w.name ? ' ' + w.name : ''}</span><span class="wait-n">{percent(part) || loadedOf(w)}</span></span>
+      <Bar part={part} label={`${doingOf(w)} ${w.name || ''}`.trim()} />
+    </span>
+  )
+}
+
+// Loading fills the place of something on its way: from names the download it
+// waits for (lib/progress.js transfers), if that is what holds it up.
+export function Loading({ doing = 'Opening', from, name = '', class: cls }) {
+  const down = from && transfers.value[from]
+  const w = down || {}
+  const what = down ? 'Downloading' : doing
+  const part = progressOf(w)
+  return (
+    <div class={cx('loading', cls)}>
+      <span class="wait-line"><span>{what}</span><span class="wait-n">{percent(part) || loadedOf(w)}</span></span>
+      <Bar part={part} label={`${what} ${name}`.trim()} />
+    </div>
+  )
+}
+
+// Arriving lies over an editor whose document is not on this device yet. The
+// connection is tried again by itself, so there is nothing to press.
+export function Arriving({ kind, offline }) {
+  return (
+    <div class="arriving">
+      {offline ? <div class="loading loading-failed" role="status">This {kind} isn't on this device yet. It opens by itself once there is a connection.</div> : <Loading name={kind} />}
+    </div>
+  )
+}
+
+// Failed stands where something could not be shown: why, and Retry.
+export function Failed({ why, onRetry, class: cls }) {
+  return (
+    <div class={cx('loading loading-failed', cls)} role="alert">
+      <span>{why}</span>
+      <Button onClick={onRetry}>Retry</Button>
+    </div>
+  )
+}
+
+// WaitOver shows the wait of k over a button that started it: the percentage
+// and a bar in its place, then "Retry" (a click on the button tries again).
+export function WaitOver({ k }) {
+  const w = waits.value[k]
+  useEffect(() => () => waits.peek()[k]?.failed && forgetWait(k), [k])
+  if (!w) return null
+  if (w.failed) return <span class="wait-over wait-over-failed" title={w.failed}>Retry<span class="sr">: {w.failed}</span></span>
+  const part = progressOf(w)
+  return <span class="wait-over"><span class="wait-n">{percent(part) || loadedOf(w) || '…'}</span><Bar part={part} label={`${w.doing} ${w.name || ''}`.trim()} /></span>
+}
+
+// DownloadLink downloads a file, showing how far it is: over the link itself,
+// or, with quiet, in the component around it (a Wait of downloadKey(href)).
+// It stays a link, so "Save link as" and opening it in a tab work.
+export function DownloadLink({ href, name, size = 0, quiet = false, onClick, children, class: cls, ...rest }) {
+  const k = downloadKey(href)
+  const click = (e) => {
+    onClick?.(e)
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return
+    e.preventDefault()
+    downloadFile(href, name, size)
+  }
+  return (
+    <a class={cx(!quiet && 'has-over', cls)} href={href} download={name} {...rest} onClick={click}>
+      {children}
+      {!quiet && <WaitOver k={k} />}
+    </a>
   )
 }
 
@@ -182,14 +294,21 @@ function UpdateToast({ u }) {
 export function Toasts() {
   const u = update.value
   return (
-    <div class="toasts" aria-live="polite">
-      {u && <UpdateToast u={u} />}
-      {toasts.value.map((t) => (
-        <div key={t.id} class={cx('toast', 'toast-' + t.kind, t.action && 'toast-act')}>
-          {t.text}
-          {t.action && <button onClick={t.action.run}>{t.action.label}</button>}
-        </div>
+    <div class="toasts">
+      {/* Work with no component of its own (lib/progress.js). */}
+      {Object.entries(waits.value).filter(([, w]) => w.place === 'toast').map(([k, w]) => (
+        <div key={k} class={cx('toast toast-wait', w.late && 'toast-late')}><Wait k={k} names onClose={() => forgetWait(k)} /></div>
       ))}
+      <div class="toasts-said" aria-live="polite">
+        {u && <UpdateToast u={u} />}
+        {toasts.value.map((t) => (
+          <div key={t.id} class={cx('toast', 'toast-' + t.kind, t.action && 'toast-act')}>
+            {t.text}
+            {t.action && <button onClick={t.action.run}>{t.action.label}</button>}
+          </div>
+        ))}
+      </div>
+      <div class="sr" role="status">{spoken.value}</div>
     </div>
   )
 }

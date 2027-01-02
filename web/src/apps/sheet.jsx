@@ -13,7 +13,8 @@ import { renameDoc, trashDoc, createDoc, docPath } from '../lib/docs.js'
 import { toCsv } from '../lib/csv.js'
 import { cx, debounce, download, pickFile } from '../lib/util.js'
 import { imageBytes } from '../lib/pictures.js'
-import { Avatar, Button, Empty, IconButton, Menu, Popover, Swatches, inkColors, markColors, keepFocus } from '../ui.jsx'
+import { during } from '../lib/progress.js'
+import { Arriving, Avatar, Button, Empty, IconButton, Menu, Popover, Swatches, inkColors, markColors, keepFocus } from '../ui.jsx'
 import { MenuBar } from '../menubar.jsx'
 import { ShareDialog, copyDoc, toBase64 } from './docs.jsx'
 import { Sheet, colName, prewarmSheets, keepImported } from './sheet-core.js'
@@ -269,21 +270,24 @@ export default function SheetView({ id }) {
   const rect = editing ? live.rect(live.sel.row, live.sel.col) : null
   const sheets = live ? live.sheets : []
   const others = live ? [...new Map([...live.peers.values()].map((p) => [p.u.id, p.u])).values()] : []
-  const status = !live ? '' : live.offline ? 'Offline · saved on this device' : live.saved ? 'Saved' : 'Saving…'
+  const status = !live || live.arriving ? '' : live.offline ? 'Offline · saved on this device' : live.saved ? 'Saved' : 'Saving…'
   const ref = live ? (live.sel.r1 === live.sel.r2 && live.sel.c1 === live.sel.c2 ? colName(live.sel.col) + live.sel.row : `${colName(live.sel.c1)}${live.sel.r1}:${colName(Math.min(live.sel.c2, 16384))}${Math.min(live.sel.r2, 1048576)}`) : ''
   const exportCsv = () => {
     const e = extent(live.model, live.sheet)
     const text = e.rows ? toCsv(values(live.model, live.sheet, 1, 1, e.rows, e.cols)) : ''
     download(new Blob([text], { type: 'text/csv;charset=utf-8' }), `${doc.title || 'Untitled'} - ${live.sheets[live.sheet]?.name || 'Sheet'}.csv`)
   }
-  const exportXlsx = async () => {
-    try {
-      const { exportXlsx: toXlsx } = await import('./sheet-xlsx.js')
-      download(new Blob([await toXlsx(live.model, imageBytes)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${doc.title || 'Untitled'}.xlsx`)
-    } catch (e) {
-      console.warn(e)
-      toast("This spreadsheet couldn't be exported.", 'error')
-    }
+  const exportXlsx = () => {
+    const name = `${doc.title || 'Untitled'}.xlsx`
+    during('export:' + id, { doing: 'Exporting', name, place: 'toast' }, async () => {
+      try {
+        const { exportXlsx: toXlsx } = await import('./sheet-xlsx.js')
+        download(new Blob([await toXlsx(live.model, imageBytes)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name)
+      } catch (e) {
+        console.warn(e)
+        throw new Error("This spreadsheet couldn't be exported.")
+      }
+    })
   }
   const addSheet = () => {
     live.act((m) => appendSheet(m))
@@ -466,6 +470,7 @@ export default function SheetView({ id }) {
           <div class="grid-wrap" ref={wrap} tabIndex={0} onKeyDown={gridKeys}>
             <canvas ref={canvas} />
             <div class="grid-scroll" ref={scroll}><div ref={spacer} /></div>
+            {(!live || live.arriving) && <Arriving kind="spreadsheet" offline={!!live?.offline} />}
             {live && <ChartLayer s={live} tick={tick} selected={chartSel} onSelect={setChartSel} onEdit={(cid) => { setChartSel(cid); setHistory(null); setPanel(null); setChartEdit(true) }} />}
             {editing && (
               <input ref={cellInput} class="cell-editor" spellcheck={false} value={live.draft}

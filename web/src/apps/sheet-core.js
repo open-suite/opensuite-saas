@@ -25,7 +25,7 @@
 import init, { Model } from '@ironcalc/wasm-xlsx'
 import wasmUrl from '@ironcalc/wasm-xlsx/wasm_bg.wasm?url'
 import { DocSocket, fetchState, readFrame, rebased } from '../lib/sync.js'
-import { whenCreated } from '../lib/docs.js'
+import { whenCreated, isFresh } from '../lib/docs.js'
 import { beforeUpdate } from '../lib/update.js'
 import { kvGet, kvSet, kvDel } from '../lib/idb.js'
 import { csvSnapshot } from '../lib/csv.js'
@@ -343,6 +343,9 @@ export class Sheet {
         this.model = loadModel(this.frozen, this.title)
       } catch {}
     }
+    // arriving: this device holds nothing of the spreadsheet yet, so the
+    // blank one on screen is not it (until synced).
+    this.arriving = !this.model && !this.frozen && !isFresh(this.id)
     if (!this.model) this.model = blank(this.title)
     // Our edits the server had not confirmed when this sheet was last closed.
     let pending = []
@@ -458,6 +461,10 @@ export class Sheet {
         // rebuild under unconfirmed edits the workbook is kept, as for base.
         if (this.mine.length && this.late.length) this.seen ??= this.model.toBytes()
         this.settle()
+        if (this.arriving) {
+          this.arriving = false
+          this.onChange()
+        }
         this.sendPresence()
         this.fold(true)
         // What this reads from other spreadsheets the server keeps up to

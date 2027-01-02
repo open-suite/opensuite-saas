@@ -277,6 +277,9 @@ var components = map[string]js{
 		"sender": object(js{"id": str("Member id."), "name": str(""), "email": str("")}),
 		"at":     str("RFC 3339."),
 		"text":   str(""),
-		"file":   object(js{"name": str(""), "type": str(""), "size": integer(""), "url": str("Download address (needs the same authorisation).")}),
+		"file":   chatFileSchema,
+		"files":  array(chatFileSchema, "Every file in the message, in order; file is the first."),
 	}, "id", "at"),
 }
+
+var chatFileSchema = object(js{"name": str(""), "type": str(""), "size": integer(""), "url": str("Download address (needs the same authorisation).")})

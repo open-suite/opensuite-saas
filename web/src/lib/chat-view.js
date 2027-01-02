@@ -47,18 +47,32 @@ export function shotBox(w, h) {
   return { width: Math.round(Math.min(420, w, (320 * w) / h)), aspectRatio: `${w} / ${h}` }
 }
 
-// fileMessage is what a picked file becomes: the echo shown at once (drawn
-// from the device, at its final size when it is a picture) and the content
-// sent once it is uploaded. dims is the picture's { w, h } as read from the
-// file, or null when the browser cannot show it, which makes it a file.
-export function fileMessage(file, local, dims) {
-  const info = { mimetype: file.type, size: file.size, ...dims }
-  return {
-    echo: { kind: dims ? 'image' : 'file', body: file.name, size: file.size, local, ...dims },
-    content: (url) => ({ msgtype: dims ? 'm.image' : 'm.file', body: file.name, url, info }),
-  }
+// tileBox is a picture's size among others in one message: all of a height,
+// so they line up, and never so narrow or wide that they cannot be made out.
+export function tileBox(w, h) {
+  return { width: w > 0 && h > 0 ? Math.round(Math.max(90, Math.min(260, (150 * w) / h))) : 150, height: 150 }
+}
+
+// lineOf is a message in one line (the conversation list, Home): its text,
+// or what its files are.
+export function lineOf(e) {
+  if (e.body || !e.files?.length) return e.body || ''
+  const n = e.files.length
+  if (e.files.every((f) => f.kind === 'image')) return n === 1 ? 'Photo' : n + ' photos'
+  return n === 1 ? e.files[0].name : n + ' files'
+}
+
+// pastedFiles is the files a paste brings, or none when it is a paste of
+// text: cells and formatted text come with a picture of themselves.
+export function pastedFiles(data) {
+  const files = [...(data?.files || [])]
+  return files.length && data.types.includes('text/html') && data.getData('text/plain').trim() ? [] : files
 }
 
 // keepsEnd says whether the timeline shows its end after a message is added:
 // when the reader was already there, and always when they sent it.
 export const keepsEnd = (atEnd, last, me) => atEnd || (!!last?.pending && last.sender === me)
+
+// picturesIn lists the addresses of the pictures in a timeline. One that has
+// not been sent yet has none.
+export const picturesIn = (timeline) => timeline.flatMap((e) => e.files || []).filter((f) => f.kind === 'image' && f.url).map((f) => f.url)

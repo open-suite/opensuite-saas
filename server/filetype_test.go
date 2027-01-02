@@ -362,6 +362,48 @@ func TestMailAttachmentsGetExtensions(t *testing.T) {
 	}
 }
 
+// A zip whose second file can't be read whole must fail as a download. Ended
+// like any other answer, it would be saved as a zip that doesn't open.
+func TestMailZipCutShortFails(t *testing.T) {
+	for _, broken := range []string{"stops", "refuses"} {
+		engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.Contains(r.URL.Path, "/b-whole/"):
+				w.Write(pdfBytes)
+			case strings.Contains(r.URL.Path, "/b-gone/"):
+				http.NotFound(w, r)
+			case broken == "refuses":
+				w.WriteHeader(503)
+			default:
+				w.Header().Set("Content-Length", "100000")
+				w.Write(make([]byte, 50000))
+			}
+		}))
+		s, ts := newTestServer(t, nil)
+		a := newClient(t, ts)
+		a.signup("Alpha", "alice")
+		s.cfg.MailURL = engine.URL
+		s.w.Exec(`UPDATE users SET mail_ready = 1, mail_id = 'mine'`)
+		ask := func(second string) error {
+			// Cut before the first bytes went out, the request itself fails.
+			res, err := a.http.Get(ts.URL + "/api/mail/zip/all.zip?b=b-whole&n=a.pdf&t=application/pdf&b=" + second + "&n=b.bin&t=application/octet-stream")
+			if err != nil {
+				return err
+			}
+			defer res.Body.Close()
+			_, err = io.Copy(io.Discard, res.Body)
+			return err
+		}
+		if err := ask("b-broken"); err == nil {
+			t.Errorf("%s: the download looks whole", broken)
+		}
+		if err := ask("b-gone"); err != nil {
+			t.Errorf("%s: a file that no longer exists fails the rest: %v", broken, err)
+		}
+		engine.Close()
+	}
+}
+
 // A mail attachment is data, whatever type the address asking for it names:
 // only a raster picture is shown in place, and nothing goes out under a type
 // a page of ours could load as a script, a stylesheet, a page or an SVG.

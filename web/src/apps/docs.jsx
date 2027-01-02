@@ -8,6 +8,7 @@ import { navigate } from '../lib/router.js'
 import { createDoc, docPath, shareDoc, convert } from '../lib/docs.js'
 import { post } from '../lib/api.js'
 import { viaFolders } from '../lib/files.js'
+import { during } from '../lib/progress.js'
 import { fold } from '../lib/search.js'
 import { cx, pickFile, copyText } from '../lib/util.js'
 import { Avatar, Button, Modal, Field } from '../ui.jsx'
@@ -27,6 +28,8 @@ export async function importFile(folder = '') {
   if (file) await importBlob(file, folder)
 }
 
+let imports = 0
+
 // textToHtml makes plain text a document on this device: a blank line
 // starts a paragraph, a single line break stays one.
 export function textToHtml(text) {
@@ -34,21 +37,18 @@ export function textToHtml(text) {
   return text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split(/\n\s*\n/).filter((p) => p.trim()).map((p) => '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>').join('')
 }
 
-// importBlob does the same for a file already in hand (one in the drive).
-// html is a document's conversion when it has been made already.
-export async function importBlob(file, folder = '', html = null) {
-  try {
-    openImport(await readImport(file, html), folder)
-  } catch (e) {
-    toast(e.message, 'error')
-  }
-}
+// importBlob does the same for a file already in hand. How far it is shows
+// at the bottom of the window: the menu that started it has closed.
+export const importBlob = (file, folder = '') =>
+  during('import:' + ++imports, { doing: 'Importing', name: file.name, place: 'toast' }, async (on) => {
+    openImport(await readImport(file, null, on), folder)
+  })
 
 // textHtml is a text document's conversion: plain text on this device,
 // Word, OpenDocument and Markdown by the server.
-export async function textHtml(file) {
+export async function textHtml(file, onProgress) {
   const ext = file.name.split('.').pop().toLowerCase()
-  return ext === 'txt' ? textToHtml(await file.text()) : (await convert(ext === 'markdown' ? 'md' : ext, 'html', file)).text()
+  return ext === 'txt' ? textToHtml(await file.text()) : (await convert(ext === 'markdown' ? 'md' : ext, 'html', file, onProgress)).text()
 }
 
 // readImport makes everything a new document needs from a file, without
@@ -58,7 +58,7 @@ export async function textHtml(file) {
 // conversion (textHtml, or html when that is done already) on a throwaway
 // editor. Mail does this as soon as an attachment's card shows, so a click
 // only opens the result.
-export async function readImport(file, html = null) {
+export async function readImport(file, html = null, onProgress) {
   const ext = file.name.split('.').pop().toLowerCase()
   // "Staff-handbook.docx" is "Staff handbook"; a document's own first
   // heading wins over its file name.
@@ -78,7 +78,7 @@ export async function readImport(file, html = null) {
         : await sheet.xlsxToSnapshot(new Uint8Array(await file.arrayBuffer()), title)
     return { kind: 'sheet', title, skipped, links: linked ? { all: true } : null, snapshot: await toBase64(new Blob([bytes])), keep: (id) => { sheet.keepImported(id, bytes); send?.() } }
   }
-  html ??= await textHtml(file)
+  html ??= await textHtml(file, onProgress)
   const heading = new DOMParser().parseFromString(html, 'text/html').querySelector('h1')?.textContent.replace(/\s+/g, ' ').trim()
   const editor = await import('./editor.jsx')
   const state = editor.importState(html)

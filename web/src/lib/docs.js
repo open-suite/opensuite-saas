@@ -1,5 +1,6 @@
 import { user, docs, upsertDoc, removeDoc, toast, patchBoot, meetings, docsDoubt } from './store.js'
-import { api, post, patch, del } from './api.js'
+import { post, patch, del } from './api.js'
+import { sendBlob } from './progress.js'
 import { navigate } from './router.js'
 import { newId, newMeetCode } from './util.js'
 
@@ -87,11 +88,10 @@ export async function deleteDoc(doc) {
 
 export const findDoc = (id) => docs.value.find((d) => d.id === id)
 
-// convert sends a file through the server's document converter.
-export async function convert(from, to, body) {
-  const res = await api('POST', `/api/convert?from=${from}&to=${to}`, body, { raw: true, type: 'application/octet-stream' })
-  return res
-}
+// convert sends a file through the server's document converter and resolves
+// to the result, as a file. onProgress is told how far the upload is.
+export const convert = (from, to, body, onProgress) =>
+  sendBlob(`/api/convert?from=${from}&to=${to}`, body, { type: 'application/octet-stream', as: 'blob', onProgress })
 
 // newMeeting creates a room and returns its code without waiting.
 export function newMeeting(title = '') {
