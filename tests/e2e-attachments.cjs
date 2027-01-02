@@ -339,8 +339,7 @@ const check = (ok, what) => {
       return set.created.r.id
     }, { id: email, subject })
     await page.waitForFunction(() => document.querySelectorAll('.read-scroll .msg').length === 2, null, { timeout: 15000 })
-    await page.click('.read-bar [aria-label="More actions"]')
-    await page.click('.menu-item:has-text("Forward")')
+    await page.click('.read-scroll > .row >> text=Forward')
     await page.waitForSelector('.compose')
     const chips = await page.$$eval('.compose .att .ellipsis', (x) => x.map((e) => e.textContent))
     check(chips.length === 4 && FILES.every((f) => chips.includes(f.name)), `Forward after a reply without files carries the conversation's four (${chips.length})`)
