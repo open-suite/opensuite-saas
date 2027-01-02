@@ -38,6 +38,9 @@
 .attc-actions { position: absolute; top: 6px; right: 6px; display: flex; gap: 2px; padding: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow-2); opacity: 0; transition: opacity 0.12s; }
 .attc-actions .icon-btn { width: 30px; height: 30px; }
 .attc:hover .attc-actions, .attc:focus-within .attc-actions { opacity: 1; }
+/* Opening or downloading: over the thumbnail, so nothing in the card moves
+   and its name still shows. There is room for why it failed. */
+.attc-wait { position: absolute; left: 0; right: 0; top: 0; height: 104px; padding: 0 14px; background: var(--canvas); }
 @media (hover: none) {
   .attc-actions { opacity: 1; }
 }

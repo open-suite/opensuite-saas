@@ -77,8 +77,19 @@
 .ch-pics { display: flex; flex-wrap: wrap; gap: 6px; }
 .ch-pics:has(.ch-tile) { margin-top: 4px; max-width: 560px; }
 .bubble-row .shot.ch-tile { margin-top: 0; max-width: 100%; object-fit: cover; }
-.ch-up { position: absolute; left: 8px; right: 8px; bottom: 8px; height: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--bg) 75%, transparent); }
-.ch-up i { display: block; height: 100%; background: var(--accent); transition: width .15s; }
+.ch-up { position: absolute; left: 8px; right: 8px; bottom: 8px; border-radius: 3px; background: color-mix(in srgb, var(--bg) 75%, transparent); }
+/* Under a file's name, not across it. */
+.ch-file ~ .ch-up { bottom: 3px; }
+.ch-file ~ .ch-up .wait-bar { height: 3px; }
+.shot-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 14px; color: var(--muted); font-size: 12px; }
+.ch-file { position: relative; display: block; width: fit-content; max-width: 100%; }
+/* Downloading: over the file's button, which keeps its size. */
+.ch-file-wait { position: absolute; inset: 4px 0 0; min-width: 170px; padding: 2px 10px; gap: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.ch-file-wait.wait-failed { inset: 4px auto auto 0; min-height: 34px; width: max-content; max-width: min(300px, 80vw); z-index: 1; }
+.ch-older { position: sticky; top: 0; height: 0; z-index: 3; }
+.ch-older .wait { width: min(280px, 90%); margin: 0 auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); box-shadow: var(--shadow-1); }
+.ch-thread-wait { max-width: 260px; margin: 16px auto; }
+.ch-fetch { flex: 0 0 100%; padding: 4px 6px 4px 0; }
 
 /* Files waiting to go with the message being written: one row, scrolled
    sideways, so the box stays small above a phone's keyboard. */

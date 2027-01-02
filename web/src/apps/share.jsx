@@ -10,7 +10,7 @@ import { addShared, draftKey, draftsKept } from '../lib/chat-drafts.js'
 import { uploadFiles } from '../lib/files.js'
 import { dropShared, mailShared, takeShared } from '../lib/share.js'
 import { bytes } from '../lib/util.js'
-import { Avatar, Button, Empty } from '../ui.jsx'
+import { Avatar, Button, Empty, Loading } from '../ui.jsx'
 import { listed, roomPath } from './chat.jsx'
 import './share.css'
 
@@ -36,7 +36,7 @@ export function Share() {
     }
   }, [])
 
-  if (s === undefined) return <div class="page" />
+  if (s === undefined) return <div class="page"><Loading doing="Reading what was shared" /></div>
   if (!s) return <div class="page"><Empty icon={Share2} title="Nothing to share" text="Choose Open Suite in another app's share menu, and what you share shows here." /></div>
 
   const leave = (path) => {

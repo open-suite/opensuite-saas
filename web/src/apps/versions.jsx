@@ -9,7 +9,8 @@ import { peopleById, toast } from '../lib/store.js'
 import { get, post, patch } from '../lib/api.js'
 import { fetchVersion } from '../lib/sync.js'
 import { cx, clock, dayLabel } from '../lib/util.js'
-import { Button, IconButton, Menu, Modal } from '../ui.jsx'
+import { during } from '../lib/progress.js'
+import { Button, Failed, IconButton, Loading, Menu, Modal, Wait } from '../ui.jsx'
 import { useBack } from '../lib/router.js'
 
 // The list last seen for each document, shown at once when the panel opens
@@ -34,6 +35,8 @@ function fetchAhead(docId, versionId) {
 export default function Versions({ doc, viewing, onView, onRestore, onClose }) {
   const [list, setList] = useState(() => lists.get(doc.id) || null)
   const [opening, setOpening] = useState(null) // the version clicked, while it arrives
+  const [failed, setFailed] = useState(false) // the list could not be asked for
+  const [saving, setSaving] = useState(false)
   const [naming, setNaming] = useState(null) // { id | null, name }
   // A side panel: Back and Escape close it, back to the document as it is.
   useBack(true, onClose)
@@ -42,23 +45,23 @@ export default function Versions({ doc, viewing, onView, onRestore, onClose }) {
     lists.set(doc.id, l)
     setList(l)
     for (const v of l.slice(0, 3)) fetchAhead(doc.id, v.id).catch(() => {})
-  }).catch((e) => { setList((l) => l || []); toast(e.message, 'error') })
+    setFailed(false)
+  }).catch(() => setFailed(true))
   // Again whenever a past version is left: restoring files a new one.
   useEffect(() => { load() }, [doc.id, viewing])
 
   const open = async (v) => {
     setOpening(v.id)
-    try {
-      onView(v, await fetchAhead(doc.id, v.id))
-    } catch {
-      toast("That version couldn't be opened.", 'error')
-    }
+    await during(verKey(v), { doing: 'Opening' }, async () => onView(v, await frames(v)))
     setOpening(null)
   }
+  const verKey = (v) => 'version:' + doc.id + '/' + v.id
+  const frames = (v) => fetchAhead(doc.id, v.id).catch(() => { throw new Error("That version couldn't be opened.") })
   const saveName = async (e) => {
     e?.preventDefault()
     const name = naming.name.trim()
-    if (!naming.id && !name) return
+    if (saving || (!naming.id && !name)) return
+    setSaving(true)
     try {
       if (naming.id) await patch(`${base}/${naming.id}`, { name })
       else await post(base, { name })
@@ -67,16 +70,14 @@ export default function Versions({ doc, viewing, onView, onRestore, onClose }) {
     } catch (err) {
       toast(err.message, 'error')
     }
+    setSaving(false)
   }
-  const restore = async (v) => {
-    try {
-      await onRestore(v, await fetchAhead(doc.id, v.id))
+  const restore = (v) =>
+    during(verKey(v), { doing: 'Restoring' }, async () => {
+      await onRestore(v, await frames(v))
       toast('Version restored')
       load()
-    } catch (err) {
-      toast(err.message || "That version couldn't be restored.", 'error')
-    }
-  }
+    })
   const who = (v) => v.editors.map((id) => peopleById.value[id]?.name).filter(Boolean).join(', ')
 
   let day = ''
@@ -96,6 +97,8 @@ export default function Versions({ doc, viewing, onView, onRestore, onClose }) {
           </span>
         </button>
         <Button icon={BookmarkPlus} class="ver-name" onClick={() => setNaming({ id: null, name: '' })}>Name this version</Button>
+        {failed && <Failed why={list ? 'Newer versions could not be loaded.' : "The versions couldn't be loaded."} onRetry={() => { setFailed(false); load() }} />}
+        {!list && !failed && <Loading doing="Loading versions" />}
         {list && list.length === 0 && (
           <div class="side-empty">
             <History size={22} />
@@ -114,6 +117,7 @@ export default function Versions({ doc, viewing, onView, onRestore, onClose }) {
                 <span class="grow">
                   <span class="ver-title ellipsis">{v.name || clock(v.created * 1000)}</span>
                   <span class="ver-sub ellipsis">{v.name ? clock(v.created * 1000) + ' · ' : ''}{who(v) || 'Saved automatically'}</span>
+                  <Wait k={verKey(v)} />
                 </span>
                 <span onClick={(e) => e.stopPropagation()}>
                   <Menu align="right" trigger={<IconButton icon={MoreHorizontal} label="Version options" size={16} class="side-icon" />} items={[
@@ -127,7 +131,7 @@ export default function Versions({ doc, viewing, onView, onRestore, onClose }) {
         })}
       </div>
       {naming && (
-        <Modal title={naming.id ? 'Name this version' : 'Name the current version'} onClose={() => setNaming(null)} footer={<><Button onClick={() => setNaming(null)}>Cancel</Button><Button kind="primary" disabled={!naming.id && !naming.name.trim()} onClick={saveName}>Save</Button></>}>
+        <Modal title={naming.id ? 'Name this version' : 'Name the current version'} onClose={() => setNaming(null)} footer={<><Button onClick={() => setNaming(null)}>Cancel</Button><Button kind="primary" busy={saving} disabled={!naming.id && !naming.name.trim()} onClick={saveName}>Save</Button></>}>
           <form onSubmit={saveName}>
             <input class="input" autofocus placeholder="For example: Sent to the board" value={naming.name} onInput={(e) => setNaming({ ...naming, name: e.target.value })} />
           </form>

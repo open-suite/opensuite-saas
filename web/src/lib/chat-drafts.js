@@ -116,27 +116,37 @@ function pictureSize(url) {
 // paste, a drop, the file picker, Files, another app). Nothing is sent.
 export function addFiles(key, list) {
   const draft = at(key)
-  const files = [...draft.files]
+  const added = take(list, draft.files.length)
+  for (const item of added) {
+    item.ready.then(() => {
+      if (!item.bad) return
+      removeFile(key, item.id)
+      unreadable(item)
+    })
+  }
+  put(key, { ...draft, files: [...draft.files, ...added] })
+  keepDraft(key, true)
+}
+
+const unreadable = (item) => toast(`“${item.name}” couldn't be read. A folder can't be sent; add the files in it instead.`, 'error')
+
+// take makes items of the files a message with `have` files can still carry.
+function take(list, have) {
+  const items = []
   for (const file of list) {
     if (file.size > MAX_SIZE) {
       toast(`“${file.name}” is too large to send (${bytes(file.size)}; the limit is ${bytes(MAX_SIZE)}). Put it in Files and share a link.`, 'error')
       continue
     }
-    if (files.length >= MAX_FILES) {
+    if (have + items.length >= MAX_FILES) {
       toast(`A message can carry ${MAX_FILES} files. Send these first, then the rest.`, 'error')
       break
     }
     const item = waiting(file, `${Date.now()}-${n++}-${Math.random().toString(36).slice(2, 8)}`)
-    files.push(item)
+    items.push(item)
     write(kvSet(FILE + item.id, file))
-    item.ready.then(() => {
-      if (!item.bad) return
-      removeFile(key, item.id)
-      toast(`“${item.name}” couldn't be read. A folder can't be sent; add the files in it instead.`, 'error')
-    })
   }
-  put(key, { ...draft, files })
-  keepDraft(key, true)
+  return items
 }
 
 // addShared puts what another app shared with what is already being written

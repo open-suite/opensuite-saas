@@ -7,6 +7,7 @@ import { people, peopleById, org, user, toast } from '../lib/store.js'
 import { groups, roleName } from '../lib/groups.js'
 import { query, navigate, layer, openLayer, closeLayer, useBack } from '../lib/router.js'
 import { cx, download, pickFile } from '../lib/util.js'
+import { during } from '../lib/progress.js'
 import { Avatar, Button, Empty, IconButton, Menu } from '../ui.jsx'
 import { cards, contactsReady, nameOf, emailsOf, phonesOf, companyOf, titleOf, toForm, fromForm, saveContact, deleteContact, importContacts, toVCard } from '../lib/contacts.js'
 
@@ -193,12 +194,10 @@ export default function Contacts() {
   const doImport = async () => {
     const file = await pickFile('.vcf,text/vcard,text/x-vcard')
     if (!file) return
-    try {
+    during('import:contacts', { doing: 'Importing', name: file.name, place: 'toast' }, async () => {
       const n = await importContacts(await file.text())
       toast(n ? `${n} contact${n === 1 ? '' : 's'} imported` : 'No new contacts in that file')
-    } catch (e) {
-      toast(e.message, 'error')
-    }
+    })
   }
   const doExport = () => download(new Blob([toVCard(list)], { type: 'text/vcard' }), 'contacts.vcf')
   const row = (kind, id, name, sub) => (
