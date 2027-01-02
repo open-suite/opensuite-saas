@@ -104,10 +104,10 @@ type chatMember struct {
 }
 
 type chatMessage struct {
-	ID     string         `json:"id"`
-	Sender chatMember     `json:"sender"`
-	At     string         `json:"at"`
-	Text   string         `json:"text,omitempty"`
+	ID     string     `json:"id"`
+	Sender chatMember `json:"sender"`
+	At     string     `json:"at"`
+	Text   string     `json:"text,omitempty"`
 	// File is the first of Files, from when a message had at most one.
 	File  map[string]any   `json:"file,omitempty"`
 	Files []map[string]any `json:"files,omitempty"`
