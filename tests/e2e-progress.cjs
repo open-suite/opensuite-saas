@@ -294,7 +294,7 @@ const FILES = {
     })
 
     await check('mail: cut off halfway, and refused, the card says so and Retry finishes', async () => {
-      await message(2, 80 * KB)
+      await message(2, 40 * KB)
       await act({ on: card('bin') + ' .attc-main', shows: card('bin') + ' .wait' })
       await moves(card('bin'))
       await cut(true)
