@@ -7,7 +7,9 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -192,5 +194,121 @@ func TestImportAttachment(t *testing.T) {
 	}
 	if _, failed := tool(t, ts, tok, "import_document", map[string]any{"blobId": "att1"}); !failed {
 		t.Error("an attachment with no name was imported")
+	}
+}
+
+// A document is attached to mail by its id, made into a file on the server,
+// for someone who can open it and for no one else.
+func TestAttachDocument(t *testing.T) {
+	if _, err := exec.LookPath("pandoc"); err != nil {
+		t.Skip("documents need pandoc")
+	}
+	s, ts, a, tok := withEngineServer(t)
+	bob := a.addColleague("bob")
+	jmap, seen := fakeJMAP(t)
+	var mu sync.Mutex
+	files := map[string][]byte{}
+	mail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/jmap/upload/") {
+			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			files[r.Header.Get("Content-Type")] = b
+			mu.Unlock()
+			json.NewEncoder(w).Encode(map[string]string{"blobId": "up"})
+			return
+		}
+		jmap.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer mail.Close()
+	s.cfg.MailURL = mail.URL
+	s.w.Exec(`UPDATE users SET mail_ready = 1, mail_id = 'acc'`)
+
+	doc, _ := tool(t, ts, tok, "create_document", map[string]any{"kind": "doc", "title": "Recipes / 1", "content": "| Dish | Time |\n|---|---|\n| Laksa | 40 |\n"})
+	sheet, _ := tool(t, ts, tok, "create_document", map[string]any{"kind": "sheet", "title": "Costs", "content": "Item,Cost\nTea,3\n"})
+	out, failed := tool(t, ts, tok, "send_mail", map[string]any{"to": []string{"bob@office.test"}, "subject": "Recipes", "text": "Here.",
+		"attachments": []any{map[string]any{"documentId": doc["id"]}, map[string]any{"documentId": sheet["id"]}, map[string]any{"documentId": doc["id"], "format": "md"}}})
+	if failed {
+		t.Fatalf("send_mail: %v", out)
+	}
+	if !strings.Contains(zipText(t, files[exportTypes["docx"]], "word/document.xml"), "Laksa") {
+		t.Error("the Word file lacks the document's text")
+	}
+	if len(files[exportTypes["xlsx"]]) == 0 || !strings.Contains(string(files[exportTypes["md"]]), "Laksa") {
+		t.Errorf("files made: %d", len(files))
+	}
+	var names []string
+	for _, c := range seen() {
+		var args struct {
+			Create map[string]struct{ Attachments []struct{ Name, Type string } }
+		}
+		if string(c[0]) == `"Email/set"` && json.Unmarshal(c[1], &args) == nil {
+			for _, x := range args.Create["m"].Attachments {
+				names = append(names, x.Name)
+			}
+		}
+	}
+	if len(names) != 3 || !strings.HasSuffix(names[0], ".docx") || strings.Contains(names[0], "/") || names[1] != "Costs.xlsx" || !strings.HasSuffix(names[2], ".md") {
+		t.Errorf("attached as %q", names)
+	}
+
+	before := len(seen())
+	send := func(token string, attachment map[string]any) bool {
+		_, failed := tool(t, ts, token, "send_mail", map[string]any{"to": []string{"bob@office.test"}, "subject": "x", "attachments": []any{attachment}})
+		return failed
+	}
+	if !send(bob.token("mcp", false), map[string]any{"documentId": doc["id"]}) {
+		t.Error("bob mailed a document he can't open")
+	}
+	if !send(tok, map[string]any{"documentId": doc["id"], "format": "pptx"}) {
+		t.Error("a document was mailed as a presentation")
+	}
+	if !send(tok, map[string]any{"documentId": doc["id"], "fileId": "x"}) || !send(tok, map[string]any{}) {
+		t.Error("an attachment with two sources, or none, was accepted")
+	}
+	for _, c := range seen()[before:] {
+		if string(c[0]) == `"EmailSubmission/set"` {
+			t.Error("a refused message was sent")
+		}
+	}
+}
+
+// A connected app acts on a person's own things: an owner's connection is
+// neither offered nor allowed the administration and token operations.
+func TestConnectedAppLimits(t *testing.T) {
+	s, ts := newTestServer(t, nil)
+	a := newClient(t, ts)
+	a.signup("Alpha", "alice")
+	tok := a.token("connection", false)
+	offered := func() map[string]bool {
+		_, out := mcpPost(t, ts, tok, nil, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+		names := map[string]bool{}
+		for _, x := range out["result"].(map[string]any)["tools"].([]any) {
+			names[x.(map[string]any)["name"].(string)] = true
+		}
+		return names
+	}
+	if got := offered(); !got["create_token"] || !got["admin_add_person"] {
+		t.Error("an API token lost its tools")
+	}
+	if _, err := s.w.Exec(`UPDATE api_tokens SET client_id = 'osc_test'`); err != nil {
+		t.Fatal(err)
+	}
+	got := offered()
+	if !got["send_mail"] || !got["write_document"] {
+		t.Error("a connected app lacks the everyday tools")
+	}
+	for _, op := range s.ops {
+		if (op.Admin || op.Keys) && got[op.ID] {
+			t.Errorf("a connected app is offered %s", op.ID)
+		}
+	}
+	if out, failed := tool(t, ts, tok, "create_token", map[string]any{"name": "mine"}); !failed {
+		t.Errorf("a connected app made a token: %v", out)
+	}
+	if code := bearer(t, ts, tok, "POST", "/api/v1/admin/people", map[string]any{"name": "Eve", "username": "eve"}, nil); code != 403 {
+		t.Errorf("a connected app added a person: %d", code)
+	}
+	if code := bearer(t, ts, tok, "GET", "/api/v1/tokens", nil, nil); code != 403 {
+		t.Errorf("a connected app listed tokens: %d", code)
 	}
 }

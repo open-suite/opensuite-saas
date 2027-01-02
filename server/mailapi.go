@@ -7,6 +7,7 @@ package main
 // Every message sent passes recipientsAllowed, exactly as the app's do.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"html"
@@ -285,10 +286,12 @@ func (s *Server) mailOps() []*apiOp {
 	id := pathParam("id", "Message id.")
 	addrs := array(str("An address: \"jane@example.com\" or \"Jane Doe <jane@example.com>\"."), "")
 	attachments := array(object(js{
-		"blobId": str("An attachment uploaded with upload_mail_attachment, or one from a message."),
-		"fileId": str("Or a file from Files, by id."),
-		"name":   str("File name (for blobId)."),
-		"type":   str("Content type (for blobId)."),
+		"blobId":     str("An attachment uploaded with upload_mail_attachment, or one from a message."),
+		"fileId":     str("Or a file from Files, by id."),
+		"documentId": str("Or a document, spreadsheet or presentation, by id: it is made into a file here and attached as it is now, so there is no need to export it first."),
+		"format":     enum("With documentId: the file to make. Default docx for a document, xlsx for a spreadsheet, pptx for a presentation.", "docx", "odt", "md", "html", "txt", "xlsx", "csv", "pptx"),
+		"name":       str("File name (for blobId)."),
+		"type":       str("Content type (for blobId)."),
 	}), "Files to attach.")
 	compose := js{
 		"to": addrs, "cc": addrs, "bcc": addrs,
@@ -321,7 +324,7 @@ func (s *Server) mailOps() []*apiOp {
 				"Delivery usually takes seconds; a refused message also gets a non-delivery notice in the Inbox, and its sender sees it in the app.",
 			Params: []apiParam{id}, Result: ref("Delivery"), H: s.handleDelivery},
 		{Method: "POST", Path: "/api/v1/mail/send", ID: "send_mail", Tag: "Mail", Summary: "Send a message", Write: true,
-			Desc: "Sends from your own address (or with `group` the group's) and files a copy in Sent. On the free plan, mail can only go to addresses hosted on this installation. " +
+			Desc: "Sends from your own address (or with `group` the group's) and files a copy in Sent. To send a document, give its id as an attachment's documentId. On the free plan, mail can only go to addresses hosted on this installation. " +
 				"Sending only hands the message over; get_message_delivery tells whether it arrived.",
 			Body: object(compose, "to", "subject"), Result: sent, H: s.handleSend},
 		{Method: "POST", Path: "/api/v1/mail/messages/{id}/reply", ID: "reply_to_message", Tag: "Mail", Summary: "Reply to a message", Write: true,
@@ -565,11 +568,14 @@ func (s *Server) handleThread(w http.ResponseWriter, r *http.Request, u *User) {
 
 // --- writing --------------------------------------------------------------
 
+// attachRef names something to attach that the suite already holds.
+type attachRef struct{ BlobID, FileID, DocumentID, Format, Name, Type string }
+
 type outgoing struct {
 	To, Cc, Bcc []string
 	Subject     string
 	Text, HTML  string
-	Attachments []struct{ BlobID, FileID, Name, Type string }
+	Attachments []attachRef
 
 	inReplyTo, references []string
 	attach                []jmapPart // resolved attachments
@@ -590,11 +596,53 @@ func parseAddresses(list []string) ([]jmapAddress, string) {
 	return out, ""
 }
 
+var fileFormats = map[string]string{"doc": "docx", "sheet": "xlsx", "slides": "pptx"}
+
+// documentToMail makes a document into a file, exactly as export_document
+// does for the caller, and puts it in the mail engine for the mailbox the
+// request works in.
+func (s *Server) documentToMail(r *http.Request, u *User, id, format string) (*jmapPart, int, string) {
+	_, kind := s.docRole(u, id)
+	if format == "" {
+		// A document the caller can't open has no kind; the export refuses it.
+		if format = fileFormats[kind]; format == "" {
+			format = "docx"
+		}
+	}
+	req := r.Clone(r.Context())
+	req.SetPathValue("id", id)
+	req.URL.RawQuery = url.Values{"format": {format}}.Encode()
+	rec := &recorder{header: http.Header{}}
+	s.handleExport(rec, req, u)
+	if rec.code != 200 {
+		var e struct{ Error string }
+		json.Unmarshal(rec.body, &e)
+		return nil, rec.code, e.Error
+	}
+	var title string
+	s.r.QueryRow(`SELECT title FROM docs WHERE id = ?`, id).Scan(&title)
+	if title == "" {
+		title = "Untitled"
+	}
+	return s.bytesToMail(r, u, cleanName(title)+"."+format, exportTypes[format], bytes.NewReader(rec.body), int64(len(rec.body)))
+}
+
 // resolveAttachments turns attachment references into the engine's blobs,
-// copying files from Files into the mail engine as the app does.
+// copying files and documents into the mail engine as the app does.
 func (s *Server) resolveAttachments(w http.ResponseWriter, r *http.Request, u *User, m *outgoing) bool {
 	for _, a := range m.Attachments {
+		if boolCount(a.FileID != "", a.DocumentID != "", a.BlobID != "") != 1 {
+			fail(w, 400, "Each attachment needs one of documentId, fileId and blobId.")
+			return false
+		}
 		switch {
+		case a.DocumentID != "":
+			p, code, msg := s.documentToMail(r, u, a.DocumentID, a.Format)
+			if code != 0 {
+				fail(w, code, msg)
+				return false
+			}
+			m.attach = append(m.attach, *p)
 		case a.FileID != "":
 			p, code, msg := s.fileToMail(r, u, a.FileID)
 			if code != 0 {
@@ -613,9 +661,6 @@ func (s *Server) resolveAttachments(w http.ResponseWriter, r *http.Request, u *U
 			}
 			name, ctype := fileIdentity(name, a.Type, sniff)
 			m.attach = append(m.attach, jmapPart{BlobID: a.BlobID, Name: cleanName(name), Type: ctype})
-		default:
-			fail(w, 400, "Each attachment needs a blobId or a fileId.")
-			return false
 		}
 	}
 	return true
@@ -837,7 +882,7 @@ func (s *Server) handleReply(w http.ResponseWriter, r *http.Request, u *User) {
 	var in struct {
 		Text, HTML  string
 		All         bool
-		Attachments []struct{ BlobID, FileID, Name, Type string }
+		Attachments []attachRef
 	}
 	if readJSON(r, &in) != nil {
 		fail(w, 400, "bad request")
@@ -906,7 +951,7 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request, u *User) 
 	m.inReplyTo = e.MessageID
 	m.references = append(append([]string{}, e.References...), e.MessageID...)
 	for _, a := range e.Attachments {
-		m.Attachments = append(m.Attachments, struct{ BlobID, FileID, Name, Type string }{BlobID: a.BlobID, Name: a.Name, Type: a.Type})
+		m.Attachments = append(m.Attachments, attachRef{BlobID: a.BlobID, Name: a.Name, Type: a.Type})
 	}
 	if id, thread, done := s.sendEmail(w, r, u, m); done {
 		sentResult(w, id, thread)
@@ -1068,7 +1113,7 @@ func (s *Server) draft(w http.ResponseWriter, r *http.Request, u *User) (*outgoi
 		m.HTML = ""
 	}
 	for _, a := range e.Attachments {
-		m.Attachments = append(m.Attachments, struct{ BlobID, FileID, Name, Type string }{BlobID: a.BlobID, Name: a.Name, Type: a.Type})
+		m.Attachments = append(m.Attachments, attachRef{BlobID: a.BlobID, Name: a.Name, Type: a.Type})
 	}
 	return m, id
 }
