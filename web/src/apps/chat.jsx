@@ -17,6 +17,8 @@ import { layout, listNames, meetCodeIn, shotBox, keepsEnd, MEET_NOTE } from '../
 import { editOf, reactionGroups, threadOf, lastMine } from '../lib/chat-rel.js'
 import { QUICK, findEmoji, recentEmoji, noteEmoji } from '../lib/emoji.js'
 import { newMeeting, meetLink } from '../lib/docs.js'
+import { inApp } from '../lib/android.js'
+import { openPreview } from '../lib/pdf.js'
 import { cx, clock, dayLabel, bytes, when, saveUrl } from '../lib/util.js'
 import { Avatar, Button, Empty, Field, IconButton, Menu, Modal, keepFocus } from '../ui.jsx'
 import { PushPrompt } from './push-prompt.jsx'
@@ -60,13 +62,18 @@ function Shot({ e }) {
   }, [e.url])
   const box = shotBox(e.w, e.h)
   if (!src) return <div class="shot shot-wait" role="img" aria-label={e.body} style={box || { width: 240, height: 180 }} />
-  const full = async () => window.open(e.local || (await mediaUrl(e.url)), '_blank', 'noopener')
+  const full = async () => {
+    const url = e.local || (await mediaUrl(e.url))
+    // The Android app has no tab to open it in: the attachment viewer.
+    if (inApp) openPreview({ at: 0, list: [{ item: { name: e.body, mime: 'image/*', size: e.size }, src: url, download: url }] })
+    else window.open(url, '_blank', 'noopener')
+  }
   return <img class="shot" src={src} alt={e.body} style={box} onClick={full} />
 }
 
 async function saveFile(e) {
   try {
-    saveUrl(e.local || (await mediaUrl(e.url)), e.body)
+    await saveUrl(e.local || (await mediaUrl(e.url)), e.body)
   } catch {
     toast("That file couldn't be downloaded.", 'error')
   }

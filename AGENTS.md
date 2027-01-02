@@ -1314,6 +1314,23 @@ in its header. What must stay true:
   and shellcheck on every push and pull request; it has no secrets and
   deploys nothing.
 
+## Android app
+
+`android/` (Kotlin, no Google libraries) shows the web app in a web view and
+adds notifications, sharing and calls; `android/README.md` has the build, the
+release and the checks. The seams:
+
+- `web/src/lib/android.js`: the bridge. `inApp` is true in the app; `ask()`
+  sends one request to `MainActivity.bridge`. A change there needs both sides,
+  and released apps stay in use: add requests, don't change what one means.
+- `server/pushapp.go`: the connection notifications come over. A device is a
+  `push_subs` row with an `app:` endpoint, tied to its session. `pushTo`
+  serves it and browsers alike. Keep the ping under nginx's 60 s.
+- `web/src/apps/share.jsx`: where something shared goes, for the app and for
+  the installed web app (`share_target`).
+- The package name and the signing key can never change once released. The key
+  is in Keychain on the owner's Mac (`android/release.sh`).
+
 ## Test deployment
 
 - `https://office.demo.opensuite.online` on `95.217.109.206`, now a

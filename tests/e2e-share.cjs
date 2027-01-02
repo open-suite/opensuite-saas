@@ -12,6 +12,7 @@
 //   files    shared files are uploaded to Files.
 //   push     the switches go to the app, not to the browser's push service;
 //            refused in Android, the card says so.
+//   save     a file the page made goes to the app.
 //   sign-in  the page can change the address.
 const { connect, BASE } = require('./browser.cjs')
 
@@ -23,7 +24,7 @@ const check = (cond, msg, detail) => {
 
 // What the app's bridge does (MainActivity.kt), as far as the page can tell.
 function standIn() {
-  const s = (window.__app = { asked: [], allowed: true, shared: null, push: { chat: false, calls: false, mail: false } })
+  const s = (window.__app = { asked: [], allowed: true, shared: null, parts: [], push: { chat: false, calls: false, mail: false } })
   window.OpenSuiteApp = {
     onmessage: null,
     postMessage(text) {
@@ -33,6 +34,7 @@ function standIn() {
       if (m.do === 'push' && s.allowed) s.push = { chat: m.chat, calls: m.calls, mail: m.mail }
       if (m.do === 'state' || m.do === 'push') Object.assign(out, s.push, { allowed: s.allowed, battery: false, failed: false })
       if (m.do === 'shared') out.shared = s.shared
+      if (m.do === 'save') { s.parts.push(m); out.ok = true }
       if (m.do === 'sharedDone') s.shared = null
       setTimeout(() => this.onmessage({ data: JSON.stringify(out) }), 5)
     },
@@ -100,6 +102,21 @@ function standIn() {
     await app.waitForSelector('text=Holiday.png', { timeout: 10000 })
     const mail = await app.evaluate(() => ({ subject: [...document.querySelectorAll('input')].map((i) => i.value).includes('Plans'), body: document.querySelector('[contenteditable=true]')?.innerText }))
     check(mail.subject && /See <b>this<\/b>\s+https:\/\/example\.com\/b/.test(mail.body || ''), 'a new mail has the subject, the text as typed, and the attachment', mail)
+
+    const whole = await app.evaluate(async () => {
+      const bytes = new Uint8Array(2_000_001).map((_, i) => i * 7)
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/x-test' }))
+      a.download = 'big.bin'
+      document.body.append(a)
+      a.click()
+      a.remove()
+      const parts = window.__app.parts
+      for (let n = 0; n < 100 && !parts.at(-1)?.last; n++) await new Promise((r) => setTimeout(r, 50))
+      const got = atob(parts.map((p) => p.part).join(''))
+      return parts.length > 1 && parts[0].name === 'big.bin' && got.length === bytes.length && bytes.every((v, i) => got.charCodeAt(i) === v)
+    })
+    check(whole, 'a file the page made reaches the app whole, in parts')
 
     await app.goto(BASE + '/account')
     await app.waitForSelector('input[name=notify-chat]:not([disabled])')
