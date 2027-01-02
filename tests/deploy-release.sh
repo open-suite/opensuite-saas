@@ -7,7 +7,8 @@
 #
 #   tests/deploy-release.sh [an opensuite binary built for this machine]
 #
-# Without a binary it builds server/ with go. Needs bash, curl and GNU
+# Without a binary it builds server/ with go; the custom app checks always
+# build one. Needs go, bash, curl and GNU
 # coreutils (on macOS: PATH="$(brew --prefix coreutils)/libexec/gnubin:$PATH").
 set -euo pipefail
 
@@ -82,7 +83,7 @@ bundle() {
     dies) printf '#!/bin/sh\nexec timeout 2 %q\n' "$REAL" >"$dir/opensuite" ;;
   esac
   chmod 755 "$dir/opensuite"
-  echo "<!doctype html><title>build-$1</title>" >"$dir/web/index.html"
+  echo "<!doctype html><title>build-$1</title><script type=\"module\" crossorigin src=\"/assets/app-$1.js\"></script>" >"$dir/web/index.html"
   echo "// service worker of build $1" >"$dir/web/sw.js"
   echo "// chunk of build $1" >"$dir/web/assets/app-$1.js"
   echo "// engine of build $1" >"$dir/dist-headless/engine.mjs"
@@ -93,6 +94,7 @@ bundle() {
 deploy() {
   local bundle=$WORK/bundles/$1 changed=0
   shift
+  release_guard "$bundle" "${REMOVE:-}" || return 1
   release_adopt
   settings_save
   if ! "$REAL" settings merge "$SETTINGS" \
@@ -139,6 +141,8 @@ setup_code() { (
 ); }
 # fails <command...>: the command must fail; its output goes to $WORK/out.
 fails() { ! "$@" >"$WORK/out" 2>&1; }
+# env_fails <names> <command...>: the same, with OS_REMOVE_APPS naming these.
+env_fails() { local REMOVE=$1; shift; fails "$@"; }
 
 for b in a b c1 c2 c3 c4 c5; do bundle "$b" good; done
 bundle dead dead
@@ -233,6 +237,63 @@ check "five releases" is "$(releases)" 5
 check "the newest is in use" on_build c5
 check "the oldest is gone" test -z "$(grep -l 'build-a<' "$OPT"/releases/*/web/index.html)"
 check "healthy" healthy
+
+step "a build without the custom apps the running release has is refused"
+# The same server with one more file, as deploy.sh builds it.
+mkdir -p "$WORK/custom"
+printf 'package main\n\nimport "log"\n\nfunc init() {\n\tlog.Print("custom server code is in this build")\n}\n' >"$WORK/custom/till.go"
+printf '{"Replace":{"%s":"%s"}}' "$ROOT/server/custom_local_till.go" "$WORK/custom/till.go" >"$WORK/custom/overlay.json"
+(cd "$ROOT/server" && go build -overlay "$WORK/custom/overlay.json" -trimpath -ldflags "-s -w" -o "$WORK/custom/opensuite" .)
+# with_screens, with_server <bundle>: a custom app's screens, and its server code.
+with_screens() { echo 'var a={slug:`till`,name:`Till`}' >"$WORK/bundles/$1/web/assets/app-$1.js"; }
+with_server() { cp "$WORK/custom/opensuite" "$WORK/bundles/$1/opensuite"; }
+for b in full newer screens server neither; do bundle "$b" good; done
+with_screens full && with_server full
+with_screens newer && with_server newer
+with_screens screens
+with_server server
+deploy full >"$WORK/out" 2>&1
+check "the build with them is in use and served" serves full
+check "its server code runs" has "$WORK/app.log" "custom server code is in this build"
+pid=$(app_pid)
+before=$(cat "$SETTINGS")
+check "a build with neither fails" fails deploy neither OS_SIGNUP=open
+check "it names the app" has "$WORK/out" "^  till$"
+check "and the server code" has "$WORK/out" "^  till.go$"
+check "a build with the screens only fails" fails deploy screens
+check "a build with the server code only fails" fails deploy server
+check "naming one of the two is not enough" env_fails till deploy neither
+check "the build with them is still served" serves full
+check "the app was not restarted" is "$(app_pid)" "$pid"
+check "the settings file is the same" is "$(cat "$SETTINGS")" "$before"
+check "nothing was staged" test -z "$(grep -lE 'build-(neither|screens|server)<' "$OPT"/releases/*/web/index.html)"
+deploy newer >"$WORK/out" 2>&1
+check "a newer build that has them is accepted" serves newer
+REMOVE=till,till.go deploy neither >"$WORK/out" 2>&1
+check "named on purpose, they are removed" serves neither
+check "and it says so" has "$WORK/out" "custom apps: till.go is removed, as asked"
+check "the app's files of the earlier build are still there for open pages" test -f "$OPT/current/web/assets/app-newer.js"
+deploy c1 >"$WORK/out" 2>&1
+check "and those do not count as the app being in the release" serves c1
+
+step "private apps in the checkout: staged for one build, never left over"
+# shellcheck source=deploy/custom-apps.sh
+. "$ROOT/deploy/custom-apps.sh"
+tree=$WORK/tree
+mkdir -p "$tree/web/src/custom-apps/boards" "$tree/web/src/custom-apps/local/old" "$tree/server" "$WORK/apps/till" "$WORK/apps/_server"
+touch "$tree/web/src/custom-apps/boards/manifest.js" "$tree/web/src/custom-apps/local/old/manifest.js" \
+  "$tree/server/main.go" "$tree/server/custom_local_old.go" "$WORK/apps/till/manifest.js" "$WORK/apps/_server/till.go"
+custom_clear "$tree" >"$WORK/out" 2>&1
+check "what was left over is gone from the web build" test ! -e "$tree/web/src/custom-apps/local"
+check "and from the server build" test ! -e "$tree/server/custom_local_old.go"
+check "it is kept in build/" test "$(find "$tree/build" -name manifest.js -o -name custom_local_old.go | wc -l | tr -d ' ')" = 2
+check "a tracked app stays" test -f "$tree/web/src/custom-apps/boards/manifest.js"
+custom_stage "$tree" "$WORK/apps"
+check "the screens are staged" test -f "$tree/web/src/custom-apps/local/till/manifest.js"
+check "the server code is staged" test -f "$tree/server/custom_local_till.go"
+custom_unstage "$tree"
+check "and taken away again" test ! -e "$tree/web/src/custom-apps/local" -a ! -e "$tree/server/custom_local_till.go"
+check "with the tracked files left alone" test -f "$tree/web/src/custom-apps/boards/manifest.js" -a -f "$tree/server/main.go"
 
 step "an installation from before releases: adopted, and its settings kept exactly"
 app_stop

@@ -1418,6 +1418,15 @@ in its header. What must stay true:
   before releases is adopted as `00000000-000000-adopted` on its first
   deploy and its old `bin/`, `web/`, `dist-headless/` are removed once that
   deploy is accepted.
+- **Custom apps are part of the build, not of the server.** A deploy without
+  `OS_CUSTOM_APPS` builds a healthy app without them; on 2027-01-02 that took
+  Kenton Asian's away for 26 minutes. So `install.sh` first compares the build
+  with the running release (`release_guard`) and stops, with nothing changed,
+  if a custom app or a file of custom server code would be lost. It reads both
+  builds themselves (`custom_list` in `deploy/custom-apps.sh`), so it works
+  against any release. To remove one on purpose, name everything the refusal
+  lists: `OS_REMOVE_APPS=till,till.go`. Don't judge what a release has by
+  `web/assets`: it keeps earlier builds' files for 14 days.
 - **Going back by hand**: `ls /opt/opensuite/releases`, then
   `ln -sfn releases/<id> /opt/opensuite/current.new && mv -T /opt/opensuite/current.new /opt/opensuite/current && systemctl restart opensuite`.
 - **What a rollback does not undo.** Database migrations: `mail-setup` and
@@ -1519,7 +1528,12 @@ release and the checks. The seams:
   mail domain `kentonasian.com`. Changes it needs go into this project and
   are then deployed there; no fork, only settings. Reach it through `het`
   like the demo box.
-- Deploy: `OS_SIGNUP=closed OS_OPERATORS=gareth@kentonasian.com OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_MAIL_RELAY_ACCOUNTS=file:/etc/opensuite/mail-relay-accounts deploy/deploy.sh ka-server office.kentonasian.com gareth@kentonasian.com kentonasian.com`
+- Every deploy needs its private app: `OS_CUSTOM_APPS`, a clean checkout of a
+  finished commit of `/Users/g/git/kentonasian/opensuite-app` (main, never
+  older than what is live). Afterwards its routes must answer 401 without a
+  sign-in (404: missing) and the log must say `kenton-asian bridge: polling`.
+- A release: `OS_CUSTOM_APPS=/Users/g/git/kentonasian/opensuite-app bash deploy/deploy.sh ka-server office.kentonasian.com gareth@kentonasian.com`
+- Its settings, as first deployed: `OS_CUSTOM_APPS=/Users/g/git/kentonasian/opensuite-app OS_SIGNUP=closed OS_OPERATORS=gareth@kentonasian.com OS_MAIL_RELAY=file:/etc/opensuite/mail-relay OS_MAIL_RELAY_ACCOUNTS=file:/etc/opensuite/mail-relay-accounts deploy/deploy.sh ka-server office.kentonasian.com gareth@kentonasian.com kentonasian.com`
 - Outbound goes through MXroute (`sunfire.mxrouting.net:587`), which already
   signs kentonasian.com (DKIM selector `x`, SPF `include:mxroute.com`).
   MXroute refuses any envelope sender or From header but the login's own

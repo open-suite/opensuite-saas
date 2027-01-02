@@ -27,6 +27,8 @@ OS_CUSTOM_APPS=/path/to/my-company-apps \
 
 `deploy/deploy.sh` stages `$OS_CUSTOM_APPS/*` into `web/src/custom-apps/local/` before running `npm run build`.
 
+Pass it on every deploy of that site. The server refuses a build that lacks a custom app, or custom server code, that the running release has; to remove one on purpose, name it in `OS_REMOVE_APPS`. A deploy first moves anything already in `web/src/custom-apps/local/` to `build/`.
+
 ---
 
 ## 2. Minimal app structure

@@ -23,25 +23,20 @@ EMAIL=${3:?usage: deploy.sh <ssh-host> <domain> <acme-email> [mail-domain]}
 MAIL_DOMAIN=${4:-}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 REMOTE=/root/opensuite-bundle
+# shellcheck source=deploy/custom-apps.sh
+. "$ROOT/deploy/custom-apps.sh"
 
 echo "== build web"
 # Optional private site-specific custom apps (e.g. OS_CUSTOM_APPS=../my-apps):
 # each subdirectory with manifest.js is staged into web/src/custom-apps/local/
 # and any _server/*.go files are staged into server/custom_local_*.go (both
-# gitignored) so private apps bundle cleanly without touching upstream.
-cleanup_custom_apps() {
-  rm -rf "$ROOT/web/src/custom-apps/local" "$ROOT/server"/custom_local_*.go
-}
+# gitignored) so private apps bundle cleanly without touching upstream. An
+# installation that has custom apps needs this on every deploy: the server
+# refuses a build that lacks one of them (release_guard in release.sh).
+custom_clear "$ROOT"
 if [ -n "${OS_CUSTOM_APPS:-}" ]; then
-  trap cleanup_custom_apps EXIT
-  mkdir -p "$ROOT/web/src/custom-apps/local"
-  rsync -az --delete --exclude='_server' "$OS_CUSTOM_APPS/" "$ROOT/web/src/custom-apps/local/"
-  rm -f "$ROOT/server"/custom_local_*.go
-  if [ -d "$OS_CUSTOM_APPS/_server" ]; then
-    for f in "$OS_CUSTOM_APPS/_server"/*.go; do
-      [ -e "$f" ] && cp "$f" "$ROOT/server/custom_local_$(basename "$f")"
-    done
-  fi
+  trap 'custom_unstage "$ROOT"' EXIT
+  custom_stage "$ROOT" "$OS_CUSTOM_APPS"
 fi
 npm --prefix "$ROOT/web" ci --silent
 npm --prefix "$ROOT/web" run build --silent
@@ -54,6 +49,7 @@ case "$(ssh "$HOST" uname -m)" in
 esac
 mkdir -p "$ROOT/build"
 (cd "$ROOT/server" && GOOS=linux GOARCH=$GOARCH CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$ROOT/build/opensuite" .)
+custom_verify "$ROOT" "$ROOT/build/opensuite"
 
 echo "== ship"
 # rsync is needed on both sides, and Debian's server image comes without it.
@@ -86,8 +82,10 @@ echo "== install"
 # them from a file on the server.
 # To take a value away, name the setting in OS_CLEAR (comma-separated), e.g.
 # OS_CLEAR=OS_DEMO,OS_DEMO_PUBLIC; it goes back to its default if it has one.
+# OS_REMOVE_APPS is not a setting: it names custom apps this deploy may take
+# away (release_guard in release.sh).
 passed=""
-for name in OS_SIGNUP OS_SIGNUP_CODE OS_OPERATORS OS_MAIL_RELAY OS_MAIL_RELAY_ACCOUNTS OS_DEMO OS_DEMO_PUBLIC OS_ORG_DOMAIN_SUFFIX OS_MAIL_HOST OS_WEB_ALIASES OS_CLEAR; do
+for name in OS_SIGNUP OS_SIGNUP_CODE OS_OPERATORS OS_MAIL_RELAY OS_MAIL_RELAY_ACCOUNTS OS_DEMO OS_DEMO_PUBLIC OS_ORG_DOMAIN_SUFFIX OS_MAIL_HOST OS_WEB_ALIASES OS_CLEAR OS_REMOVE_APPS; do
   if [ -n "${!name:-}" ]; then passed+="$name=$(printf %q "${!name}") "; fi
 done
 args="$(printf %q "$DOMAIN") $(printf %q "$EMAIL")"

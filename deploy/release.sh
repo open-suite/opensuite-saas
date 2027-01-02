@@ -18,6 +18,8 @@
 #   app_pid                print the running app's process id, or nothing
 
 : "${OPT:?release.sh needs OPT}" "${SETTINGS:?release.sh needs SETTINGS}"
+# shellcheck source=deploy/custom-apps.sh
+. "$(dirname "${BASH_SOURCE[0]}")/custom-apps.sh"
 RELEASES_KEPT=5
 # How long the files of earlier builds stay reachable for pages still open on them.
 ASSET_DAYS=14
@@ -108,6 +110,34 @@ release_adopt() {
 
 release_forget_legacy() {
   if [ -L "$OPT/current" ]; then rm -rf "${OPT:?}/bin" "${OPT:?}/web" "${OPT:?}/dist-headless"; fi
+}
+
+# release_guard <bundle> [names]: refuses a build without a custom app, or a
+# file of custom server code, that the running release has. Such a build comes
+# up healthy, and the people who use the app find it gone. Names (comma-
+# separated, from OS_REMOVE_APPS) are the ones to be taken away on purpose.
+# Run before anything is changed.
+release_guard() {
+  local bundle=$1 allowed=,${2:-}, running=$OPT/current had has name missing=""
+  # An installation from before releases has its build straight under $OPT.
+  if [ ! -L "$running" ]; then running=$OPT; fi
+  had=$(custom_list "$running/web" "$running/bin/opensuite")
+  has=$(custom_list "$bundle/web" "$bundle/opensuite")
+  while IFS= read -r name; do
+    if [ -z "$name" ] || grep -qxF -- "$name" <<<"$has"; then continue; fi
+    case "$allowed" in
+      *",$name,"*) echo "custom apps: $name is removed, as asked" ;;
+      *) missing+="  $name"$'\n' ;;
+    esac
+  done <<<"$had"
+  [ -n "$missing" ] || return 0
+  {
+    echo "this build lacks custom apps that the running release has, so nothing was changed:"
+    printf '%s' "$missing"
+    echo "Deploy with OS_CUSTOM_APPS=<folder of the private apps>. Only if they are to be"
+    echo "removed, name each of them in OS_REMOVE_APPS (comma-separated)."
+  } >&2
+  return 1
 }
 
 # release_stage <bundle>: the build deploy.sh shipped (opensuite, web/,
