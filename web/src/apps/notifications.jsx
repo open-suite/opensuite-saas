@@ -4,6 +4,8 @@
 import { useEffect, useState } from 'preact/hooks'
 import { toast } from '../lib/store.js'
 import { OFF, PushError, pushLimit, pushPrefs, setPush } from '../lib/push.js'
+import { ask, inApp } from '../lib/android.js'
+import { Button } from '../ui.jsx'
 import './notifications.css'
 
 const KINDS = [
@@ -16,6 +18,15 @@ export function Notifications() {
   const [why, setWhy] = useState(pushLimit)
   const [prefs, setPrefs] = useState(null) // null while reading
   const [busy, setBusy] = useState(false)
+  const [held, setHeld] = useState(false) // Android may hold the app back to save battery
+
+  useEffect(() => {
+    if (!inApp) return
+    const look = () => document.visibilityState === 'visible' && ask('state').then((s) => setHeld(!s.battery && (s.chat || s.calls || s.mail)))
+    look()
+    document.addEventListener('visibilitychange', look)
+    return () => document.removeEventListener('visibilitychange', look)
+  }, [prefs])
 
   useEffect(() => {
     if (why) return
@@ -47,6 +58,7 @@ export function Notifications() {
       <h2>Notifications</h2>
       <p class="muted" style={{ margin: 0 }}>On this device, while Open Suite is closed or in the background.</p>
       {why && <div class="demo-note">{why}</div>}
+      {held && <div class="demo-note">Android may delay notifications to save battery. <Button onClick={() => ask('battery')}>Allow in the background</Button></div>}
       {!why && (
         <div class="nt-list">
           {KINDS.map((k) => (

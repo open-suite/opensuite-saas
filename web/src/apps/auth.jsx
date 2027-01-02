@@ -4,6 +4,7 @@ import { get, post } from '../lib/api.js'
 import { navigate } from '../lib/router.js'
 import { signOut } from '../lib/session.js'
 import { endingSessions } from '../lib/matrix.js'
+import { ask, inApp } from '../lib/android.js'
 import { Button, Field, Logo } from '../ui.jsx'
 
 function Card({ title, children, foot }) {
@@ -49,7 +50,10 @@ export function Login() {
   const example = 'you@' + (b?.orgDomainSuffix ? 'your-organisation.' + b.orgDomainSuffix : b?.mailDomain || 'example.com')
   return (
     <>
-      <Card title="Sign in" foot={b?.signup !== 'closed' && <>New here? <a href={'/signup' + consentReturn()}>Create an organisation</a></>}>
+      <Card title="Sign in" foot={<>
+        {b?.signup !== 'closed' && <>New here? <a href={'/signup' + consentReturn()}>Create an organisation</a></>}
+        {inApp && <div><button type="button" class="auth-address" onClick={() => ask('address')}>{location.host} · Change address</button></div>}
+      </>}>
         <form onSubmit={submit} style={{ display: 'contents' }}>
           {error ? <div class="form-error" role="alert">{error}</div>
             : b?.ended && <p class="muted" role="status">You were signed out. This happens when your password is changed or reset, or an administrator suspends your account. Sign in again to carry on.</p>}
