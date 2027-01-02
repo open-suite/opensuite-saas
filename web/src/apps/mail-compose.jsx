@@ -336,7 +336,8 @@ export function Compose({ init, onClose, onFail, popped = false }) {
     now.current = { f: next, from: nextSender.box, draft: d }
     setDraft(d)
     stow(true)
-    draft.files.value.forEach((a) => a.source && nextSender.box.drafts.attach(d, a.source))
+    // A file without a source is from before a restart: it is in this mailbox.
+    draft.files.value.forEach((a) => nextSender.box.drafts.attach(d, a.source || { mail: a, group: from.group?.id }))
     from.drafts.discard(draft)
     touch()
   }

@@ -400,6 +400,41 @@ const [part, parts] = (process.env.OS_E2E_PART || '1/1').split('/').map(Number)
       await page.waitForSelector('.compose', { state: 'detached' })
     }
 
+    await check('a send the server refuses is a draft again, whole, and can be sent', async (page, s) => {
+      await write(page, s, 'Refused at first.')
+      await attach(page, FILES.slice(0, 1))
+      await oneDraft(s, 'Refused at first.', names.slice(0, 1))
+      let no = true
+      await page.route('**/api/mail/jmap*', (route) => {
+        if (!no || !(route.request().postData() || '').includes('EmailSubmission/set')) return route.continue()
+        no = false
+        return route.fulfill({ status: 400, contentType: 'application/json', body: '{"error":"Not this time."}' })
+      })
+      await page.click('.compose footer .btn-primary')
+      await page.waitForFunction(() => window.said.some((t) => t.includes('Not this time.')))
+      await page.waitForSelector('.compose-body')
+      await oneDraft(s, 'Refused at first.', names.slice(0, 1))
+      await page.click('.compose footer .btn-primary')
+      await sentOnce(s, names.slice(0, 1))
+    })
+
+    await check('From changed with no connection and back: one draft, with the text', async (page, s) => {
+      await write(page, s, 'Whose is it?')
+      const other = await page.evaluate(() => [...(document.querySelector('#c-from')?.options || [])].map((o) => o.value))
+      if (other.length < 2) return console.log('      (not checked: needs a group the person is in)')
+      await oneDraft(s, 'Whose is it?')
+      await offline(page, true)
+      await page.selectOption('#c-from', other[1])
+      await type(page, ' The group’s.')
+      await wait(600)
+      await offline(page, false)
+      await until('the draft should leave the own mailbox', () => onServer('drafts', s), (l) => l.length === 0)
+      await page.selectOption('#c-from', other[0])
+      await oneDraft(s, 'The group’s.')
+      await close(page)
+      await oneDraft(s, 'The group’s.')
+    })
+
     await check('sent offline and the app closed, it goes once, when back', async (page, s) => {
       await write(page, s, 'Goes later.')
       await attach(page, FILES.slice(0, 1))
