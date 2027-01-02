@@ -1,6 +1,6 @@
-# Fresh Server Setup (Debian 12 / Ubuntu 24.04)
+# Fresh Server Setup (Debian 13 / Ubuntu 24.04)
 
-Open Suite is designed to run on a single native Linux server (**Debian 12 Bookworm** or **Ubuntu 24.04 LTS**, `x86_64` or `arm64`) with no Docker or Kubernetes.
+Open Suite is designed to run on a single native Linux server (**Debian 13** or **Ubuntu 24.04 LTS**, `x86_64` or `arm64`) with no Docker or Kubernetes. The installer stops on any other system before it changes anything.
 
 All server-level configuration — nginx, TLS, systemd hardening, service users, pinned engine binaries, and nightly backups — is managed declaratively by [`deploy/install.sh`](install.sh) and [`deploy/nginx/opensuite.conf`](nginx/opensuite.conf). Never hand-edit `/etc/nginx/sites-enabled/opensuite` or `/etc/systemd/system/opensuite*.service`; re-running `deploy/deploy.sh` reproduces the exact configuration on any server.
 

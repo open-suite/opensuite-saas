@@ -63,7 +63,7 @@ systemctl list-timers opensuite-backup.timer
 | `OS_BACKUP_KEY_FILE` | `/etc/opensuite/backup.key` | The key that encrypts what leaves the server |
 
 The copy off the server is made with [restic](https://restic.net) (from
-Ubuntu's packages; it runs only during a backup). Everything is encrypted on
+the system's packages; it runs only during a backup). Everything is encrypted on
 the server before it leaves, and only what the destination lacks is sent. No
 provider is built in. Choose one in Europe that you run or rent:
 
@@ -216,3 +216,14 @@ API token, a document, a spreadsheet, a file, a mail from before the backup
 and a chat message from before the backup were back, what was made after the
 backup was gone, and new mail and chat messages could be sent. Do the same
 with your own destination before you rely on it.
+
+A set made on one supported system restores on the other. On 2027-01-02 sets
+went from Ubuntu 24.04 to a fresh Debian 13 and from Debian 13 to Ubuntu 24.04
+(arm64, the same release of Open Suite on both), copied by hand and, from
+Debian to Ubuntu, through restic: sign-in, a file, a document's text, a mail
+and a chat message were back, and new ones could be made.
+
+Copying a set by hand, keep the owners' numbers (`tar --numeric-owner`,
+`rsync --numeric-ids`). The restore translates them by the names in the
+manifest; a copy that has already done so is translated twice, and nginx, for
+one, can then not read the certificates.

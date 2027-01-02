@@ -56,6 +56,8 @@ mkdir -p "$ROOT/build"
 (cd "$ROOT/server" && GOOS=linux GOARCH=$GOARCH CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$ROOT/build/opensuite" .)
 
 echo "== ship"
+# rsync is needed on both sides, and Debian's server image comes without it.
+ssh "$HOST" "command -v rsync >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rsync >/dev/null; }"
 ssh "$HOST" "mkdir -p $REMOTE/web $REMOTE/dist-headless $REMOTE/deploy"
 rsync -az "$ROOT/build/opensuite" "$HOST:$REMOTE/opensuite"
 rsync -az --delete "$ROOT/web/dist/" "$HOST:$REMOTE/web/"
