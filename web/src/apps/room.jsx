@@ -9,6 +9,7 @@ import { BackdropTiles } from './backdrop.jsx'
 import { user, toast, meetings, org } from '../lib/store.js'
 import { navigate, back, backLabel, useBack } from '../lib/router.js'
 import { get, post } from '../lib/api.js'
+import { ask, inApp } from '../lib/android.js'
 import { meetLink, whenMeetSaved } from '../lib/docs.js'
 import { cx, copyText } from '../lib/util.js'
 import { columns } from '../lib/call-grid.js'
@@ -60,6 +61,12 @@ export default function RoomView({ code }) {
   })
   const [missing, setMissing] = useState(false)
   const [phase, setPhase] = useState('lobby') // lobby | joined | left
+  // The Android app keeps the microphone going while another app is in front.
+  useEffect(() => {
+    if (!inApp || phase !== 'joined') return
+    ask('meeting', { on: true })
+    return () => ask('meeting', { on: false })
+  }, [phase])
   const [connected, setConnected] = useState(false) // in the room with our tracks published
   const [name, setName] = useState(me?.name || localStorage.getItem('os:guest-name') || '')
   const [mic, setMic] = useState(true)

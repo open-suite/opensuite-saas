@@ -67,7 +67,7 @@ export function Share() {
     ...people.value.filter((p) => p.mx && p.mx !== me && p.status === 'active' && !known.has(p.mx)).map((p) => ({ id: directRoom(p.mx), name: p.name, face: p.id })),
   ]
   return (
-    <div class="page share">
+    <div class="page"><div class="page-inner share">
       <h1>{to ? 'Send to ' + to.name : 'Share'}</h1>
       <div class="card share-what">
         {s.files.map((f) => <div class="share-file" key={f.name}><FileText size={16} /><span class="ellipsis grow">{f.name}</span><span class="muted">{bytes(f.size)}</span></div>)}
@@ -97,6 +97,6 @@ export function Share() {
           </div>
         </>
       )}
-    </div>
+    </div></div>
   )
 }

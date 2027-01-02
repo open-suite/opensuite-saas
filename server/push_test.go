@@ -263,6 +263,14 @@ func TestPushSubscribeAndChat(t *testing.T) {
 	if m := f.messages()[5]; m.Title != "Missed call from Bob" || m.Ring {
 		t.Fatalf("missed: %+v", m)
 	}
+	// Called twice in a row: the first call's end does not stop the second.
+	gateway(s.pushKey(ann.ID), "@bob:office.test", "", "Join the meeting: https://office.test/meet/aaa-aaaa-aaa")
+	waitFor(t, "the first of two rings", func() bool { return len(f.messages()) == 7 })
+	gateway(s.pushKey(ann.ID), "@bob:office.test", "", "Join the meeting: https://office.test/meet/bbb-bbbb-bbb")
+	waitFor(t, "one missed call", func() bool { return len(f.messages()) == 9 })
+	if m := f.messages()[8]; m.Ring || m.URL != "/meet/bbb-bbbb-bbb" {
+		t.Fatalf("missed the second call: %+v", m)
+	}
 
 	// The push service forgot the device: it is removed, and the gateway
 	// then rejects the key so the chat engine drops the pusher.

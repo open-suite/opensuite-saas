@@ -411,6 +411,7 @@ func (s *Server) routes() http.Handler {
 
 	// ACME HTTP-01 and nginx on-demand hooks
 	m.HandleFunc("GET /.well-known/acme-challenge/{token}", s.tls.handleChallenge)
+	m.HandleFunc("GET /.well-known/assetlinks.json", handleAssetLinks)
 	m.HandleFunc("GET /.well-known/matrix/client", s.handleWellKnownClient)
 	m.HandleFunc("GET /.well-known/matrix/server", s.handleWellKnownServer)
 

@@ -40,6 +40,7 @@ class PushService : Service() {
     private val pause = Object()
     private var hurry = false // guarded by pause: reconnect without waiting
     private var network: Network? = null
+    @Volatile private var moved = false // onto another network, since the last connection
 
     private val networks = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(n: Network) {
@@ -47,6 +48,7 @@ class PushService : Service() {
             // whether or not it says so.
             if (n != network) {
                 network = n
+                moved = true
                 reconnect()
             }
         }
@@ -103,6 +105,12 @@ class PushService : Service() {
     private fun run() {
         var wait = 1_000L
         while (!stopped) {
+            if (moved) {
+                // Android says a network is there just before it can look up
+                // names on it, and a lookup begun too soon hangs for 10 s.
+                moved = false
+                Thread.sleep(SETTLE)
+            }
             val began = SystemClock.elapsedRealtime()
             try {
                 when (val code = listen()) {
@@ -174,6 +182,7 @@ class PushService : Service() {
         private const val TAG = "OpenSuitePush"
         private const val CHECK = "check"
         private const val SILENCE = 100_000L
+        private const val SETTLE = 700L
         private const val CHECK_EVERY = 10 * 60_000L
 
         /** Starts or stops the service to match what the person turned on. */

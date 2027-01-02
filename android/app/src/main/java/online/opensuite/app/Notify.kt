@@ -29,6 +29,9 @@ object Notify {
     const val CONNECTION_ID = 1
     const val MEETING_ID = 2
     private const val MESSAGE_ID = 3
+    // Apart from the ring: one that takes the place of a notification already
+    // there is an update to Android, and does not light up a sleeping phone.
+    private const val MISSED_ID = 50
     private const val RING_MS = 60_000L
 
     fun channels(ctx: Context) {
@@ -106,7 +109,10 @@ object Notify {
         if (kind == "call" && m.optBoolean("ring")) return ring(ctx, tag, title, body, url)
         // The person is already looking at the app, as in web/src/sw.js.
         if (kind != "call" && MainActivity.inFront) return
-        if (kind == "call") CallActivity.close(tag)
+        if (kind == "call") {
+            cancel(ctx, tag)
+            CallActivity.close(tag)
+        }
         val b = base(ctx, when (kind) { "call" -> "missed"; "mail" -> "mail"; else -> "chat" })
             .setContentTitle(title).setContentText(body).setWhen(at).setShowWhen(true)
             .setAutoCancel(true).setContentIntent(open(ctx, url))
@@ -120,7 +126,7 @@ object Notify {
         } else if (kind == "mail") {
             b.setStyle(NotificationCompat.BigTextStyle().bigText(body)).setCategory(NotificationCompat.CATEGORY_EMAIL)
         }
-        manager(ctx).notify(tag, MESSAGE_ID, b.build())
+        manager(ctx).notify(tag, if (kind == "call") MISSED_ID else MESSAGE_ID, b.build())
     }
 
     private fun ring(ctx: Context, tag: String, title: String, where: String, url: String) {
