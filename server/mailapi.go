@@ -292,7 +292,7 @@ func (s *Server) mailOps() []*apiOp {
 		"format":     enum("With documentId: the file to make. Default docx for a document, xlsx for a spreadsheet, pptx for a presentation.", "docx", "odt", "md", "html", "txt", "xlsx", "csv", "pptx"),
 		"name":       str("File name (for blobId)."),
 		"type":       str("Content type (for blobId)."),
-	}), "Files to attach.")
+	}), "Files to attach: up to "+itoa(maxAttachments)+", 50 MB in total.")
 	compose := js{
 		"to": addrs, "cc": addrs, "bcc": addrs,
 		"subject":     str(""),
@@ -579,7 +579,17 @@ type outgoing struct {
 
 	inReplyTo, references []string
 	attach                []jmapPart // resolved attachments
+	stored                bool       // the attachments are a stored message's own
 }
+
+// What one message may ask for. Every document attached is an export by the
+// content engine all organisations share, so the number is limited before any
+// is made. The engine takes messages up to 75 MB, which is 50 MB of files once
+// they are encoded for mail.
+const (
+	maxAttachments     = 20
+	maxAttachmentBytes = maxMailCopy
+)
 
 func parseAddresses(list []string) ([]jmapAddress, string) {
 	out := []jmapAddress{}
@@ -628,18 +638,47 @@ func (s *Server) documentToMail(r *http.Request, u *User, id, format string) (*j
 }
 
 // resolveAttachments turns attachment references into the engine's blobs,
-// copying files and documents into the mail engine as the app does.
+// copying files and documents into the mail engine as the app does. All that
+// can be refused without making a file is refused first. A blob's size isn't
+// known here; the engine refuses a message they make too large.
 func (s *Server) resolveAttachments(w http.ResponseWriter, r *http.Request, u *User, m *outgoing) bool {
+	if len(m.Attachments) > maxAttachments && !m.stored {
+		fail(w, 400, "A message can have up to "+itoa(maxAttachments)+" attachments. Send the rest in another message, or share links to them.")
+		return false
+	}
+	var total int64
+	fits := func(size int64) bool {
+		if total += size; total > maxAttachmentBytes {
+			fail(w, 413, "Those attachments are too large for one message (50 MB in total). Send some in another message, or share links to them.")
+			return false
+		}
+		return true
+	}
 	for _, a := range m.Attachments {
 		if boolCount(a.FileID != "", a.DocumentID != "", a.BlobID != "") != 1 {
 			fail(w, 400, "Each attachment needs one of documentId, fileId and blobId.")
 			return false
 		}
+		if a.FileID != "" {
+			role, n, _ := s.nodeRole(u, a.FileID)
+			if n == nil || role == "" || n.Kind != "file" {
+				fail(w, 404, "That file doesn't exist.")
+				return false
+			}
+			if !fits(n.Size) {
+				return false
+			}
+		}
+	}
+	for _, a := range m.Attachments {
 		switch {
 		case a.DocumentID != "":
 			p, code, msg := s.documentToMail(r, u, a.DocumentID, a.Format)
 			if code != 0 {
 				fail(w, code, msg)
+				return false
+			}
+			if !fits(p.Size) {
 				return false
 			}
 			m.attach = append(m.attach, *p)
@@ -943,7 +982,7 @@ func (s *Server) handleForward(w http.ResponseWriter, r *http.Request, u *User) 
 	if e == nil {
 		return
 	}
-	m := &outgoing{To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: prefixed("Fwd", e.Subject)}
+	m := &outgoing{To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: prefixed("Fwd", e.Subject), stored: true}
 	qt, qh := quoted(e)
 	m.Text = in.Text + qt
 	m.HTML = asHTML(in.Text, "") + qh
@@ -1108,7 +1147,7 @@ func (s *Server) draft(w http.ResponseWriter, r *http.Request, u *User) (*outgoi
 		return nil, ""
 	}
 	m := &outgoing{To: addrStrings(e.To), Cc: addrStrings(e.Cc), Bcc: addrStrings(e.Bcc), Subject: e.Subject,
-		Text: e.bodyOf(e.TextBody), HTML: e.bodyOf(e.HTMLBody), inReplyTo: e.InReplyTo, references: e.References}
+		Text: e.bodyOf(e.TextBody), HTML: e.bodyOf(e.HTMLBody), inReplyTo: e.InReplyTo, references: e.References, stored: true}
 	if m.HTML == m.Text {
 		m.HTML = ""
 	}

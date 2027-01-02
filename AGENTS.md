@@ -888,7 +888,10 @@ the boundary (`server/chat.go`, `chatgate.go`; tests in `chat_test.go`).
   `documentId`; the last is exported on the server (`documentToMail`, the same
   code and permission check as `export_document`) as .docx, .xlsx or .pptx
   unless `format` says otherwise. There is no PDF: the server has nothing
-  that lays out pages.
+  that lays out pages. A message takes 20 attachments and 50 MB of files and
+  documents, refused before any export where that can be known
+  (`resolveAttachments`); forwarding and sending a stored draft keep what the
+  message already has.
 - **Connected apps** (OAuth, `Grant.Client` set) never get the operations
   marked `Admin` or `Keys` (`Grant.barred`), whoever connects: the consent
   screen asks for a person's mail, chat and files, and a text in a mail can

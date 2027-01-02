@@ -272,6 +272,103 @@ func TestAttachDocument(t *testing.T) {
 	}
 }
 
+// One message takes a limited number of attachments and a limited size, and
+// a call over either is refused before any file is made: by sending, replying
+// and both ways of saving a draft. What a stored message already has is kept.
+func TestAttachmentLimits(t *testing.T) {
+	s, ts := newTestServer(t, nil)
+	a := newClient(t, ts)
+	a.signup("Alpha", "alice")
+	tok := a.token("mcp", false)
+	var held []map[string]any
+	for i := 0; i < maxAttachments+5; i++ {
+		held = append(held, map[string]any{"blobId": "b" + itoa(i), "name": "a.txt", "type": "text/plain"})
+	}
+	jmap, seen := fakeJMAP(t)
+	var mu sync.Mutex
+	uploads := 0
+	mail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/jmap/upload/") {
+			mu.Lock()
+			uploads++
+			mu.Unlock()
+			json.NewEncoder(w).Encode(map[string]string{"blobId": "up"})
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte(`"Email/get"`)) {
+			json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{[]any{"Email/get", map[string]any{"list": []any{map[string]any{
+				"id": "D1", "threadId": "T1", "keywords": map[string]bool{"$draft": true}, "subject": "Held", "attachments": held,
+				"from": []any{map[string]any{"email": "alice@office.test"}}, "to": []any{map[string]any{"email": "alice@office.test"}},
+			}}}, "0"}}})
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		jmap.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer mail.Close()
+	s.cfg.MailURL = mail.URL
+	s.w.Exec(`UPDATE users SET mail_ready = 1, mail_id = 'acc'`)
+
+	var file Node
+	if code := a.upload("big.txt", "", "text/plain", []byte("x"), &file); code != 200 {
+		t.Fatalf("upload: %d", code)
+	}
+	if _, err := s.w.Exec(`UPDATE nodes SET size = ? WHERE id = ?`, maxAttachmentBytes/2+1, file.ID); err != nil {
+		t.Fatal(err)
+	}
+	list := func(n int, ref map[string]any) []any {
+		out := []any{}
+		for i := 0; i < n; i++ {
+			out = append(out, ref)
+		}
+		return out
+	}
+	// The document doesn't exist: an answer of 404 would mean an export was
+	// tried before the limit.
+	document := map[string]any{"documentId": "nothing"}
+	tooMany := list(maxAttachments+1, document)
+	tooLarge := append([]any{document}, list(2, map[string]any{"fileId": file.ID})...)
+	for _, c := range []struct{ method, path string }{
+		{"POST", "/api/v1/mail/send"}, {"POST", "/api/v1/mail/messages/D1/reply"},
+		{"POST", "/api/v1/mail/drafts"}, {"PUT", "/api/v1/mail/drafts/D1"},
+	} {
+		body := func(attachments []any) map[string]any {
+			return map[string]any{"to": []string{"alice@office.test"}, "subject": "x", "text": "x", "attachments": attachments}
+		}
+		if code := bearer(t, ts, tok, c.method, c.path, body(tooMany), nil); code != 400 {
+			t.Errorf("%s %s with too many: %d, want 400", c.method, c.path, code)
+		}
+		if code := bearer(t, ts, tok, c.method, c.path, body(tooLarge), nil); code != 413 {
+			t.Errorf("%s %s too large: %d, want 413", c.method, c.path, code)
+		}
+		if code := bearer(t, ts, tok, c.method, c.path, body(list(maxAttachments, document)), nil); code != 404 {
+			t.Errorf("%s %s at the limit: %d, want 404 for the document", c.method, c.path, code)
+		}
+	}
+	stored := func() int {
+		n := 0
+		for _, c := range seen() {
+			if string(c[0]) == `"Email/set"` && bytes.Contains(c[1], []byte(`"create"`)) {
+				n++
+			}
+		}
+		return n
+	}
+	if uploads != 0 || stored() != 0 {
+		t.Errorf("refused messages made %d files and %d messages", uploads, stored())
+	}
+	if code := bearer(t, ts, tok, "POST", "/api/v1/mail/messages/D1/forward", map[string]any{"to": []string{"alice@office.test"}}, nil); code != 200 {
+		t.Errorf("forwarding a message with %d attachments: %d", len(held), code)
+	}
+	if code := bearer(t, ts, tok, "POST", "/api/v1/mail/drafts/D1/send", nil, nil); code != 200 {
+		t.Errorf("sending a draft with %d attachments: %d", len(held), code)
+	}
+	if stored() != 2 {
+		t.Errorf("%d messages stored, want 2", stored())
+	}
+}
+
 // A connected app acts on a person's own things: an owner's connection is
 // neither offered nor allowed the administration and token operations.
 func TestConnectedAppLimits(t *testing.T) {
