@@ -894,6 +894,13 @@ Notifications); `tests/e2e-push.cjs`.
   with a proxy that sends `/_matrix/` to it, as nginx does, except
   `createRoom`, `invite` and `push`, which go to the app.
 
+## Staying signed in (added 2027-01-02)
+
+- A session lasts 30 days from its last use, not from sign-in: `keepSession`
+  (`server/auth.go`), called by `/api/boot` (every open and return to the
+  app), renews the row and the cookie at most once a day. An expired, ended
+  or suspended session is never renewed. Check: `TestSessionIsKeptWhileUsed`.
+
 ## Chat: names, the organisation boundary, sessions (added 2026-12-22)
 
 The chat engine knows nothing of organisations: any account on it can invite

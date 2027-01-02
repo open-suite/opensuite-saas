@@ -53,7 +53,7 @@ func planFor(name string) Plan {
 }
 
 const sessionCookie = "os_s"
-const sessionTTL = 30 * 86400
+const sessionTTL = 30 * 86400 // from its last use, see keepSession
 
 var usernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,30}[a-z0-9]$`)
 
@@ -94,6 +94,33 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID str
 	tok := newToken()
 	s.w.Exec(`INSERT INTO sessions(id, user_id, created, expires) VALUES(?,?,?,?)`, hashToken(tok), userID, now(), now()+sessionTTL)
 	s.w.Exec(`UPDATE users SET last_seen = ? WHERE id = ?`, now(), userID)
+	setSessionCookie(w, r, tok)
+}
+
+// keepSession gives a session in use its full time again, at most once a day,
+// so a browser someone uses stays signed in and one left alone for sessionTTL
+// does not. The cookie is sent again with the same token and the new time.
+func (s *Server) keepSession(w http.ResponseWriter, r *http.Request) {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return
+	}
+	id, t := hashToken(c.Value), now()
+	var expires int64
+	if s.r.QueryRow(`SELECT expires FROM sessions WHERE id = ?`, id).Scan(&expires) != nil || expires <= t || expires > t+sessionTTL-86400 {
+		return
+	}
+	// Only a row that is still there: a sign-out at the same moment wins.
+	res, err := s.w.Exec(`UPDATE sessions SET expires = ? WHERE id = ? AND expires > ?`, t+sessionTTL, id, t)
+	if err != nil {
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		setSessionCookie(w, r, c.Value)
+	}
+}
+
+func setSessionCookie(w http.ResponseWriter, r *http.Request, tok string) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: tok, Path: "/", MaxAge: sessionTTL,
 		HttpOnly: true, Secure: r.Header.Get("X-Forwarded-Proto") == "https", SameSite: http.SameSiteLaxMode,
@@ -566,6 +593,9 @@ func (s *Server) people(orgID string) []Person {
 
 func (s *Server) handleBoot(w http.ResponseWriter, r *http.Request) {
 	u := s.sessionUser(r)
+	if u != nil {
+		s.keepSession(w, r)
+	}
 	if u != nil && (u.MxToken == "" || !u.MailReady) {
 		s.provision(u)
 		u = s.userByID(u.ID)
