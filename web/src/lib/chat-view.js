@@ -72,3 +72,7 @@ export function pastedFiles(data) {
 // keepsEnd says whether the timeline shows its end after a message is added:
 // when the reader was already there, and always when they sent it.
 export const keepsEnd = (atEnd, last, me) => atEnd || (!!last?.pending && last.sender === me)
+
+// picturesIn lists the addresses of the pictures in a timeline. One that has
+// not been sent yet has none.
+export const picturesIn = (timeline) => timeline.flatMap((e) => e.files || []).filter((f) => f.kind === 'image' && f.url).map((f) => f.url)
