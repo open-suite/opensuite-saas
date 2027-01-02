@@ -1,5 +1,5 @@
 #cloud-config
-# Open Suite — reproducible base image / cloud-init for Debian 12 or Ubuntu 24.04.
+# Open Suite — reproducible base image / cloud-init for Debian 13 or Ubuntu 24.04.
 #
 # Use this as cloud-init user-data when creating a new VM (e.g. Hetzner Cloud),
 # then run a single command from your workstation to install Open Suite:
