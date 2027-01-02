@@ -1,15 +1,11 @@
-import java.util.Properties
-
 plugins {
     id("com.android.application")
 }
 
-// Release signing is read from signing.properties (never in git; see README):
-//   storeFile=/path/to/key.jks, storePassword=, keyAlias=, keyPassword=
-val signing = Properties().apply {
-    val f = rootProject.file("signing.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
-}
+// The release key comes from release.sh through the environment, never from a
+// file here. Without it a release build is unsigned.
+val keyFile: String? = System.getenv("OS_ANDROID_KEY")
+val keyPass: String? = System.getenv("OS_ANDROID_KEY_PASSWORD")
 
 android {
     namespace = "online.opensuite.app"
@@ -24,11 +20,11 @@ android {
     }
 
     signingConfigs {
-        if (signing.containsKey("storeFile")) create("release") {
-            storeFile = file(signing.getProperty("storeFile"))
-            storePassword = signing.getProperty("storePassword")
-            keyAlias = signing.getProperty("keyAlias")
-            keyPassword = signing.getProperty("keyPassword")
+        if (keyFile != null) create("release") {
+            storeFile = file(keyFile)
+            storePassword = keyPass
+            keyAlias = "opensuite"
+            keyPassword = keyPass
         }
     }
 

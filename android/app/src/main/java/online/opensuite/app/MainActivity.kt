@@ -23,6 +23,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
+import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
@@ -64,6 +65,7 @@ class MainActivity : Activity() {
     private var chosen: ValueCallback<Array<Uri>>? = null
     private var asked: (() -> Unit)? = null // what waits on a permission answer
     private var popup: Dialog? = null
+    private var meeting = false // the page is in one
 
     /** What another app shared, until the page has taken it. */
     private class Shared(val text: String, val subject: String, val files: List<Uri>)
@@ -290,8 +292,23 @@ class MainActivity : Activity() {
                 getSystemService(PrintManager::class.java).print(title(), web.createPrintDocumentAdapter(title()), PrintAttributes.Builder().build())
                 answer()
             }
+            "meeting" -> { meeting(m.optBoolean("on")); answer() }
             "save" -> Thread { answer(JSONObject().put("ok", save(m))) }.start()
             else -> answer()
+        }
+    }
+
+    /** In a meeting with the microphone allowed, a service keeps it running
+     *  behind other apps. */
+    private fun meeting(on: Boolean) {
+        meeting = on
+        if (!on) return MeetingService.stop(this)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        try {
+            MeetingService.start(this)
+        } catch (e: IllegalStateException) {
+            // Left for another app in the same moment.
+            Log.w("OpenSuite", "meeting", e)
         }
     }
 
@@ -399,9 +416,11 @@ class MainActivity : Activity() {
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
             val path = Uri.parse(url).encodedPath.orEmpty()
-            if (!path.startsWith("/meet/")) MeetingService.stop(this@MainActivity)
             Notify.opened(this@MainActivity, path)
         }
+
+        // A page that goes away whole can't say that its meeting is over.
+        override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) = meeting(false)
 
         override fun onPageFinished(view: WebView, url: String) = CookieManager.getInstance().flush()
 
@@ -421,6 +440,7 @@ class MainActivity : Activity() {
             (view.parent as? ViewGroup)?.removeView(view)
             view.destroy()
             if (view === web) {
+                meeting(false)
                 makeWeb()
                 web.loadUrl("$origin/")
             }
@@ -454,7 +474,7 @@ class MainActivity : Activity() {
                 val granted = needs.filterValues(::has).keys
                 if (granted.isEmpty()) return request.deny()
                 request.grant(granted.toTypedArray())
-                if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in granted && web.url?.startsWith("$origin/meet/") == true) MeetingService.start(this@MainActivity)
+                if (meeting) meeting(true) // the microphone came on during the meeting
             }
             val missing = needs.values.filterNot(::has)
             if (missing.isEmpty()) return finish()

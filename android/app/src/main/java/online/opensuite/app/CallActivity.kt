@@ -3,6 +3,9 @@ package online.opensuite.app
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +13,7 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.WindowCompat
 
 /** Who is calling, over the lock screen: nothing else of the app shows there.
  *  Join asks for the phone to be unlocked first. */
@@ -20,6 +24,8 @@ class CallActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         showing = this
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars =
+            resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
         render(intent)
     }
 
@@ -38,15 +44,20 @@ class CallActivity : Activity() {
         }
         val buttons = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            fun add(label: String, run: () -> Unit) = addView(
-                Button(this@CallActivity).apply { text = label; textSize = 18f; setOnClickListener { run() } },
+            fun add(label: String, color: Int, run: () -> Unit) = addView(
+                Button(this@CallActivity).apply {
+                    text = label; textSize = 18f; isAllCaps = false
+                    setTextColor(Color.WHITE)
+                    backgroundTintList = ColorStateList.valueOf(color)
+                    setOnClickListener { run() }
+                },
                 LinearLayout.LayoutParams(0, px(64), 1f).apply { setMargins(px(8), 0, px(8), 0) },
             )
-            add("Decline") {
+            add("Decline", 0xFFD93025.toInt()) {
                 sendBroadcast(ActionReceiver.decline(this@CallActivity, this@CallActivity.tag, url))
                 finishAndRemoveTask()
             }
-            add("Join") { join(url) }
+            add("Join", 0xFF1E8E3E.toInt()) { join(url) }
         }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
