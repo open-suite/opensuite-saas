@@ -147,6 +147,10 @@ chmod 700 "$WORKTMP"
 mkdir -p "$OPT"
 exec 9>"$OPT/.deploy.lock"
 flock -n 9 || { echo "another Open Suite deploy is already running" >&2; exit 1; }
+if ! release_guard "$BUNDLE" "${OS_REMOVE_APPS:-}"; then
+  rm -rf "$WORKTMP"
+  exit 1
+fi
 
 # A run that stops before its release is accepted leaves the settings as
 # they were (abandon). If it had already given the mail engine the new
