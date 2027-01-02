@@ -50,6 +50,7 @@ import androidx.webkit.WebViewCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStream
+import java.net.URLDecoder
 
 /**
  * The web app, in a web view that only ever shows the organisation's own
@@ -362,7 +363,7 @@ class MainActivity : Activity() {
     private fun download(url: String, disposition: String?, mime: String?) {
         val u = Uri.parse(url)
         if (!ours(u)) return outside(u)
-        val name = URLUtil.guessFileName(url, disposition, mime)
+        val name = fileName(disposition) ?: URLUtil.guessFileName(url, disposition, mime)
         val r = DownloadManager.Request(u).setTitle(name).setMimeType(mime)
             .addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url).orEmpty())
             .addRequestHeader("User-Agent", Api.agent)
@@ -563,6 +564,17 @@ class MainActivity : Activity() {
         const val UPDATE = "online.opensuite.app.UPDATE"
         private const val CHOOSE = 1
         private const val ASK = 2
+
+        /** The name in a Content-Disposition's filename*, which the server
+         *  sends and URLUtil does not read. */
+        fun fileName(disposition: String?): String? {
+            val coded = Regex("filename\\*=UTF-8''([^;]+)", RegexOption.IGNORE_CASE).find(disposition.orEmpty())?.groupValues?.get(1) ?: return null
+            return try {
+                URLDecoder.decode(coded.trim().replace("+", "%2B"), "UTF-8").replace(Regex("[/\\\\\\p{Cntrl}]"), "-").trimStart('.').ifBlank { null }
+            } catch (e: IllegalArgumentException) {
+                null
+            }
+        }
 
         /** The app is on screen and in use. */
         @Volatile var inFront = false

@@ -29,6 +29,14 @@ if (inApp) {
     waiting.delete(m.id)
   }
   window.print = () => ask('print')
+  // A download link to what the page made or holds; the app itself takes
+  // those to the server.
+  addEventListener('click', (e) => {
+    const a = e.target.closest?.('a[download]')
+    if (!a?.href.startsWith('blob:')) return
+    e.preventDefault()
+    saveInApp(a.href, a.download)
+  })
   const make = URL.createObjectURL.bind(URL)
   const drop = URL.revokeObjectURL.bind(URL)
   URL.createObjectURL = (b) => {
