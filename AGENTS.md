@@ -531,6 +531,11 @@ quick reconnect are not offline.
   tables of figures only. The frame breaks words only where one is wider than
   its line (`break-word`): `anywhere` lets a column shrink to a letter.
   `tests/e2e-mail-reader.cjs` checks both.
+- The page scrolls, never a message's frame. `scrollHeight` is in whole
+  pixels and may drop a fraction; a frame that much too short took the whole
+  flick on a phone and the page stood still, so `fit` in `MessageBody` checks
+  that the frame cannot scroll. It shows only where the browser's real pixel
+  ratio is above 1, not an emulated one. `tests/e2e-mail-scroll.cjs`.
 - To let another element or attribute through, add it to a list in that file
   and to the lists in `tests/e2e-mail-html.cjs`, which runs hostile messages
   through the file in a browser under the app's policy, and with
